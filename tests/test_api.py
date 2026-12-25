@@ -50,7 +50,16 @@ from browl.api_models import MatchedBy as ApiMatchedBy
 from browl.api_tokens import LAST_USED_STEP, MAX_TOKENS, TOKEN_PREFIX, TokenStore, digest, is_token, new_token
 from browl.database_file import DatabaseFile
 from browl.entity_lists import EntityList, match_count
-from browl.enums import EntityKind, EntityType, JobStage, RenderPanel, Role, SearchMatchedBy, TokenType
+from browl.enums import (
+    AnnotationsLeftOut,
+    EntityKind,
+    EntityType,
+    JobStage,
+    RenderPanel,
+    Role,
+    SearchMatchedBy,
+    TokenType,
+)
 from browl.hierarchy_column import IndividualTypes
 from browl.individuals import MAX_MEMBER_TYPES
 from browl.jobs import STATE_DB, JobState, StageFunction
@@ -65,6 +74,7 @@ from browl.render import FailureKey
 from browl.search import MAX_OFFSET, CommonValue, SearchQuery, SearchResults
 from browl.swagger_ui import SWAGGER_UI_URL
 from browl.usage_tab import PAGE_USAGES, POLL_S, UsageGroup, UsageTab
+from browl.usages import OneSubject
 from tests.helpers import (
     AUTH_ON,
     TestClient,
@@ -304,6 +314,7 @@ def test_openapi(client: TestClient) -> None:
                     "entity/children",
                     "tree/{hierarchy}/roots",
                     "entity/usage",
+                    "entity/usage/subject",
                     "class/individuals",
                     "entities",
                     "classes",
@@ -560,7 +571,7 @@ def test_derived_not_current(client: TestClient, monkeypatch: pytest.MonkeyPatch
 def test_unknown_iri(client: TestClient) -> None:
     """Check that an IRI no entity has gets 404 in JSON, on every entity route."""
     for route in ("entity", "entity/annotations", "entity/axioms", "entity/parents", "entity/children",
-                  "entity/usage", "class/individuals", "individual/types"):  # fmt: skip
+                  "entity/usage", "entity/usage/subject", "class/individuals", "individual/types"):  # fmt: skip
         assert "No entity has the IRI" in error(client, route, 404, iri=ex("nothing"))
 
 
@@ -1374,7 +1385,8 @@ def test_page_upper_bound(client: TestClient) -> None:
     paged: list[tuple[str, dict[str, str]]] = [
         ("entity/children", {"iri": ex("Top")}), ("tree/classes/roots", {}),
         *[(route, {}) for route in ("entities", *LISTS)],
-        ("class/individuals", {"iri": ex("Top")}), ("entity/usage", {"iri": HASH}), ("search", {"q": "x"}),
+        ("class/individuals", {"iri": ex("Top")}), ("entity/usage", {"iri": HASH}),
+        ("entity/usage/subject", {"iri": HASH}), ("search", {"q": "x"}),
     ]  # fmt: skip
     for route, params in paged:
         assert error(client, route, 400, page=MAX_PAGE + 1, **params)[0]["loc"] == ["query", "page"]
@@ -1418,9 +1430,9 @@ def usage(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     calls: list[Any] = []
 
     async def read(
-        request: object, state: object, iri: str, page: int, page_size: int, per_subject: int | None = None
+        request: object, state: object, iri: str, page: int, page_size: int, per_subject: int | None, only: object
     ) -> UsageTab:
-        calls.append((iri, page, page_size, per_subject))
+        calls.append((iri, page, page_size, per_subject, only))
         if page > 1:
             raise PageNotFoundError(page)
         top, hash_ = (owl.Entity(kind=EntityKind.CLASS, iri=each) for each in (ex("Top"), HASH))
@@ -1439,19 +1451,64 @@ def test_usage(client: TestClient, usage: list[Any]) -> None:
     assert (page["page"], page["page_size"], page["total"], page["usages"]) == (1, 100, 2, 61)
     [group] = page["items"]
     assert group["subject"] == {"iri": ex("Top"), "name": "Heart", "href": "/Top", "deprecated": False}
-    assert group["usages"] == 60
+    assert (group["usages"], group["more"]) == (60, True)
     [axiom] = group["axioms"]
     assert (axiom["type"], axiom["manchester"]) == ("SubClassOf", f"<{ex('Top')}> SubClassOf <{HASH}>")
     assert page["entities"] == {
         ex("Top"): {"name": "Heart", "href": "/Top", "deprecated": False},
         HASH: {"name": HASH, "href": None, "deprecated": False},
     }
-    assert usage == [(HASH, 1, 100, PAGE_USAGES)]
+    assert usage == [(HASH, 1, 100, PAGE_USAGES, None)]
     assert get(client, "entity/usage", iri=HASH)["page_size"] == 25
     assert error(client, "entity/usage", 400, iri=HASH, page_size=101)[0]["loc"] == ["query", "page_size"]
     assert "past the last" in error(client, "entity/usage", 404, iri=HASH, page=2)
 
 
+@pytest.mark.parametrize(("usages", "more"), [(PAGE_USAGES, False), (PAGE_USAGES + 1, True)])
+def test_usage_more(client: TestClient, monkeypatch: pytest.MonkeyPatch, usages: int, more: bool) -> None:
+    """Check that `more` is true just when a subject has more usages than those whose axioms are given."""
+
+    async def read(*args: object) -> UsageTab:
+        group = UsageGroup(subject=ex("Top"), axioms=[], usages=usages)
+        return UsageTab(count=usages, page=1, pages=1, groups=[group], subjects=1)
+
+    monkeypatch.setattr(browl.api, "read_usage_tab", read)
+    [group] = get(client, "entity/usage", iri=HASH)["items"]
+    assert (group["usages"], group["more"]) == (usages, more)
+
+
+def test_subject_usage(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check a page of one subject's usages: what it asks for, and each of its fields."""
+    calls: list[Any] = []
+
+    async def read(request: object, state: object, *args: object) -> UsageTab:
+        calls.append(args)
+        top, hash_ = (owl.Entity(kind=EntityKind.CLASS, iri=each) for each in (ex("Top"), HASH))
+        group = UsageGroup(subject=ex("Top"), axioms=[owl.SubClassOf(sub=top, super=hash_)])
+        links: dict[IRI, browl.links.EntityLink] = {ex("Top"): browl.links.EntityLink(ex("Top"), "Heart", "/Top")}
+        too_many = AnnotationsLeftOut.TOO_MANY
+        return UsageTab(
+            count=61, page=2, pages=60, groups=[group], listed=60, links=links, annotations_left_out=too_many
+        )
+
+    monkeypatch.setattr(browl.api, "read_usage_tab", read)
+    page = get(client, "entity/usage/subject", iri=HASH, subject=ex("Top"), page=2, page_size=1)
+    assert calls == [(HASH, 2, 1, None, OneSubject(ex("Top")))]
+    assert (page["page"], page["page_size"], page["total"], page["total_exact"]) == (2, 1, 60, True)
+    assert page["subject"] == {"iri": ex("Top"), "name": "Heart", "href": "/Top", "deprecated": False}
+    assert [axiom["manchester"] for axiom in page["items"]] == [f"<{ex('Top')}> SubClassOf <{HASH}>"]
+    assert page["annotations_left_out"] == "too-many"
+    assert page["entities"].keys() == {ex("Top"), HASH}
+
+
+def test_subject_usage_parameters(client: TestClient) -> None:
+    """Check that one subject's usages refuse a parameter they don't have, a malformed subject and too large a page."""
+    route = "entity/usage/subject"
+    for name, value in (("subjct", ex("Top")), ("subject", "a b"), ("subject", ""), ("page_size", "501")):
+        assert error(client, route, 400, iri=HASH, **{name: value})[0]["loc"][:2] == ["query", name]
+
+
+@pytest.mark.parametrize("route", ["entity/usage", "entity/usage/subject"])
 @pytest.mark.parametrize(
     ("tab", "status"),
     [
@@ -1460,14 +1517,16 @@ def test_usage(client: TestClient, usage: list[Any]) -> None:
         (UsageTab(count=None, page=1, pages=None, groups=None), 500),
     ],
 )
-def test_usage_unshown(client: TestClient, monkeypatch: pytest.MonkeyPatch, tab: UsageTab, status: int) -> None:
+def test_usage_unshown(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tab: UsageTab, status: int, route: str
+) -> None:
     """Check that usages being prepared are 503 with `Retry-After`, and those that can't be read 500."""
 
     async def read(*args: object, **kwargs: object) -> UsageTab:
         return tab
 
     monkeypatch.setattr(browl.api, "read_usage_tab", read)
-    response = client.get(f"{API}/entity/usage", params={"iri": HASH})
+    response = client.get(f"{API}/{route}", params={"iri": HASH})
     assert response.status_code == status
     assert ("Retry-After" in response.headers) == (status == 503)
     if status == 503:

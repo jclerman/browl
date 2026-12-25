@@ -5312,6 +5312,86 @@
         "title": "SubPropertyChainOf",
         "type": "object"
       },
+      "SubjectUsagePage": {
+        "description": "A page of one subject's usages of an entity, or of those with no single subject.\n\n`page_size` and `total` count usages, as the RDF states them. `items` holds their axioms, whole, with their annotations: one each, but usages on the page that state the same axiom share one.",
+        "properties": {
+          "annotations_left_out": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeftOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the axioms are without their annotations, if they are; else None."
+          },
+          "entities": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/EntityRef"
+            },
+            "description": "The name and page of each IRI the page's axioms and their annotations mention, by IRI.",
+            "propertyNames": {
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$"
+            },
+            "title": "Entities",
+            "type": "object"
+          },
+          "items": {
+            "description": "The items on this page.",
+            "items": {
+              "$ref": "#/components/schemas/AnyAxiom"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "description": "The page's number, starting at 1.",
+            "exclusiveMinimum": 0.0,
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "description": "The most items a page holds. Every page has this many items except the last, which may have fewer.",
+            "exclusiveMinimum": 0.0,
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EntityLink"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The entity whose axioms they are, or an IRI that's no entity's; None for those with no single subject."
+          },
+          "total": {
+            "description": "The number of items across all pages. If `total_exact` is false, the true number may be higher.",
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          },
+          "total_exact": {
+            "default": true,
+            "description": "Whether `total` is the true number of items. It's false only when counting stopped early, as search's does for very many results.",
+            "title": "Total Exact",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "page",
+          "page_size",
+          "total",
+          "items",
+          "subject",
+          "entities"
+        ],
+        "title": "SubjectUsagePage",
+        "type": "object"
+      },
       "SymmetricObjectProperty": {
         "description": "An object property is symmetric.",
         "properties": {
@@ -5436,6 +5516,11 @@
             "title": "Axioms",
             "type": "array"
           },
+          "more": {
+            "description": "Whether the subject has more usages than those whose axioms are given; `entity/usage/subject` gives them all.",
+            "title": "More",
+            "type": "boolean"
+          },
           "subject": {
             "anyOf": [
               {
@@ -5457,6 +5542,7 @@
         "required": [
           "subject",
           "usages",
+          "more",
           "axioms"
         ],
         "title": "UsageGroup",
@@ -6817,7 +6903,7 @@
     },
     "/_browl/api/v1/entity/usage": {
       "get": {
-        "description": "Return a page of an entity's Usage tab: the axioms of other entities that mention it, by subject.\n\nA page holds `page_size` subjects, by name, those with no single subject as one, each with how many usages it has\nand the axioms of its first `PAGE_USAGES`. An entity with very many usages may wait for the usage table's build\nafter a load: 503, with `Retry-After`.",
+        "description": "Return a page of an entity's Usage tab: the axioms of other entities that mention it, by subject.\n\nA page holds `page_size` subjects, by name, those with no single subject as one, each with how many usages it has\nand the axioms of its first `PAGE_USAGES`; `more` says if it has others, which `entity/usage/subject` gives. An\nentity with very many usages may wait for the usage table's build after a load: 503, with `Retry-After`.",
         "operationId": "entity_usage__browl_api_v1_entity_usage_get",
         "parameters": [
           {
@@ -6904,6 +6990,119 @@
           }
         ],
         "summary": "Entity Usage",
+        "tags": [
+          "Ontology"
+        ]
+      }
+    },
+    "/_browl/api/v1/entity/usage/subject": {
+      "get": {
+        "description": "Return a page of one subject's usages of an entity: the subject's axioms that mention it.\n\nUse it for a subject whose `more` is true in `entity/usage`. The usages are in the same order, so with the default\n`page_size` the first page has the axioms given there, and the next pages have the rest. Within a page, the axioms\nare sorted by kind and text.\n\nUse `total` to tell which page is the last, not the number of `items`. Usages that state the same axiom, each with\nblank nodes of its own, are one item on a page, so any page may have fewer items than `page_size`.\n\nWithout `subject`, they're the usages with no single subject. A subject that doesn't use the entity has none: an\nempty page, whose `total` is 0. An entity with very many usages may wait for the usage table's build after a load:\n503, with `Retry-After`.",
+        "operationId": "entity_usage_subject__browl_api_v1_entity_usage_subject_get",
+        "parameters": [
+          {
+            "description": "The IRI of the entity that's used.",
+            "in": "query",
+            "name": "iri",
+            "required": true,
+            "schema": {
+              "description": "The IRI of the entity that's used.",
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+              "title": "Iri",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IRI of the subject whose usages to give, as `entity/usage` has it. Leave it out for the usages with no single subject, whose `subject` is null there.",
+            "in": "query",
+            "name": "subject",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The IRI of the subject whose usages to give, as `entity/usage` has it. Leave it out for the usages with no single subject, whose `subject` is null there.",
+              "title": "Subject"
+            }
+          },
+          {
+            "description": "The page's number, from 1.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "The page's number, from 1.",
+              "maximum": 1000000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "How many usages a page holds.",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "How many usages a page holds.",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubjectUsagePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Entity Usage Subject",
         "tags": [
           "Ontology"
         ]

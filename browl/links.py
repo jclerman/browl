@@ -12,8 +12,7 @@ from browl.rdf import IRI
 from browl.urls import fallback_path
 
 LOOKUP_BATCH = 500
-"""The most IRIs or ids one query looks up, here and in `browl.usages` and `browl.usage_tab`: well under SQLite's
-limit on a statement's parameters."""
+"""The most IRIs or ids one query looks up: well under SQLite's limit on a statement's parameters."""
 
 
 @dataclass(frozen=True)

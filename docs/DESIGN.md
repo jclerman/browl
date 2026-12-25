@@ -97,7 +97,7 @@ User's. Each one is marked **v1** or **Later**.
 | **U-39** · Where a reasoner ran, inferred parents and axioms are marked as inferred, on entity pages, in the Usage tab and in the trees. | Later |
 | **U-40** · An inferred parent or axiom has a "Why?" link that shows its explanation: the asserted axioms that entail it, in Manchester syntax. | Later |
 | **U-41** · Each class page can list similar classes, ranked by similarity computed from the ontology's structure (graph embeddings of its axioms and hierarchies), at least as an option alongside any similarity from label text. | Later |
-| **U-42** · The main content of the pages is also available as JSON from a read-only API: an entity's header, annotations, logical axioms, direct parents and children, and Usage, plus search and the ontology's metadata. It returns the same data the pages show, from the same functions (see [2.13](#213-url-space-for-the-services-own-pages)). It also lists every entity, or those of one or more types, by name, to the end, optionally only those whose name has a word that starts with some text, or by deprecation, with the exact number in the list; the Advanced search page shows these lists too, without datatypes. _(P-60)_ It lists the properties search covers too. _(P-82)_ | v1 |
+| **U-42** · The main content of the pages is also available as JSON from a read-only API: an entity's header, annotations, logical axioms, direct parents and children, and Usage, plus search and the ontology's metadata. It returns the same data the pages show, from the same functions (see [2.13](#213-url-space-for-the-services-own-pages)). It also lists every entity, or those of one or more types, by name, to the end, optionally only those whose name has a word that starts with some text, or by deprecation, with the exact number in the list; the Advanced search page shows these lists too, without datatypes. _(P-60)_ It lists the properties search covers too. _(P-82)_ Where Usage gives only some of a subject's usages, it says so, and one subject's can be paged through to the end. _(P-79)_ | v1 |
 | **U-59** · An API user can call every read-only route of the API (U-42), but no admin route. They sign in with Google, and create and revoke their own API tokens, which are read-only. _(P-72)_ | v1 |
 | **U-56** · The hierarchy trees and the hierarchy column can hide deprecated entities (U-46), at a visitor's choice. _(P-39 left it Later)_ | Later |
 | **U-57** · Search can be filtered by deprecation (U-46): only current entities, or only deprecated ones, on the Advanced search page, in the search box's suggestions and in the API. With a filter by type or deprecation, the page also lists entities without a search term. _(P-39's review, P-84)_ | v1 |
@@ -261,18 +261,18 @@ Tooling and code conventions are in [`CODING-STANDARDS.md`](CODING-STANDARDS.md)
     gone, leaves to the others; a render all its requests left runs on, to its reply or its deadline, its reply unused.
     The waits are asyncio's, so they never block the event loop. The slowest real render measured took under 60 ms.
   - **Failure record** (`FailureRecord`): the web process counts failures by `(generation, IRI, panel)`, a Usage
-    panel's key including its page (its number, size and usages per subject). A worker out of heap on the input (exit
-    code 3) marks the key failed at once; a render past its deadline, or a worker dying any other way while rendering
-    it (the kernel's OOM killer, a JVM crash), or a bad reply, marks it failed the second time, so one deadline missed
-    under CPU contention isn't enough. A failed key gets its panel's message without using a worker. Waiting past 1 s
-    for a free worker is never recorded, as it says nothing about the page, nor is a free worker found ended, which is
-    replaced. Requests for a key at once share its render, so they cost one worker and one strike, and a crafted panel
-    two replacements per load however many request it together. The Overview's fragment without its annotations, read
-    again when the one with them fails, by the OWLAPI or by losing its worker, has a key of its own, so a crafted
-    annotation hides only the annotations. The record holds one generation's keys, so it's bounded by the ontology's
-    entities and panels; the page cache's eviction and `PAGE_CACHE_SIZE` don't affect it. A load clears it (the first
-    key of the newer generation does; a late strike of an older one, from a render begun before the load, is ignored),
-    and so does the admin route that clears the page cache (2.13).
+    panel's key including its page (its number, size, and usages per subject or one subject). A worker out of heap on
+    the input (exit code 3) marks the key failed at once; a render past its deadline, or a worker dying any other way
+    while rendering it (the kernel's OOM killer, a JVM crash), or a bad reply, marks it failed the second time, so one
+    deadline missed under CPU contention isn't enough. A failed key gets its panel's message without using a worker.
+    Waiting past 1 s for a free worker is never recorded, as it says nothing about the page, nor is a free worker found
+    ended, which is replaced. Requests for a key at once share its render, so they cost one worker and one strike, and a
+    crafted panel two replacements per load however many request it together. The Overview's fragment without its
+    annotations, read again when the one with them fails, by the OWLAPI or by losing its worker, has a key of its own,
+    so a crafted annotation hides only the annotations. The record holds one generation's keys, so it's bounded by the
+    ontology's entities and panels; the page cache's eviction and `PAGE_CACHE_SIZE` don't affect it. A load clears it
+    (the first key of the newer generation does; a late strike of an older one, from a render begun before the load, is
+    ignored), and so does the admin route that clears the page cache (2.13).
   - **Input limit:** a render's input, its fragments' N-Triples, is at most 4 MB (`RENDER_MAX_BYTES`), over ten times
     the largest in Uberon or HPO (350 KB). The CONSTRUCTs whose results go to a worker are capped at it, so the web
     process never holds up to `CONSTRUCT_MAX_BYTES`; annotations that take it past are left out first ("annotations
@@ -3903,7 +3903,8 @@ path leaves room for incompatible changes, such as relation trees (U-38) changin
 | `api/v1/entity/parents?iri=…&hierarchy=…` | Direct parents in a hierarchy, with child and descendant counts (U-7); capped at `MAX_ANCESTORS`, unpaged | API |
 | `api/v1/entity/children?iri=…&hierarchy=…` | One page of direct children in a hierarchy, with their counts | API |
 | `api/v1/tree/{hierarchy}/roots` | One page of a hierarchy's roots, with their counts | API |
-| `api/v1/entity/usage?iri=…` | One page of the Usage tab (U-26) | API |
+| `api/v1/entity/usage?iri=…` | One page of the Usage tab (U-26), by subject, each with the axioms of its first `PAGE_USAGES` usages | API |
+| `api/v1/entity/usage/subject?iri=…&subject=…` | One page of one subject's usages of the entity, or without `subject`, of those with no single subject (P-79) | API |
 | `api/v1/class/individuals?iri=…` | One page of a class's Individuals tab (U-18) | API |
 | `api/v1/individual/types?iri=…` | An individual's direct named types, as its hierarchy column reads them (P-47) | API |
 | `api/v1/entities` | One page of the list of every entity, or with `type=`, `q=` and `deprecated=`, of some of them (P-60), below | API |
@@ -4051,24 +4052,39 @@ Settled in P-33:
   `browl.owl`'s (a snapshot test, `tests/data/api-openapi.json`, makes a change to the schema deliberate); they call the
   pages' own reads (`read_annotations_panel` and `read_axioms_panel` read the Overview's panels apart, `read_children`
   and `read_nodes` take a larger `group_names`, `read_usage_tab` and `read_member_page` a page size, `read_usage_tab`
-  also `per_subject` to page by subject, `SearchQuery.exact` stops before the prefix matches). Details settled while
-  building:
+  also `per_subject` to page by subject, or `only` for one subject's usages, `SearchQuery.exact` stops before the prefix
+  matches). Details settled while building:
   - A page past the last is 404 (page 1 always exists, empty if there's nothing); for search, while its total is
     exact. `page` is at most 10⁹.
   - The Usage page is paged by subject: its `items` are the usages by subject, as the tab groups them, the usages with
     no single subject as one, and `page_size` and `total` count them; `usages` gives the entity's count, as the tab's
     label. A group lists the axioms of its subject's first `PAGE_USAGES` (50) usages, and says how many it has in all
-    (`usages`), so a page holds at most 100 × 50; a page of such subjects can be too large to give (500), when a smaller
-    `page_size` helps. That's the Usage tab's caps on a page's fragments (2.8: 64 MiB, 5,000 IRIs, 2,000 axiom
-    annotations); the annotations bind first, on `hasDbXref`'s pages, whose usages are axiom annotations. No page of
-    Uberon, HPO or NCBITaxon comes near: at 100 subjects, the most were 1,389 annotations (Uberon's `hasDbXref`, 1,537
-    usages), 322 IRIs and 1.1 MB, every page of Uberon and HPO measured and NCBITaxon's largest; at 25, 443 annotations.
-    From the usage table, a page is one range of `usage_subject` and a capped range of `usage` per subject, or one range
-    of `usage` where each subject has one usage (2.5); before it's built, the stream is grouped as the tab's is. The
-    HTML tab still pages by usage. A heavily used entity's usages waiting for the usage table get 503 with `Retry-After`
-    (the tab's poll interval); usages or an individual's types that can't be read get 500, as do an entity's usages too
-    many to stream when the usage table's build failed, saying so. The annotations and axioms panels report theirs as
-    the page does: no groups, with `too_many` or a reason annotations were left out.
+    (`usages`), and whether that's more than it lists (`more`), so a page holds at most 100 × 50; a page of such
+    subjects can be too large to give (500), when a smaller `page_size` helps. That's the Usage tab's caps on a page's
+    fragments (2.8: 64 MiB, 5,000 IRIs, 2,000 axiom annotations); the annotations bind first, on `hasDbXref`'s pages,
+    whose usages are axiom annotations. No page of Uberon, HPO or NCBITaxon comes near: at 100 subjects, the most were
+    1,389 annotations (Uberon's `hasDbXref`, 1,537 usages), 322 IRIs and 1.1 MB, every page of Uberon and HPO measured
+    and NCBITaxon's largest; at 25, 443 annotations. From the usage table, a page is one range of `usage_subject` and a
+    capped range of `usage` per subject, or one range of `usage` where each subject has one usage (2.5); before it's
+    built, the stream is grouped as the tab's is. The HTML tab still pages by usage. A heavily used entity's usages
+    waiting for the usage table get 503 with `Retry-After` (the tab's poll interval); usages or an individual's types
+    that can't be read get 500, as do an entity's usages too many to stream when the usage table's build failed, saying
+    so. The annotations and axioms panels report theirs as the page does: no groups, with `too_many` or a reason
+    annotations were left out.
+  - One subject's usages have a route of their own, `entity/usage/subject` _(P-79)_, not a `subject` parameter on
+    `entity/usage`, so what a page counts doesn't depend on a parameter: here `page_size` (`PAGE_USAGES` by default, at
+    most 500) and `total` count the subject's usages, as the RDF states them. An axiom stated twice with blank nodes,
+    such as a subclass axiom with a restriction, is two usages but one OWL axiom, so a page that has both gives it once,
+    as the tab and `entity/usage` do, and a client goes by `total` to find the last page. They're in the tab's order, so
+    by default page 1 has the axioms `entity/usage` gives, and the next pages the rest. Without `subject`, they're the
+    usages with no single subject, so an unknown parameter is refused (400), lest a misspelled `subject` get those. A
+    subject that doesn't use the entity, whether or not it's an entity itself, has an empty page 1, not a 404. The usage
+    table has no index by subject, which would grow its file for this route alone. A subject's run is found by a binary
+    search instead, since an entity's subjects are numbered in the tab's order: each step reads one subject's first
+    usage, and its name from the derived database, to compare by the key the stream is sorted by
+    (`browl.usages.subject_orders`). That's about 22 steps for 3 M subjects; the page is then one range of `usage`.
+    Before the table is built, the entity's stream is filtered by subject, and the 503 and 500 are as for
+    `entity/usage`, by the entity's count.
   - Every enumerated value the API's own fields give or take is in lower case, its words joined by dashes
     (`object-property`, `sub-class-of`), from the API's own enums (`browl.api_models`), which spell the pages' member
     for member, so `EntityType`'s stored values (`object_property`), and with them the derived database and the pages'
@@ -4260,6 +4276,7 @@ go into this document.
 | P-52 | Search by CURIE or IRI: an exact one finds its entity first, a partial CURIE completes; submitting one that names one entity opens its page; an index on `entity.curie` (shared with P-40), measured on NCBITaxon against N-2 (2.6; [P-52 findings](../research/P-52/README.md)) | U-21 | P-11, P-19, P-20 | Done | [#244](https://github.com/jclerman/browl/issues/244) |
 | P-33 | JSON API over the pages' data: routes under `api/v1/` returning the models the pages render, and API tokens (2.8, 2.11, 2.13) | U-42 | P-16, P-17, P-18, P-19, P-27, P-38, P-47, P-48, P-49 | Done | [#76](https://github.com/jclerman/browl/issues/76) |
 | P-60 | List entities through the JSON API, all or by type, by name to the end, with an optional text that a word of the name starts with, a deprecation filter and exact totals; a route for each OWL entity type, declared datatypes among them; an FTS5 index of the entities in name order (2.5, 2.13) | U-42 | P-33, P-39, P-41, P-48, P-51 | Done | [#287](https://github.com/jclerman/browl/issues/287) |
+| P-79 | In the JSON API, flag a subject whose usages are cut off (`more`), and a route that pages through one subject's usages, or those with no single subject (2.13) | U-42 | P-27, P-33 | Done | [#368](https://github.com/jclerman/browl/issues/368) |
 | P-82 | An API route that lists the properties search covers in the served ontology, with their value counts and which are searched by default (2.13) | U-42 | P-33, P-42 | Done | [#372](https://github.com/jclerman/browl/issues/372) |
 | P-84 | Filter search by deprecation, on the Advanced search page, in its suggestions and in the JSON API; list entities on that page without a search term, by type or deprecation; the CURIE and whether it's undeclared on each of the API's search results, whose unknown parameters are refused (2.5, 2.6, 2.9, 2.13) | U-57, U-10, U-42 | P-39, P-60, P-82 | Done | [#378](https://github.com/jclerman/browl/issues/378) |
 | P-85 | Every route in `admin/docs`, the website's in sections of their own, but for a short list of exceptions that a test checks; each Swagger page says what it covers (2.13) | U-42 | P-33 | To do | [#379](https://github.com/jclerman/browl/issues/379) |

@@ -716,6 +716,8 @@ class UsageGroup(Documented, BaseModel):
         subject: The entity whose axioms they are, or an IRI that's no entity's; None for those with no single subject.
         usages: How many usages the subject has in all. Its axioms are those of its first
             `browl.usage_tab.PAGE_USAGES` (50), so they may be fewer.
+        more: Whether the subject has more usages than those whose axioms are given; `entity/usage/subject` gives them
+            all.
         axioms: The axioms, whole, each with its annotations.
     """
 
@@ -723,6 +725,7 @@ class UsageGroup(Documented, BaseModel):
 
     subject: EntityLink | None
     usages: NonNegativeInt
+    more: bool
     axioms: list[owl.AnyAxiom]
 
 
@@ -738,6 +741,23 @@ class UsagePage(Page[UsageGroup]):
     """
 
     usages: NonNegativeInt
+    annotations_left_out: LeftOut | None = None
+    entities: EntityRefs
+
+
+class SubjectUsagePage(Page[owl.AnyAxiom]):
+    """A page of one subject's usages of an entity, or of those with no single subject.
+
+    `page_size` and `total` count usages, as the RDF states them. `items` holds their axioms, whole, with their
+    annotations: one each, but usages on the page that state the same axiom share one.
+
+    Attributes:
+        subject: The entity whose axioms they are, or an IRI that's no entity's; None for those with no single subject.
+        annotations_left_out: Why the axioms are without their annotations, if they are; else None.
+        entities: The name and page of each IRI the page's axioms and their annotations mention, by IRI.
+    """
+
+    subject: EntityLink | None
     annotations_left_out: LeftOut | None = None
     entities: EntityRefs
 

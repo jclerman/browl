@@ -7,7 +7,7 @@ import re
 import sqlite3
 from collections import Counter
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +16,7 @@ import jpype
 import pytest
 from starlette.requests import Request
 
+import browl.api
 import browl.axioms
 import browl.fuseki
 import browl.lookup
@@ -52,7 +53,7 @@ from browl.usage_tab import (
     sorted_usages,
     usage_label,
 )
-from browl.usages import MAX_STREAMED_USAGES, Usage, UsageStore, read_usages
+from browl.usages import MAX_STREAMED_USAGES, OneSubject, Usage, UsageStore, read_usages
 from tests.helpers import (
     LocalRenderer,
     TestClient,
@@ -252,7 +253,7 @@ def test_order() -> None:
         ordered = sorted_usages(connection, usages)
         assert sorted_usages(connection, reversed(usages)) == ordered
         with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(browl.usage_tab, "LOOKUP_BATCH", 2)  # the names read in several queries
+            patch.setattr(browl.usages, "LOOKUP_BATCH", 2)  # the names read in several queries
             assert sorted_usages(connection, usages) == ordered
     subjects = [usage.subject and usage.subject.removeprefix(NS) for usage in ordered]
     assert subjects == ["z", "a", "a", "a", "b", "pun", "m", None, "http://another.org/x", "http://other.org/x"]
@@ -599,6 +600,63 @@ def test_table_pages(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> Non
     assert state.usage_counts is kept[1]
 
 
+@pytest.mark.parametrize("table", [False, True], ids=["streamed", "table"])
+def test_api_subject_pages(client: TestClient, monkeypatch: pytest.MonkeyPatch, table: bool) -> None:
+    """Check that the API's pages of each subject's usages, together, are the axioms that `entity/usage` gives it.
+
+    None of the test ontology's subjects has more than `PAGE_USAGES` of an entity, so `entity/usage` gives them all.
+    With a smaller `PAGE_USAGES`, it gives those of the first page. Once the table is ready, nothing is streamed.
+    """
+
+    def get(route: str, **params: str | int) -> Any:
+        response = client.get(f"/_browl/api/v1/{route}", params=params)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def texts(axioms: list[Any]) -> list[str]:
+        return sorted(unlabelled(axiom["manchester"]) for axiom in axioms)
+
+    async def never(*args: object) -> None:
+        raise AssertionError("streamed")
+
+    several = set()  # whether a subject, and none, was seen with more than a page of usages
+    with usage_table(client) if table else nullcontext():
+        if table:
+            monkeypatch.setattr(browl.usage_tab, "read_usages", never)
+            monkeypatch.setattr(browl.usage_tab, "MAX_STREAMED_USAGES", 0)
+        for name in ("Animal", "Dog", "age", "remark", "partOf", "note"):
+            groups = get("entity/usage", iri=f"{NS}{name}", page_size=100)["items"]
+            with monkeypatch.context() as patch:
+                patch.setattr(browl.api, "PAGE_USAGES", 2)
+                cut_off = get("entity/usage", iri=f"{NS}{name}", page_size=100)["items"]
+            for group, first in zip(groups, cut_off, strict=True):
+                assert not group["more"]
+                assert first["more"] == (group["usages"] > 2)
+                subject = group["subject"]
+                params: dict[str, str | int] = {"iri": f"{NS}{name}", "page_size": 2}
+                if subject is not None:
+                    params["subject"] = subject["iri"]
+                pages = [
+                    get("entity/usage/subject", page=page, **params)
+                    for page in range(1, math.ceil(group["usages"] / 2) + 1)
+                ]
+                assert {page["total"] for page in pages} == {group["usages"]}
+                assert all(page["subject"] == subject for page in pages)
+                assert [len(page["items"]) for page in pages[:-1]] == [2] * (len(pages) - 1)
+                assert texts([axiom for page in pages for axiom in page["items"]]) == texts(group["axioms"])
+                assert texts(pages[0]["items"]) == texts(first["axioms"])
+                past = {**params, "page": len(pages) + 1}
+                assert client.get("/_browl/api/v1/entity/usage/subject", params=past).status_code == 404
+                if len(pages) > 1:
+                    several.add(subject is None)
+        unused = get("entity/usage/subject", iri=f"{NS}Animal", subject="http://example.org/nothing")
+        unrelated = get("entity/usage/subject", iri=f"{NS}Dog", subject=f"{NS}Kidney")
+    assert several == {False, True}
+    assert (unused["total"], unused["items"], unused["entities"]) == (0, [], {})
+    assert unused["subject"]["iri"] == "http://example.org/nothing"
+    assert (unrelated["total"], unrelated["subject"]["href"]) == (0, "/axioms#Kidney")  # an entity, so it's named
+
+
 def test_property_tree_counts(client: TestClient) -> None:
     """Check the property trees' counts (P-74): each property's Usage tab's count less its property axioms."""
     state: Any = client.app.state
@@ -676,11 +734,12 @@ def test_preparing_polls(client: TestClient, monkeypatch: pytest.MonkeyPatch) ->
     page = panel(client, "Animal").text
     assert preparing(page) is None
     assert MESSAGE in page
-    api = client.get("/_browl/api/v1/entity/usage", params={"iri": f"{NS}Animal"})
-    assert (api.status_code, api.json()) == (
-        500,
-        {"detail": "The entity has too many usages to list without the usage table, whose build failed."},
-    )
+    for route in ("entity/usage", "entity/usage/subject"):
+        api = client.get(f"/_browl/api/v1/{route}", params={"iri": f"{NS}Animal"})
+        assert (api.status_code, api.json()) == (
+            500,
+            {"detail": "The entity has too many usages to list without the usage table, whose build failed."},
+        )
 
 
 def test_no_usages(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -725,7 +784,10 @@ def test_failure(
 
 
 def test_failure_keys(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check a Usage page's failure key: its generation, IRI and page, so a failed page fails, but not the next."""
+    """Check a Usage page's failure key: its generation, IRI and page, so a failed page fails, but not the next.
+
+    A page of one subject's usages has the subject in its key too. A page without usages isn't rendered.
+    """
     calls: list[bytes] = []
 
     class OutOfHeap(LocalRenderer):
@@ -743,7 +805,16 @@ def test_failure_keys(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> No
     assert len(calls) == 2
     generation = client.app.state.jobs.state.ready_generation
     key = FailureKey(generation, f"{NS}Dog", RenderPanel.USAGE, (1, 1, None))
-    assert renderer.failures._strikes == {key: STRIKES, key._replace(page=(2, 1, None)): STRIKES}
+    expected = {key: STRIKES, key._replace(page=(2, 1, None)): STRIKES}
+    assert renderer.failures._strikes == expected
+    for subject, status in (("Cat", 500), ("Dog", 500), ("Kidney", 200)):  # Kidney doesn't use Animal
+        params = {"iri": f"{NS}Animal", "subject": f"{NS}{subject}", "page_size": "7"}
+        assert client.get("/_browl/api/v1/entity/usage/subject", params=params).status_code == status
+        if status == 500:
+            page = (1, 7, OneSubject(IRI(f"{NS}{subject}")))
+            expected[FailureKey(generation, f"{NS}Animal", RenderPanel.USAGE, page)] = STRIKES
+    assert len(calls) == 4
+    assert renderer.failures._strikes == expected
 
 
 def test_too_many_iris(client: TestClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:

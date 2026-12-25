@@ -64,6 +64,7 @@ from browl.api_models import (
     SearchableProperty,
     SearchPage,
     SearchResult,
+    SubjectUsagePage,
     UsageGroup,
     UsagePage,
     User,
@@ -109,7 +110,7 @@ from browl.hierarchy_column import fetch_types
 from browl.home import read_home
 from browl.individuals import PAGE_MEMBERS, member_count, read_member_page
 from browl.jobs import JobState
-from browl.links import entity_name, read_entity_links
+from browl.links import EntityLink, entity_name, read_entity_links
 from browl.loading import dataset_name
 from browl.names import name_properties, normalize
 from browl.overview import read_annotations_panel, read_axioms_panel, read_equivalents
@@ -132,8 +133,8 @@ from browl.search_page import PAGE_SIZE as SEARCH_PAGE
 from browl.search_page import PropertyChoice, empty_choices, property_choices, read_ids
 from browl.settings import Settings
 from browl.swagger_ui import swagger_ui_html
-from browl.usage_tab import PAGE_USAGES, POLL_S, read_usage_tab
-from browl.usages import ready_store
+from browl.usage_tab import PAGE_USAGES, POLL_S, UsageTab, read_usage_tab
+from browl.usages import OneSubject, ready_store
 
 logger = logging.getLogger(__name__)
 
@@ -148,6 +149,9 @@ USAGE_PAGE = 25
 
 MAX_USAGE_PAGE = 100
 """The largest `page_size` of a page of usages, which counts subjects; each lists at most `PAGE_USAGES` usages."""
+
+MAX_SUBJECT_USAGE_PAGE = 500
+"""The largest `page_size` of a page of one subject's usages; the default is `PAGE_USAGES`, as `entity/usage` lists."""
 
 MAX_MEMBER_PAGE = 500
 """The largest `page_size` of a page of a class's individuals; `individuals`, an entity list, has `MAX_LIST_PAGE`."""
@@ -307,6 +311,28 @@ class EntitiesParams(ListParams):
         list[OWLEntityType] | None,
         Field(description="The entity types to list, e.g. `class` or `object-property`; all if none."),
     ] = None
+
+
+class SubjectUsageParams(BaseModel):
+    """The parameters of a page of one subject's usages.
+
+    Any other is refused: `subject` misspelled would otherwise get the usages with no single subject.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    iri: Annotated[IRI, Field(description="The IRI of the entity that's used.")]
+    subject: Annotated[
+        IRI | None,
+        Field(
+            description="The IRI of the subject whose usages to give, as `entity/usage` has it. Leave it out for the"
+            " usages with no single subject, whose `subject` is null there."
+        ),
+    ] = None
+    page: PageParam = 1
+    page_size: Annotated[int, Field(ge=1, le=MAX_SUBJECT_USAGE_PAGE, description="How many usages a page holds.")] = (
+        PAGE_USAGES
+    )
 
 
 @public.get("/info")
@@ -571,25 +597,24 @@ async def tree_roots(
     return _child_page(page, page_size, *await read_derived(request, read))
 
 
-@router.get("/entity/usage")
-async def entity_usage(
+async def _usage_tab(
     request: Request,
-    iri: IRIParam,
-    page: PageParam = 1,
-    page_size: Annotated[
-        int, Query(ge=1, le=MAX_USAGE_PAGE, description="How many subjects a page holds, each with its usages.")
-    ] = USAGE_PAGE,
-) -> UsagePage:
-    """Return a page of an entity's Usage tab: the axioms of other entities that mention it, by subject.
+    iri: IRI,
+    page: int,
+    page_size: int,
+    per_subject: int | None = None,
+    only: OneSubject | None = None,
+) -> UsageTab:
+    """Return a page of an entity's usages (`browl.usage_tab.read_usage_tab`), whose `groups` and `count` aren't None.
 
-    A page holds `page_size` subjects, by name, those with no single subject as one, each with how many usages it has
-    and the axioms of its first `PAGE_USAGES`. An entity with very many usages may wait for the usage table's build
-    after a load: 503, with `Retry-After`.
+    Raises:
+        HTTPException: 404, no entity has the IRI, or the page is past the last; 503, the usages wait for the usage
+            table; 500, they can't be given.
     """
     state = await request.app.state.jobs.current()
     await _entities(request, state, iri)
     try:
-        usage = await read_usage_tab(request, state, iri, page, page_size, per_subject=PAGE_USAGES)
+        usage = await read_usage_tab(request, state, iri, page, page_size, per_subject, only)
     except PageNotFoundError as error:
         raise _page_past(page) from error
     if usage.preparing:
@@ -605,14 +630,44 @@ async def entity_usage(
             status.HTTP_500_INTERNAL_SERVER_ERROR,
             "The entity has too many usages to list without the usage table, whose build failed.",
         )
-    if usage.groups is None or usage.count is None or usage.subjects is None:
+    if usage.groups is None or usage.count is None:
         raise _unreadable("usages")
+    return usage
+
+
+def _subject_link(subject: IRI | None, links: Mapping[IRI, EntityLink]) -> EntityLink | None:
+    return None if subject is None else linked([subject], links)[0]
+
+
+@router.get("/entity/usage")
+async def entity_usage(
+    request: Request,
+    iri: IRIParam,
+    page: PageParam = 1,
+    page_size: Annotated[
+        int, Query(ge=1, le=MAX_USAGE_PAGE, description="How many subjects a page holds, each with its usages.")
+    ] = USAGE_PAGE,
+) -> UsagePage:
+    """Return a page of an entity's Usage tab: the axioms of other entities that mention it, by subject.
+
+    A page holds `page_size` subjects, by name, those with no single subject as one, each with how many usages it has
+    and the axioms of its first `PAGE_USAGES`; `more` says if it has others, which `entity/usage/subject` gives. An
+    entity with very many usages may wait for the usage table's build after a load: 503, with `Retry-After`.
+    """
+    usage = await _usage_tab(request, iri, page, page_size, per_subject=PAGE_USAGES)
+    assert usage.groups is not None and usage.count is not None and usage.subjects is not None  # read by subject
     links = usage.links
     groups = []
     for group in usage.groups:
         assert group.usages is not None  # each has it, read by subject
-        subject = None if group.subject is None else linked([group.subject], links)[0]
-        groups.append(UsageGroup(subject=subject, usages=group.usages, axioms=list(group.axioms)))
+        groups.append(
+            UsageGroup(
+                subject=_subject_link(group.subject, links),
+                usages=group.usages,
+                more=group.usages > PAGE_USAGES,
+                axioms=list(group.axioms),
+            )
+        )
     return UsagePage(
         page=page,
         page_size=page_size,
@@ -621,6 +676,36 @@ async def entity_usage(
         usages=usage.count,
         annotations_left_out=left_out(usage.annotations_left_out),
         entities=entity_refs(axiom_iris(axiom for group in groups for axiom in group.axioms), links),
+    )
+
+
+@router.get("/entity/usage/subject")
+async def entity_usage_subject(request: Request, params: Annotated[SubjectUsageParams, Query()]) -> SubjectUsagePage:
+    """Return a page of one subject's usages of an entity: the subject's axioms that mention it.
+
+    Use it for a subject whose `more` is true in `entity/usage`. The usages are in the same order, so with the default
+    `page_size` the first page has the axioms given there, and the next pages have the rest. Within a page, the axioms
+    are sorted by kind and text.
+
+    Use `total` to tell which page is the last, not the number of `items`. Usages that state the same axiom, each with
+    blank nodes of its own, are one item on a page, so any page may have fewer items than `page_size`.
+
+    Without `subject`, they're the usages with no single subject. A subject that doesn't use the entity has none: an
+    empty page, whose `total` is 0. An entity with very many usages may wait for the usage table's build after a load:
+    503, with `Retry-After`.
+    """
+    only = OneSubject(params.subject)
+    usage = await _usage_tab(request, params.iri, params.page, params.page_size, only=only)
+    assert usage.groups is not None and usage.listed is not None  # read by usage
+    axioms = [axiom for group in usage.groups for axiom in group.axioms]
+    return SubjectUsagePage(
+        page=params.page,
+        page_size=params.page_size,
+        total=usage.listed,
+        items=axioms,
+        subject=_subject_link(params.subject, usage.links),
+        annotations_left_out=left_out(usage.annotations_left_out),
+        entities=entity_refs(axiom_iris(axioms), usage.links),
     )
 
 

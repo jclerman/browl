@@ -163,10 +163,12 @@ browl serves what its pages show as JSON too, for programs: routes under `/_brow
 every model, at `/_browl/api/v1/docs`, which anyone may open. An entity is named by its IRI, as in
 `/_browl/api/v1/entity?iri=…`, and a paged route takes `page` and `page_size` and answers with `page`, `page_size`,
 `total`, `total_exact` and `items`. Usage (`/_browl/api/v1/entity/usage?iri=…`) is paged by subject: each item is one
-subject's axioms that use the entity, with how many usages it has. Search (`/_browl/api/v1/search?q=…`) finds only exact
-matches unless asked for `match=all`, and says which property each result matched through, or that it matched by its
-CURIE or IRI (`matched_by`). `deprecated=false` leaves out the deprecated entities, and `deprecated=true` finds only those.
-A parameter that search doesn't have, such as a misspelled one, is refused with a 400.
+subject's axioms that use the entity, with how many usages it has (`usages`). If it has more than are given, `more` is
+true, and `/_browl/api/v1/entity/usage/subject?iri=…&subject=…` gives them all, up to 500 to a page. Leave out `subject`
+there for the usages with no single subject, whose `subject` is null. Search (`/_browl/api/v1/search?q=…`) finds only
+exact matches unless asked for `match=all`, and says which property each result matched through, or that it matched by
+its CURIE or IRI (`matched_by`). `deprecated=false` leaves out the deprecated entities, and `deprecated=true` finds only
+those. A parameter that search doesn't have, such as a misspelled one, is refused with a 400.
 
 To search only some properties, give each one's IRI as `property=`. `/_browl/api/v1/search/properties` lists those you
 can use with the ontology being served: the same ones as the Advanced search page offers, with how many values each has
