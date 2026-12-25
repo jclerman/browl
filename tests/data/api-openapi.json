@@ -7408,7 +7408,7 @@
     },
     "/_browl/api/v1/search/properties": {
       "get": {
-        "description": "Return the properties that `search` can search in this ontology: the only ones its `property=` accepts.\n\nThey're the annotation properties with short values, such as names, synonyms and IDs, in the order the Advanced\nsearch page lists them. Those with long text, such as definitions and comments, can't be searched, so they aren't\nlisted. Those with nothing to search are listed only with `include_empty=true`.",
+        "description": "Return the properties that `search` can search in this ontology, whose IRIs its `property=` takes.\n\nThey're the annotation properties with short text, such as names, synonyms and IDs, and any other property that\nentities' names come from. They're in the order the Advanced search page lists them.\n\n`search` also accepts annotation properties that have no text on any entity, though it finds no values of them. Add\n`include_empty=true` to list those too. It refuses any other property, including those with long text, such as\ndefinitions and comments, which it can't search yet.",
         "operationId": "searchable_properties__browl_api_v1_search_properties_get",
         "parameters": [
           {
@@ -7430,13 +7430,13 @@
             }
           },
           {
-            "description": "Whether to also list, last, the ontology's annotation properties that have no text on any entity, so `search` accepts them but finds nothing. They may still be used: their values may be IRIs or dates, or be on axioms.",
+            "description": "Whether to also list, last, the ontology's annotation properties that have no text on any entity. `search` accepts them, but finds no values of them. They may still be used: their values may be IRIs or dates, or be on axioms.",
             "in": "query",
             "name": "include_empty",
             "required": false,
             "schema": {
               "default": false,
-              "description": "Whether to also list, last, the ontology's annotation properties that have no text on any entity, so `search` accepts them but finds nothing. They may still be used: their values may be IRIs or dates, or be on axioms.",
+              "description": "Whether to also list, last, the ontology's annotation properties that have no text on any entity. `search` accepts them, but finds no values of them. They may still be used: their values may be IRIs or dates, or be on axioms.",
               "title": "Include Empty",
               "type": "boolean"
             }

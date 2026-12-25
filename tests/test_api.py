@@ -1924,6 +1924,96 @@ def test_search_properties_access(secured: TestClient, data_dir: Path) -> None:
     assert response.status_code == 200
 
 
+def searchable(
+    app: FastAPI, client: TestClient, properties: Sequence[str], values: Sequence[tuple[str, str]] = (), **stage: Any
+) -> dict[str, tuple[int, int]]:
+    """Load an ontology with a class and these annotation properties; return the searchable ones' value counts, by IRI.
+
+    `values` gives the class's, as (property, text); `stage`, more of `derived_stage`'s arguments. Each property comes
+    once, the empty ones too, and `search` accepts exactly those listed.
+    """
+    entities = [(ex("Top"), CLASS), *[(iri, ANNOTATION_PROPERTY) for iri in properties]]
+    rows = [(ex("Top"), prop, text, None) for prop, text in values]
+    app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities, annotation_values=rows, **stage))
+    client.call(app.state.jobs.start)
+    client.call(app.state.jobs.wait)
+    listed = get(client, "search/properties", include_empty=True)
+    found = {each["iri"]: (each["values"], each["sub_values"]) for each in listed}
+    assert len(found) == len(listed)
+    for iri in properties:
+        response = client.get(f"{API}/search", params={"q": "x", "property": iri})
+        assert response.status_code == (200 if iri in found else 400), iri
+    return found
+
+
+RELATED, EXACT = f"{OBO_IN_OWL}hasRelatedSynonym", f"{OBO_IN_OWL}hasExactSynonym"
+COMMENT = f"{RDFS}comment"
+PROSE = "This text has more than eight words, so its property is prose."
+
+
+@pytest.mark.parametrize(
+    ("parent", "child", "values", "expected"),
+    [
+        (ex("parent"), ex("child"), ["cor"], {ex("parent"): (0, 1), ex("child"): (1, 0)}),
+        (ex("parent"), ex("child"), [PROSE], {}),  # both are prose
+        (RELATED, EXACT, [], {RELATED: (0, 0), EXACT: (0, 0)}),
+        (RELATED, COMMENT, ["cor"], {RELATED: (0, 0)}),  # the child is prose, so its value isn't searched
+    ],
+    ids=["value below", "prose below", "nothing below", "built-in prose below"],
+)
+def test_search_properties_with_sub_property(
+    client: TestClient,
+    app: FastAPI,
+    parent: str,
+    child: str,
+    values: list[str],
+    expected: dict[str, tuple[int, int]],
+) -> None:
+    """Check that a property without values of its own is empty only if search finds none under it either."""
+    rows = [(child, text) for text in values]
+    assert searchable(app, client, [parent, child], rows, sub_properties=[(child, parent)]) == expected
+
+
+def test_search_properties_undeclared(client: TestClient, app: FastAPI) -> None:
+    """Check that properties used but not declared are listed, and are empty only if they have no text (#374)."""
+    used, linking = ex("used"), ex("linking")
+    found = searchable(app, client, [used, linking], [(used, "cor")], undeclared=[used, linking])
+    assert found == {used: (1, 0), linking: (0, 0)}
+    assert get(client, "search", q="cor", property=used)["total"] == 1
+
+
+def test_search_properties_empty_names(client: TestClient, app: FastAPI) -> None:
+    """Check that the empty properties are in order of name, ignoring case, and named as others are."""
+    long = "z" * (MAX_NAME_CHARS + 50)
+    names = {
+        ex("a1"): ("Banana", None),
+        ex("c2"): (None, "ex:c2"),
+        ex("z1"): ("apple", None),
+        ex("m1"): ("cherry", None),
+        ex("b1"): (long, None),
+    }
+    searchable(app, client, list(names), names=names)
+    listed = [each["name"] for each in get(client, "search/properties", include_empty=True)]
+    assert listed == ["apple", "Banana", "cherry", "ex:c2", cut_name(long)]
+
+
+def test_search_properties_empty_name_property(data_dir: Path) -> None:
+    """Check that an empty name property is listed, by its name in `NAME_PROPERTIES`, though a built-in prose one."""
+    app = make_app(settings={"NAME_PROPERTIES": ["rdfs:label", "rdfs:comment"]})
+    with TestClient(app) as client:
+        assert searchable(app, client, [COMMENT]) == {COMMENT: (0, 0)}
+        [listed] = get(client, "search/properties", include_empty=True)
+    assert (listed["name"], listed["by_default"]) == ("rdfs:comment", True)
+
+
+def test_search_empty_property_finds_ids(client: TestClient) -> None:
+    """Check that a search of an empty property still finds an entity by its IRI, and unknown properties are named."""
+    [result] = get(client, "search", q=ex("Top"), property=ex("note"))["items"]
+    assert (result["iri"], result["matched_by"]) == (ex("Top"), "iri")
+    detail = error(client, "search", 400, q="x", property=[ex("z"), ex("note"), ex("a")])
+    assert detail == f"Search has no such property: {ex('a')}, {ex('z')}."
+
+
 def test_search_accepts_properties_listed(client: TestClient, app: FastAPI) -> None:
     """Check that `search` accepts exactly the properties listed, and by default searches those marked so.
 

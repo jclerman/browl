@@ -21,7 +21,6 @@ from pydantic.dataclasses import dataclass as validated_dataclass
 from browl.derived import DerivedReader
 from browl.enums import EntityType, SearchMatchedBy
 from browl.names import LAST_CHAR, language_ranks, normalize, word_starts
-from browl.precache.values import PROSE_PROPERTIES
 from browl.rdf import IRI
 
 if TYPE_CHECKING:
@@ -869,29 +868,6 @@ def search_properties(connection: sqlite3.Connection, order: Sequence[str] = ())
     (`SearchProperty.label`), case ignored, then IRI.
     """
     return [found for _, found in _walk(_Fixed.read(connection).properties, order)]
-
-
-def empty_properties(connection: sqlite3.Connection) -> list[SearchProperty]:
-    """Return the ontology's annotation properties that search finds nothing in, by label, then IRI.
-
-    They're those declared, or used without a declaration, with no text values on entities, whether their own or their
-    sub-properties'. Their values, if any, are IRIs, dates or numbers, or are on axioms. Prose properties
-    (`browl.precache.values.PROSE_PROPERTIES`, or classified so) are left out, as search doesn't cover them.
-    """
-    rows = connection.execute(
-        "SELECT e.iri, e.display_name, e.curie, coalesce(p.by_default, 0) FROM entity AS e"
-        " LEFT JOIN search_property AS p ON p.iri = e.iri"
-        " WHERE e.type = ? AND (p.id IS NULL OR (NOT p.prose AND p.value_count = 0 AND NOT EXISTS ("
-        "SELECT 1 FROM sub_property AS s JOIN search_property AS below ON below.id = s.sub"
-        " WHERE s.property = p.id AND NOT below.prose AND below.value_count > 0)))",
-        (EntityType.ANNOTATION_PROPERTY,),
-    )
-    found = [
-        SearchProperty(IRI.trusted(iri), name, curie, prose=False, by_default=bool(default), values=0, sub_values=0)
-        for iri, name, curie, default in rows
-        if iri not in PROSE_PROPERTIES
-    ]
-    return sorted(found, key=lambda each: (each.label.casefold(), each.iri))
 
 
 def _walk(properties: Iterable[tuple[int, SearchProperty]], order: Sequence[str]) -> list[tuple[int, SearchProperty]]:

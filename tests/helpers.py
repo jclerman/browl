@@ -1008,7 +1008,7 @@ def derived_stage(
     names: Mapping[str, tuple[str | None, str | None]] | None = None,
     equivalence_groups: Sequence[Sequence[str]] = (),
     edges: Sequence[tuple[str, str, str]] | None = None,
-    annotation_values: Sequence[tuple[str, str, str, str | None]] = (),
+    annotation_values: Sequence[tuple[str, str, str, str | None]] | None = None,
     sub_properties: Sequence[tuple[str, str]] = (),
     types: Sequence[tuple[str, str]] = (),
     undeclared: Collection[str] = (),
@@ -1022,16 +1022,16 @@ def derived_stage(
     hook writes them (`browl.precache.entities`). `names` gives IRIs' display names and CURIEs; `equivalence_groups`
     classes' equivalence groups (the `equiv_group` table), each with its representative first. `edges`, if given,
     are the edges query's rows, (child, relation IRI, parent), from which the hierarchies hook fills `equiv_group`,
-    `edge`, `counts` and `root`. `annotation_values` gives annotation values, (IRI, property IRI, value, language), and
-    `sub_properties` the sub-property query's rows, (sub-property, property), from which the annotation values hook
-    fills its tables (`browl.precache.values`) and the search hook its index (`browl.search`). `types` gives the
-    members hook's types query's rows, (individual IRI, class IRI), from which it fills `member`
-    (`browl.precache.members`), always with every named individual under the stand-in. `undeclared` gives the IRIs
-    of annotation properties used but not declared (`entity.undeclared`), and `deprecated` the deprecated IRIs
+    `edge`, `counts` and `root`. `annotation_values`, if given, even if empty, gives annotation values, (IRI, property
+    IRI, value, language), and `sub_properties` the sub-property query's rows, (sub-property, property), from which the
+    annotation values hook fills its tables (`browl.precache.values`) and the search hook its index (`browl.search`).
+    `types` gives the members hook's types query's rows, (individual IRI, class IRI), from which it fills `member`
+    (`browl.precache.members`), always with every named individual under the stand-in. `undeclared` gives the IRIs of
+    annotation properties used but not declared (`entity.undeclared`), and `deprecated` the deprecated IRIs
     (`entity.deprecated`, `browl.precache.deprecated`), and `datatypes` the declared datatypes (`datatype`). The entity
     lists are always filled, as their hook fills them (`browl.precache.lists`). With `curies`, the job's prefixes are
-    stored, and the CURIEs `names` doesn't give are set from them, as the names hook does (`browl.precache.names`),
-    and their local parts indexed, as the search hook does (`browl.search.fill_local_parts`).
+    stored, and the CURIEs `names` doesn't give are set from them, as the names hook does (`browl.precache.names`), and
+    their local parts indexed, as the search hook does (`browl.search.fill_local_parts`).
     """
 
     def build(context: JobContext) -> None:
@@ -1069,7 +1069,7 @@ def derived_stage(
                     [(child, hierarchies.RELATION_CODES[relation], parent) for child, relation, parent in edges],
                 )
                 hierarchies.fill_staged(connection)
-            if annotation_values:
+            if annotation_values is not None:
                 words: defaultdict[str, Counter[int]] = defaultdict(Counter)
                 for _, prop, value, _ in annotation_values:
                     words[prop][len(value.split())] += 1
