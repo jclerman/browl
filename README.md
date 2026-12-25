@@ -28,7 +28,7 @@
 | browl/entity\_rdf.py            |       99 |        0 |    100.00% |           |
 | browl/enums.py                  |       85 |        0 |    100.00% |           |
 | browl/frames.py                 |      160 |        0 |    100.00% |           |
-| browl/fuseki.py                 |      259 |        1 |     99.61% |       448 |
+| browl/fuseki.py                 |      257 |        1 |     99.61% |       447 |
 | browl/hierarchy.py              |      151 |        0 |    100.00% |           |
 | browl/hierarchy\_column.py      |      183 |        2 |     98.91% |  201, 376 |
 | browl/home.py                   |       65 |        0 |    100.00% |           |
@@ -69,7 +69,7 @@
 | browl/precache/search.py        |        5 |        0 |    100.00% |           |
 | browl/precache/stage.py         |      209 |        0 |    100.00% |           |
 | browl/precache/usage\_table.py  |      173 |        0 |    100.00% |           |
-| browl/precache/values.py        |      112 |        1 |     99.11% |       202 |
+| browl/precache/values.py        |      124 |        1 |     99.19% |       220 |
 | browl/prefixes.py               |       92 |        1 |     98.91% |        95 |
 | browl/process.py                |      221 |        0 |    100.00% |           |
 | browl/progress\_text.py         |       12 |        0 |    100.00% |           |
@@ -97,7 +97,7 @@
 | browl/usage\_tables.py          |      310 |        2 |     99.35% |   171-172 |
 | browl/usages.py                 |      244 |        2 |     99.18% |  290, 366 |
 | browl/users\_page.py            |      139 |        0 |    100.00% |           |
-| **TOTAL**                       | **14347** |   **84** | **99.41%** |           |
+| **TOTAL**                       | **14357** |   **84** | **99.41%** |           |
 
 
 ## Setup coverage badge
