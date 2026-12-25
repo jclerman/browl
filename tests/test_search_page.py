@@ -39,6 +39,8 @@ XREF = "http://www.geneontology.org/formats/oboInOwl#hasDbXref"
 DEFINITION = "http://purl.obolibrary.org/obo/IAO_0000115"
 SUB_LABEL = f"{EX}subLabel"
 SOURCE = f"{EX}source"
+LOOSE = f"{EX}loose"
+"""An annotation property that's used but not declared."""
 SEARCH = "/_browl/search"
 MANY = PAGE_SIZE + 5
 """How many classes named "item …" there are: more than a page."""
@@ -70,6 +72,7 @@ def search_stage(deprecated: Sequence[str] = ()) -> object:
         (SUB_LABEL, EntityType.ANNOTATION_PROPERTY),
         (XREF, EntityType.ANNOTATION_PROPERTY),
         (SOURCE, EntityType.ANNOTATION_PROPERTY),
+        (LOOSE, EntityType.ANNOTATION_PROPERTY),
     ]
     entities += [(ex(f"item{n}"), EntityType.CLASS) for n in range(MANY)]
     values: list[tuple[str, str, str, str | None]] = [
@@ -77,6 +80,7 @@ def search_stage(deprecated: Sequence[str] = ()) -> object:
         (ex("heart"), SYNONYM, "myocardium", "en"),
         (ex("heart"), SYNONYM, "cardiac muscle tissue", "en"),
         (ex("heart"), XREF, "FMA:7088", None),
+        (ex("heart"), LOOSE, "ticker", None),
         (ex("heart"), DEFINITION, "A hollow organ that pumps blood through the circulatory system.", "en"),
         (ex("myoblast"), LABEL, "Myoblast", "en"),
         (ex("hasPart"), LABEL, "has part", "en"),
@@ -105,10 +109,16 @@ def search_stage(deprecated: Sequence[str] = ()) -> object:
         SUB_LABEL: ("sub-label", None),
         XREF: ("database cross reference", None),
         SOURCE: ("source", None),
+        LOOSE: ("used, not declared", None),
     }
     names |= {ex(f"item{n}"): (f"item {n:03}", None) for n in range(MANY)}
     return derived_stage(
-        entities, names=names, annotation_values=values, sub_properties=[(SUB_LABEL, LABEL)], deprecated=deprecated
+        entities,
+        names=names,
+        annotation_values=values,
+        sub_properties=[(SUB_LABEL, LABEL)],
+        deprecated=deprecated,
+        undeclared=[LOOSE],
     )
 
 
@@ -403,7 +413,7 @@ def test_property_choices(client: TestClient) -> None:
     text = client.get(SEARCH, params={"q": "a"}).text
     assert "(none checked: names, IDs, and synonyms)" in text
     offered = re.findall(r'name="property" value="([^"]+)"', text)
-    assert offered == [LABEL, SYNONYM, XREF, SUB_LABEL, SOURCE]
+    assert offered == [LABEL, SYNONYM, XREF, SUB_LABEL, LOOSE, SOURCE]
     groups = re.findall(
         r'<fieldset class="property-group[^"]*">\s*<legend>([^<]+)</legend>(.*?)</fieldset>', text, re.DOTALL
     )
@@ -417,6 +427,7 @@ def test_property_choices(client: TestClient) -> None:
             ("has exact synonym", "2"),
             ("database cross reference", "1"),  # its values are on one entity each
             ("sub-label", "1"),
+            ("used, not declared", "1"),
         ],
         "Other properties": [("source", "3")],  # its value is on 3
     }

@@ -140,8 +140,8 @@ class SearchProperty:
 
     Attributes:
         iri: Its IRI.
-        name: Its display name; None if it isn't a declared entity (e.g. an undeclared built-in, `rdfs:label`).
-        curie: Its CURIE, as its entity page gives it (`entity.curie`), or if it isn't declared, by the same rule;
+        name: Its display name; None if it isn't an entity (e.g. a synonym property the ontology doesn't use).
+        curie: Its CURIE, as its entity page gives it (`entity.curie`), or if it isn't an entity, by the same rule;
             None if no prefix covers it.
         prose: Whether it's prose, rather than name-like: prose isn't in the lane index.
         by_default: Whether a query searches it when it names no properties.

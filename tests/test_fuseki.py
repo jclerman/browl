@@ -472,11 +472,12 @@ async def test_bulk_select_incomplete(body: str, match: str) -> None:
         await bulk_rows(answer(body))
 
 
-async def test_bulk_select_refuses_end_variable() -> None:
-    """Check that a bulk query can't use the marker's variable."""
-    with pytest.raises(ValueError, match=END_VARIABLE):
-        async with answer("").bulk_select("ds", f"SELECT ?{END_VARIABLE} {{}}"):
-            pass
+async def test_bulk_select_iri_named_as_marker() -> None:
+    """Check that a bulk query may name an ontology's IRI that contains the marker's name (#374)."""
+    iri = f"http://example.org/?{END_VARIABLE}"
+    client = answer(f"?s\t?{END_VARIABLE}\n<{iri}>\t\n\ttrue\n")
+    async with client.bulk_select("ds", f"SELECT ?s WHERE {{ VALUES ?s {{ <{iri}> }} }}") as stream:
+        assert [row async for row in stream] == [(IRI(iri),)]
 
 
 ENDLESS = "SELECT ?a ?b ?c WHERE { ?a ?p ?x . ?b ?q ?y . ?c ?r ?z }"
