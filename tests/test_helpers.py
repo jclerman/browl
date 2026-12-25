@@ -16,9 +16,9 @@ from starlette.routing import Route
 
 from browl import render_worker
 from browl.axioms import Fragment, fetch_fragment
-from browl.fuseki import UNION_GRAPHS, FusekiAdmin, FusekiClient, SelectResult, filled_query, ping
+from browl.fuseki import UNION_GRAPHS, FusekiAdmin, FusekiClient, NamedQuery, SelectResult, ping
 from browl.loading import count_fuseki, dataset_name
-from browl.precache.core import PREFIXES, sparql_file
+from browl.precache.core import sparql_file
 from browl.rdf import XSD, Literal
 from tests import helpers
 from tests.conftest import Build
@@ -29,6 +29,7 @@ from tests.helpers import (
     TestClient,
     fresh_generation,
     make_app,
+    named,
     new_dataset,
     new_test_dataset,
     serial,
@@ -271,15 +272,15 @@ def stand_in() -> httpx2.AsyncClient:
     return httpx2.AsyncClient(base_url="http://fuseki:3030", transport=httpx2.MockTransport(helpers.empty_fuseki))
 
 
-def select(query: str) -> Callable[[httpx2.AsyncClient], Awaitable[SelectResult]]:
+def select(query: str | NamedQuery) -> Callable[[httpx2.AsyncClient], Awaitable[SelectResult]]:
     """Return a call that runs a SELECT query on the stand-in."""
-    return lambda http: FusekiClient(http).select("ds", query)
+    return lambda http: FusekiClient(http).select("ds", query if isinstance(query, NamedQuery) else named(query))
 
 
 async def bulk(http: httpx2.AsyncClient) -> tuple[list[str], list[tuple[object, ...]]]:
     """Return the entities pre-caching hook's bulk query's variables, sorted, and its rows, from the stand-in."""
     async with FusekiClient(http).bulk_select(
-        "ds", sparql_file("entity-list.rq"), PREFIXES, default_graphs=UNION_GRAPHS
+        "ds", sparql_file("entity-list.rq"), default_graphs=UNION_GRAPHS
     ) as stream:
         return sorted(stream.variables), [row async for row in stream]
 
@@ -291,7 +292,7 @@ async def bulk(http: httpx2.AsyncClient) -> tuple[list[str], list[tuple[object, 
         (select(COMMENTED), SelectResult(("s", "p"), [])),
         (select("SELECT (COUNT (*) AS ?n) WHERE { ?s ?p ?o }"), SelectResult(("n",), [(ZERO,)])),
         (  # COUNT subqueries under a SELECT without one
-            select(filled_query(PREFIXES + sparql_file("usage-count.rq"), {"$entity": f"<{helpers.EX}a>"})),
+            select(sparql_file("usage-count.rq").for_entity(f"{helpers.EX}a")),
             SelectResult(("object", "predicate", "self"), [(ZERO, ZERO, ZERO)]),
         ),
         (lambda http: count_fuseki(FusekiClient(http), "ds"), {}),  # a COUNT with GROUP BY: no rows
@@ -331,7 +332,9 @@ async def test_empty_fuseki(call: Callable[[httpx2.AsyncClient], Awaitable[objec
         (lambda http: http.get("/ds/data"), "empty_fuseki has no answer to GET /ds/data"),
         (select("SELECT WHERE"), "rdflib couldn't run a query"),
         (  # rdflib fails on an empty VALUES block, which browl never sends (https://github.com/RDFLib/rdflib/pull/3695)
-            lambda http: FusekiClient(http).construct("ds", "CONSTRUCT { ?s ?p ?o } WHERE { VALUES (?s ?p ?o) { } }"),
+            lambda http: FusekiClient(http).construct(
+                "ds", named("CONSTRUCT { ?s ?p ?o } WHERE { VALUES (?s ?p ?o) { } }")
+            ),
             "rdflib couldn't run a query",
         ),
         (select("ASK { ?s ?p ?o }"), "empty_answer doesn't answer ASK queries"),

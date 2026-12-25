@@ -20,8 +20,10 @@ from browl.annotation_properties import (
     candidates,
 )
 from browl.enums import EntityType
+from browl.fuseki import NamedQuery
 from browl.precache.core import (
     BATCH_ROWS,
+    PREFIXES,
     PreCacheContext,
     batched,
     has_loaded_imports,
@@ -48,7 +50,9 @@ header (`entities`)."""
 DATATYPE = f"{RDFS}Datatype"
 """The class of the entity list's datatypes, which go to `datatype`, not `entity`, as they have no pages (U-52)."""
 
-PROPERTY_FACTS = f"""SELECT ?property ?kind
+PROPERTY_FACTS = NamedQuery(
+    "property-facts",
+    f"""SELECT ?property ?kind
 WHERE {{
   {{
     VALUES ?kind {{ {" ".join(f"<{iri}>" for iri in sorted(FACT_KINDS - {DOMAIN, RANGE}))} }}
@@ -61,30 +65,46 @@ WHERE {{
   }}
   FILTER isIRI(?property)
 }}
-GROUP BY ?property ?kind"""
+GROUP BY ?property ?kind""",
+    PREFIXES,
+)
 """Each property's declared types and characteristics, and whether it has a domain or range, each once
 (`browl.annotation_properties.PropertyFacts.kinds`)."""
 
-SUB_PROPERTIES = """SELECT ?sub ?super
+SUB_PROPERTIES = NamedQuery(
+    "sub-properties",
+    """SELECT ?sub ?super
 WHERE {
   ?sub rdfs:subPropertyOf ?super .
   FILTER (isIRI(?sub) && isIRI(?super))
-}"""
+}""",
+    PREFIXES,
+)
 """Every sub-property triple between IRIs."""
 
-PREDICATES = """SELECT ?property
+PREDICATES = NamedQuery(
+    "predicates",
+    """SELECT ?property
 WHERE { ?s ?property ?o }
-GROUP BY ?property"""
+GROUP BY ?property""",
+    PREFIXES,
+)
 """Every predicate of the ontology's own triples, once each: a scan grouped by predicate, which costs no more than one
 that counts them, while a `FILTER` on each triple would cost five times as much (research/P-51)."""
 
-GRAPHS_PREDICATES = """SELECT ?property
+GRAPHS_PREDICATES = NamedQuery(
+    "graphs-predicates",
+    """SELECT ?property
 WHERE { { ?s ?property ?o } UNION { GRAPH ?g { ?s ?property ?o } } }
-GROUP BY ?property"""
+GROUP BY ?property""",
+    PREFIXES,
+)
 """Every predicate of the ontology's and its imports' triples, once each: run with no default graph named, so Fuseki
 needn't merge the graphs as a set, which takes 12 times as long (research/P-51)."""
 
-STRUCTURAL = """SELECT ?property
+STRUCTURAL = NamedQuery(
+    "structural-evidence",
+    """SELECT ?property
 WHERE {
   VALUES ?property { $properties }
   {
@@ -99,7 +119,9 @@ WHERE {
   UNION { ?assertion owl:assertionProperty ?property }
   UNION { ?atom <http://www.w3.org/2003/11/swrl#propertyPredicate> ?property }
 }
-GROUP BY ?property"""
+GROUP BY ?property""",
+    PREFIXES,
+)
 """Which of some properties (`$properties`) have structural evidence of being object or data properties, as the OWLAPI
 reads it (`browl.annotation_properties`): in a value restriction (not a cardinality one, which the OWLAPI can't parse on
 an undeclared property), an inverse, a property chain, a key, an `owl:AllDisjointProperties`, a negative property
@@ -237,7 +259,7 @@ async def used_annotation_properties(context: PreCacheContext) -> tuple[set[str]
         if facts.may_be_used(property_):
             facts.used.add(property_)
     for batch in itertools.batched(sorted(candidates(facts)), STRUCTURAL_BATCH):
-        query = STRUCTURAL.replace("$properties", " ".join(f"<{iri}>" for iri in batch))
+        query = STRUCTURAL.filled({"$properties": " ".join(f"<{iri}>" for iri in batch)})
         async for (property_,) in _rows(context, query, ("property",)):
             facts.structural.add(property_)
     declared = {iri for iri, kinds in facts.kinds.items() if ANNOTATION_PROPERTY in kinds}
@@ -245,7 +267,7 @@ async def used_annotation_properties(context: PreCacheContext) -> tuple[set[str]
 
 
 async def _rows(
-    context: PreCacheContext, query: str, names: tuple[str, ...], imports: bool = True
+    context: PreCacheContext, query: NamedQuery, names: tuple[str, ...], imports: bool = True
 ) -> AsyncIterator[tuple[str, ...]]:
     """Yield a bulk query's rows, as the strings of the named variables' terms."""
     async with context.bulk_select(query, imports=imports) as stream:

@@ -28,10 +28,10 @@ from pydantic import ValidationError
 from browl import owl
 from browl.annotation_properties import BUILT_IN, EXCLUDED_NAMESPACES
 from browl.enums import AnnotationsLeftOut, AxiomTokenKind, EntityKind
-from browl.fuseki import FusekiClient, ResultTooLargeError, SparqlError, filled_query
+from browl.fuseki import FusekiClient, NamedQuery, ResultTooLargeError, SparqlError
 from browl.nesting import MAX_ANNOTATION_DEPTH, MAX_DEPTH, annotation_sources
 from browl.owlapi import FragmentError, ntriples_ontology
-from browl.precache.core import PREFIXES, logged_iri, sparql_file
+from browl.precache.core import logged_iri, sparql_file
 from browl.rdf import IRI, OWL, RDF, RDFSyntaxError, ntriples_iris, ntriples_terms
 from browl.tasks import caught, task_group
 
@@ -49,11 +49,10 @@ MAX_FRAGMENT_ANNOTATIONS = 2_000
 OWLAPI's parse time grows with the square of one node's annotations: past it, they're left out, with a note
 (DESIGN.md §2.8, Axiom annotations)."""
 
-_AXIOMS = PREFIXES + sparql_file("entity-axioms.rq")
-_AXIOM_ANNOTATIONS = PREFIXES + sparql_file("entity-axiom-annotations.rq")
-_SYMMETRIC = PREFIXES + sparql_file("entity-symmetric.rq")
-_TYPES = PREFIXES + sparql_file("entity-types.rq")
-_ENTITY = "$entity"
+_AXIOMS = sparql_file("entity-axioms.rq")
+_AXIOM_ANNOTATIONS = sparql_file("entity-axiom-annotations.rq")
+_SYMMETRIC = sparql_file("entity-symmetric.rq")
+_TYPES = sparql_file("entity-types.rq")
 _NO_IRIS = "VALUES ?iri { }"
 _ANNOTATED_SOURCE = f"<{OWL}annotatedSource>"
 _NOT_ANNOTATIONS = frozenset(
@@ -122,12 +121,12 @@ async def fetch_fragment(
         TooManyAxiomsError: The triples, without the annotations unless `whole`, come to more than `max_bytes`, or,
             unless `whole`, mention more than `MAX_FRAGMENT_IRIS` IRIs.
     """
-    entity = {_ENTITY: f"<{IRI(iri)}>"}
+    entity = IRI(iri)
     max_iris, max_annotations = (None, None) if whole else (MAX_FRAGMENT_IRIS, MAX_FRAGMENT_ANNOTATIONS)
 
-    async def construct(query: str) -> bytes:
+    async def construct(query: NamedQuery) -> bytes:
         return await sparql.construct(
-            dataset, filled_query(query, entity), max_bytes=max_bytes, default_graphs=default_graphs
+            dataset, query.for_entity(entity), max_bytes=max_bytes, default_graphs=default_graphs
         )
 
     try:
@@ -156,7 +155,7 @@ async def fetch_fragment(
             annotation_triples, mentioned = checked
     if mentioned:
         values = f"VALUES ?iri {{ {' '.join(f'<{each}>' for each in sorted(mentioned))} }}"
-        types_query = filled_query(_TYPES, {_NO_IRIS: values})
+        types_query = _TYPES.filled({_NO_IRIS: values})
         try:
             triples += await sparql.construct(
                 dataset, types_query, max_bytes=max_bytes - len(triples), default_graphs=default_graphs

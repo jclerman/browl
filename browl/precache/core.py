@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from browl import derived
-from browl.fuseki import BulkSelectStream, FusekiClient, dataset_graphs
+from browl.fuseki import BulkSelectStream, FusekiClient, NamedQuery, dataset_graphs
 from browl.jobtypes import ImportResult
 from browl.rdf import IRI
 
@@ -27,7 +27,7 @@ PREFIXES = """PREFIX owl: <http://www.w3.org/2002/07/owl#>
 PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 """
-"""The prologue of browl's bulk queries."""
+"""The prologue of browl's queries."""
 
 SPARQL_DIR = Path(__file__).parent.parent / "sparql"
 """Where `sparql_file` finds its files."""
@@ -41,13 +41,13 @@ def logged_iri(iri: str) -> str:
     return iri if len(iri) <= LOGGED_IRI_CHARS else f"{iri[:LOGGED_IRI_CHARS]}…"
 
 
-def sparql_file(name: str) -> str:
-    """Return the text of a file in `SPARQL_DIR`, such as a query.
+def sparql_file(name: str) -> NamedQuery:
+    """Return the query in a file in `SPARQL_DIR`, named after the file, with the prologue `PREFIXES`.
 
     Pre-caching code reads its data files only through this, always with a string literal, so the hooks' build keys
     cover them (`browl.precache.keys`).
     """
-    return (SPARQL_DIR / name).read_text(encoding="utf-8")
+    return NamedQuery(name, (SPARQL_DIR / name).read_text(encoding="utf-8"), PREFIXES)
 
 
 class DerivedWriter:
@@ -107,18 +107,15 @@ class PreCacheContext:
         """Return the default graphs of a query that should see the imports (`browl.fuseki.dataset_graphs`)."""
         return dataset_graphs(has_loaded_imports(self.job.imports))
 
-    def bulk_select(
-        self, query: str, prologue: str = PREFIXES, imports: bool = True
-    ) -> AbstractAsyncContextManager[BulkSelectStream]:
+    def bulk_select(self, query: NamedQuery, imports: bool = True) -> AbstractAsyncContextManager[BulkSelectStream]:
         """Run a bulk SELECT query on the new store, checked to be complete (`FusekiClient.bulk_select`).
 
         Args:
-            query: The SELECT query, without prologue.
-            prologue: Its `PREFIX` declarations; `PREFIXES` by default.
+            query: The SELECT query.
             imports: Whether it sees the imports too, or only the ontology (the default graph).
         """
         graphs = self.default_graphs if imports else ()
-        return self.sparql.bulk_select(self.dataset, query, prologue, default_graphs=graphs)
+        return self.sparql.bulk_select(self.dataset, query, default_graphs=graphs)
 
 
 def has_loaded_imports(imports: Iterable[ImportResult]) -> bool:

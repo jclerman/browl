@@ -14,8 +14,9 @@ from dataclasses import dataclass
 
 from browl.annotation_properties import BUILT_IN
 from browl.enums import EntityType
+from browl.fuseki import NamedQuery
 from browl.names import curie, curie_prefixes, name_property_iris
-from browl.precache.core import PreCacheContext, batched, hook
+from browl.precache.core import PREFIXES, PreCacheContext, batched, hook
 from browl.rdf import DC, DCTERMS, RDFS, XSD_STRING, Literal, Term
 
 IAO = "http://purl.obolibrary.org/obo/IAO_"
@@ -107,7 +108,8 @@ async def annotation_values(context: PreCacheContext) -> None:
     names = name_property_iris(context.job.settings)
     listed = dict.fromkeys([*BUILT_IN, *names, *await context.db.run(annotation_properties)])
     if names:
-        async with context.bulk_select(NAMING_PROPERTIES.format(properties=_iris(names))) as stream:
+        naming = NamedQuery("naming-properties", NAMING_PROPERTIES.format(properties=_iris(names)), PREFIXES)
+        async with context.bulk_select(naming) as stream:
             listed.update(dict.fromkeys([str(iri) async for (iri,) in stream]))
     words: defaultdict[str, Counter[int]] = defaultdict(Counter)
     await context.db.run(create_staging)
@@ -132,14 +134,17 @@ def annotation_properties(connection: sqlite3.Connection) -> list[str]:
     return [iri for (iri,) in rows]
 
 
-def queries(properties: Iterable[str]) -> Iterator[tuple[str, str]]:
+def queries(properties: Iterable[str]) -> Iterator[tuple[NamedQuery, NamedQuery]]:
     """Yield the queries for properties' values (`ANNOTATION_VALUES`) and super-properties (`SUB_PROPERTIES`), in pairs.
 
     Each pair is for a batch of the properties, whose IRIs must be distinct.
     """
     for batch in itertools.batched(properties, PROPERTY_BATCH):
         iris = _iris(batch)
-        yield ANNOTATION_VALUES.format(properties=iris, string=XSD_STRING), SUB_PROPERTIES.format(properties=iris)
+        yield (
+            NamedQuery("annotation-values", ANNOTATION_VALUES.format(properties=iris, string=XSD_STRING), PREFIXES),
+            NamedQuery("super-properties", SUB_PROPERTIES.format(properties=iris), PREFIXES),
+        )
 
 
 def _iris(properties: Iterable[str]) -> str:

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from browl.derived import Meta
-from browl.fuseki import FusekiClient
+from browl.fuseki import FusekiClient, NamedQuery
 from browl.jobtypes import StageError
 from browl.names import BLANK, best_values, name_property_iris
 from browl.precache.core import PREFIXES
@@ -90,7 +90,8 @@ async def ontology_header(sparql: FusekiClient, dataset: str, settings: Settings
     iri: IRI | None = None
     others: set[IRI] = set()
     values: dict[str, list[Term]] = {}  # iri's
-    async with sparql.bulk_select(dataset, ONTOLOGY_HEADER.format(properties=properties), PREFIXES) as stream:
+    query = NamedQuery("ontology-header", ONTOLOGY_HEADER.format(properties=properties), PREFIXES)
+    async with sparql.bulk_select(dataset, query) as stream:
         columns = [stream.variables.index(name) for name in ("ontology", "property", "value")]
         count = 0
         async for row in stream:

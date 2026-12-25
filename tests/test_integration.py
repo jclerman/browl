@@ -9,7 +9,7 @@ import pytest
 from browl import owlapi
 from browl.fuseki import FusekiClient, SparqlError
 from browl.rdf import IRI, RDF_DIR_LANG_STRING, RDF_LANG_STRING, XSD, BlankNode, Literal
-from tests.helpers import StaticServer
+from tests.helpers import StaticServer, named
 
 pytestmark = pytest.mark.anyio
 
@@ -29,7 +29,7 @@ async def sparql(fuseki_url: str) -> AsyncIterator[FusekiClient]:
 
 async def test_select_terms(sparql: FusekiClient, family_dataset: str) -> None:
     """Check that every kind of term in Fuseki's TSV, escapes included, comes back as the ontology states it."""
-    result = await sparql.select(family_dataset, PREFIXES + "SELECT ?p ?o WHERE { :Person ?p ?o }")
+    result = await sparql.select(family_dataset, named("SELECT ?p ?o WHERE { :Person ?p ?o }", PREFIXES))
     assert result.variables == ("p", "o")
     assert set(result.rows) >= {
         (IRI(f"{FAMILY}rank"), Literal("1", f"{XSD}integer")),
@@ -46,7 +46,7 @@ async def test_select_terms(sparql: FusekiClient, family_dataset: str) -> None:
 async def test_select_blank_nodes_and_unbound(sparql: FusekiClient, family_dataset: str) -> None:
     """Check that blank nodes and unbound variables come through."""
     query = "SELECT ?e ?label WHERE { :Parent owl:equivalentClass ?e OPTIONAL { ?e rdfs:label ?label } }"
-    result = await sparql.select(family_dataset, PREFIXES + query)
+    result = await sparql.select(family_dataset, named(query, PREFIXES))
     [(equivalent, label)] = result.rows
     assert isinstance(equivalent, BlankNode)
     assert label is None
@@ -55,15 +55,15 @@ async def test_select_blank_nodes_and_unbound(sparql: FusekiClient, family_datas
 async def test_select_stream(sparql: FusekiClient, family_dataset: str) -> None:
     """Check that a streamed result has the same rows as a buffered one."""
     query = "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
-    async with sparql.select_stream(family_dataset, query) as stream:
+    async with sparql.select_stream(family_dataset, named(query)) as stream:
         streamed = [row async for row in stream]
-    assert Counter(streamed) == Counter((await sparql.select(family_dataset, query)).rows)
+    assert Counter(streamed) == Counter((await sparql.select(family_dataset, named(query))).rows)
     assert len(streamed) > 30
 
 
 async def test_fragment(jvm: None, sparql: FusekiClient, family_dataset: str) -> None:
     """Check that an entity's DESCRIBE fragment, with its blank-node closure, parses as its logical axioms."""
-    ntriples = await sparql.construct(family_dataset, f"DESCRIBE <{FAMILY}Parent>")
+    ntriples = await sparql.construct(family_dataset, named(f"DESCRIBE <{FAMILY}Parent>"))
 
     def logical_axioms() -> list[str]:
         with owlapi.ntriples_ontology(ntriples) as fragment:
@@ -76,7 +76,7 @@ async def test_fragment(jvm: None, sparql: FusekiClient, family_dataset: str) ->
 
 async def test_fragment_with_base_direction(jvm: None, sparql: FusekiClient, family_dataset: str) -> None:
     """Check that a fragment with an RDF 1.2 base direction parses: the OWLAPI reads the direction as part of a tag."""
-    ntriples = await sparql.construct(family_dataset, f"DESCRIBE <{FAMILY}Person>")
+    ntriples = await sparql.construct(family_dataset, named(f"DESCRIBE <{FAMILY}Person>"))
     assert '"شخص"@ar--rtl'.encode() in ntriples
 
     def axioms() -> list[str]:
@@ -92,7 +92,7 @@ async def test_fragment_with_imports(jvm: None, sparql: FusekiClient, family_dat
     The import's IRI is pointed at a local HTTP server, which records any request.
     """
     server, requests = site.url, site.requested
-    ntriples = await sparql.construct(family_dataset, "DESCRIBE <http://example.org/family>")
+    ntriples = await sparql.construct(family_dataset, named("DESCRIBE <http://example.org/family>"))
     ntriples = ntriples.replace(b"<http://example.org/not-fetched.owl>", f"<{server}/family-import.owl>".encode())
 
     def imports() -> list[str]:
@@ -106,18 +106,18 @@ async def test_fragment_with_imports(jvm: None, sparql: FusekiClient, family_dat
 async def test_construct_stream(sparql: FusekiClient, family_dataset: str) -> None:
     """Check that a streamed CONSTRUCT gives the same triples as a buffered one."""
     query = "CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o }"
-    async with sparql.construct_stream(family_dataset, query) as lines:
+    async with sparql.construct_stream(family_dataset, named(query)) as lines:
         streamed = [line async for line in lines]
-    assert "\n".join(streamed) + "\n" == (await sparql.construct(family_dataset, query)).decode()
+    assert "\n".join(streamed) + "\n" == (await sparql.construct(family_dataset, named(query))).decode()
 
 
 async def test_query_syntax_error(sparql: FusekiClient, family_dataset: str) -> None:
     """Check that Fuseki's 400 for a malformed query fails with its message."""
     with pytest.raises(SparqlError, match=r"Fuseki answered 400: .*Parse error"):
-        await sparql.select(family_dataset, "SELECT ?s WHERE {")
+        await sparql.select(family_dataset, named("SELECT ?s WHERE {"))
 
 
 async def test_unknown_dataset(sparql: FusekiClient) -> None:
     """Check that a query to a dataset Fuseki doesn't have fails (Fuseki answers 405 for its path)."""
     with pytest.raises(SparqlError, match=r"Fuseki answered 4[0-9][0-9]"):
-        await sparql.select("no-such-dataset", "SELECT * WHERE { ?s ?p ?o }")
+        await sparql.select("no-such-dataset", named("SELECT * WHERE { ?s ?p ?o }"))

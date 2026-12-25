@@ -21,7 +21,7 @@ from browl.annotations import AnnotationGroup, IRIValue
 from browl.axioms import Fragment, fetch_fragment
 from browl.enums import EntityKind, EntityType, JobStage, RenderPanel
 from browl.frames import frame_groups
-from browl.fuseki import CONSTRUCT_MAX_BYTES, UNION_GRAPHS, FusekiClient, SparqlError, filled_query
+from browl.fuseki import CONSTRUCT_MAX_BYTES, UNION_GRAPHS, FusekiClient, SparqlError
 from browl.jobs import JobState
 from browl.jobtypes import ImportResult
 from browl.links import EntityLink
@@ -469,7 +469,7 @@ def test_default_graphs(
 async def test_failed_query_cancels_other() -> None:
     """Check that when one of the fragment's two first queries fails, the other is cancelled, and the error raised."""
     started, cancelled = asyncio.Event(), asyncio.Event()
-    symmetric = filled_query(browl.axioms._SYMMETRIC, {"$entity": f"<{ENTITY_IRI}>"})
+    symmetric = browl.axioms._SYMMETRIC.for_entity(ENTITY_IRI).sent
 
     async def fuseki(request: httpx2.Request) -> httpx2.Response:
         await request.aread()

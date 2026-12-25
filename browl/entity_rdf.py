@@ -32,13 +32,13 @@ from browl.download import (
     not_modified,
 )
 from browl.enums import EntityType
-from browl.fuseki import SparqlError
+from browl.fuseki import NamedQuery, SparqlError
 from browl.jobs import JobState
 from browl.loading import dataset_name
 from browl.overview import declared
 from browl.pages import href, read_derived
 from browl.precache.core import logged_iri
-from browl.rdf import RDFSyntaxError
+from browl.rdf import IRI, RDFSyntaxError
 from browl.rdf_formats import FORMAT_SPECS, FORMATS_DOC, Alternate, RdfFormat, alternate, alternates, link_header
 from browl.settings import Settings
 from browl.tabs import with_query
@@ -152,8 +152,9 @@ async def entity_rdf(request: Request, state: JobState, iri: str, format_: RdfFo
         fragment = await fetch_fragment(sparql, dataset, iri, graphs, max_bytes=settings.rdf_max_bytes, whole=True)
         fragment = await declared(request, generation, fragment, iri)
         # The checked N-Triples are a valid template: Fuseki writes them as they are, blank nodes and all.
-        query = f"CONSTRUCT {{\n{fragment.ntriples.decode()}\n}}\nWHERE {{}}\n"
-        body = await sparql.construct_as(dataset, query, spec.media_type)
+        # No prologue: Fuseki would write its prefixes in the result.
+        template = f"CONSTRUCT {{\n{fragment.ntriples.decode()}\n}}\nWHERE {{}}\n"
+        body = await sparql.construct_as(dataset, NamedQuery("entity-rdf", template, entity=IRI(iri)), spec.media_type)
     except TooManyAxiomsError as error:
         logger.warning(
             "Not serving the RDF of %s: %s (RDF_MAX_BYTES=%d)", logged_iri(iri), error, settings.rdf_max_bytes

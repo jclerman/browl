@@ -11,14 +11,14 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from browl import enums, owl, rdf
-from browl.fuseki import FusekiClient, ResultTooLargeError, SparqlError, filled_query
+from browl.fuseki import FusekiClient, ResultTooLargeError, SparqlError
 from browl.names import language_rank
 from browl.nesting import annotation_sources
-from browl.precache.core import PREFIXES, sparql_file
+from browl.precache.core import sparql_file
 from browl.rdf import IRI, BlankNode, LanguageTag, Term
 
-_ANNOTATIONS = PREFIXES + sparql_file("entity-annotations.rq")
-_VALUE_ANNOTATIONS = PREFIXES + sparql_file("entity-value-annotations.rq")
+_ANNOTATIONS = sparql_file("entity-annotations.rq")
+_VALUE_ANNOTATIONS = sparql_file("entity-value-annotations.rq")
 
 MAX_ANNOTATIONS = 1_000
 """The most annotation values an entity may have for its page to show them: more, and the page says so, as for
@@ -126,14 +126,9 @@ async def fetch_annotations(
         TooManyAnnotationsError: The entity has more than `MAX_ANNOTATIONS` annotation values, or they're longer than
             `MAX_ANNOTATIONS_CHARS`.
     """
-    query = filled_query(_ANNOTATIONS, {"$entity": f"<{IRI(iri)}>"})
+    query = _ANNOTATIONS.for_entity(iri).limited(MAX_ANNOTATIONS + 1)
     try:
-        result = await sparql.select(
-            dataset,
-            f"{query}LIMIT {MAX_ANNOTATIONS + 1}\n",
-            max_chars=MAX_ANNOTATIONS_CHARS,
-            default_graphs=default_graphs,
-        )
+        result = await sparql.select(dataset, query, max_chars=MAX_ANNOTATIONS_CHARS, default_graphs=default_graphs)
     except ResultTooLargeError as error:
         raise TooManyAnnotationsError(
             f"the entity's annotations are longer than {MAX_ANNOTATIONS_CHARS} characters"
@@ -176,14 +171,9 @@ async def fetch_value_annotations(
         TooManyAxiomAnnotationsError: The values carry more than `MAX_AXIOM_ANNOTATIONS` annotations, or they're longer
             than `MAX_ANNOTATIONS_CHARS`.
     """
-    query = filled_query(_VALUE_ANNOTATIONS, {"$entity": f"<{IRI(iri)}>"})
+    query = _VALUE_ANNOTATIONS.for_entity(iri).limited(MAX_AXIOM_ANNOTATIONS + 1)
     try:
-        result = await sparql.select(
-            dataset,
-            f"{query}LIMIT {MAX_AXIOM_ANNOTATIONS + 1}\n",
-            max_chars=MAX_ANNOTATIONS_CHARS,
-            default_graphs=default_graphs,
-        )
+        result = await sparql.select(dataset, query, max_chars=MAX_ANNOTATIONS_CHARS, default_graphs=default_graphs)
     except ResultTooLargeError as error:
         raise TooManyAxiomAnnotationsError(
             f"the axiom annotations are longer than {MAX_ANNOTATIONS_CHARS} characters"

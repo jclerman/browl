@@ -15,7 +15,7 @@ import codecs
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import httpx2
 
@@ -66,6 +66,7 @@ _HTTP_TIMEOUT = httpx2.Timeout(QUERY_TIMEOUT_S, read=STREAM_READ_TIMEOUT_S)
 # Fuseki's datasets have plain names; anything else could reach other endpoints, such as the unauthenticated admin
 # protocol's under "/$/".
 _DATASET = re.compile(r"[A-Za-z0-9_-]+")
+_QUERY_NAME = re.compile(r"[a-z0-9-]+(?:\.rq)?")  # `NamedQuery.name`: nothing that could end the comment it's sent in
 _END = Literal("true", XSD_BOOLEAN)  # the value of `END_VARIABLE` in a bulk result's last row
 
 
@@ -79,6 +80,78 @@ class SparqlTimeoutError(SparqlError):
 
 class ResultTooLargeError(SparqlError):
     """A SPARQL query's result is larger than its caller's limit."""
+
+
+@dataclass(frozen=True, slots=True)
+class NamedQuery:
+    """A SPARQL query with its name, which is sent with it, so Fuseki's log says which query ran (DESIGN.md §2.4).
+
+    `FusekiClient` sends nothing else, so no query goes unnamed. A query in a file gets the file's name
+    (`browl.precache.core.sparql_file`).
+
+    Attributes:
+        name: Its name: lowercase letters, digits and dashes, and a file's `.rq`.
+        text: The query, without its prologue. It may be a template, for `for_entity` and `filled` to fill.
+        prologue: Its `PREFIX` and `BASE` declarations.
+        entity: The entity it's about, if it's about one, which is logged with its name.
+    """
+
+    name: str
+    text: str
+    prologue: str = ""
+    entity: IRI | None = None
+
+    def __post_init__(self) -> None:
+        """Check the name and the entity, so neither can end the comment they're sent in (`sent`).
+
+        Raises:
+            ValueError: The name isn't one.
+            RDFSyntaxError: The entity isn't an IRI; checked again, as `IRI.trusted` doesn't.
+        """
+        if not _QUERY_NAME.fullmatch(self.name):
+            raise ValueError(f"not a query name: {self.name[:200]!r}")
+        if self.entity is not None:
+            IRI(self.entity)
+
+    @property
+    def sent(self) -> str:
+        """Return the query as it's sent: a comment with its name and entity, its prologue, then its text.
+
+        The Fuseki image's log keeps only the comment (`docker/fuseki/log4j2.properties`).
+        """
+        entity = "" if self.entity is None else f" <{self.entity}>"
+        return f"# {self.name}{entity}\n{self.prologue}\n{self.text}"
+
+    def for_entity(self, iri: str) -> NamedQuery:
+        """Return the query about an entity, whose IRI replaces the placeholder `$entity`.
+
+        Raises:
+            ValueError: The query has no `$entity`.
+            RDFSyntaxError: The IRI isn't valid.
+        """
+        entity = IRI(iri)
+        return replace(self.filled({"$entity": f"<{entity}>"}), entity=entity)
+
+    def filled(self, parts: dict[str, str]) -> NamedQuery:
+        """Return the query with each of its placeholders replaced.
+
+        The query files are valid SPARQL as they are, as `tests/test_sparql.py` checks: a placeholder is a variable,
+        such as `$entity`, or an empty `VALUES` block. The dataset a query sees isn't in its text, but sent with it
+        (`FusekiClient.select`'s `default_graphs`).
+
+        Raises:
+            ValueError: The query lacks a placeholder.
+        """
+        text = self.text
+        for placeholder, value in parts.items():
+            if placeholder not in text:
+                raise ValueError(f"no {placeholder} in the query")
+            text = text.replace(placeholder, value)
+        return replace(self, text=text)
+
+    def limited(self, limit: int) -> NamedQuery:
+        """Return the query with a `LIMIT` at its end."""
+        return replace(self, text=f"{self.text}LIMIT {limit}\n")
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,21 +251,6 @@ def dataset_graphs(has_imports: bool) -> tuple[IRI, ...]:
     return UNION_GRAPHS if has_imports else ()
 
 
-def filled_query(query: str, parts: dict[str, str]) -> str:
-    """Return a query with each of its placeholders replaced.
-
-    The query files are valid SPARQL as they are, as `tests/test_sparql.py` checks: a placeholder is a variable, such
-    as `$entity`, or an empty `VALUES` block. The dataset a query sees isn't in its text, but sent with it
-    (`FusekiClient.select`'s `default_graphs`).
-    """
-    filled = query
-    for placeholder, value in parts.items():
-        if placeholder not in filled:
-            raise ValueError(f"no {placeholder} in the query")
-        filled = filled.replace(placeholder, value)
-    return filled
-
-
 async def ping(http: httpx2.AsyncClient, timeout_s: float = PING_TIMEOUT_S) -> bool:
     """Return whether Fuseki answers its ping (`/$/ping`) with success within `timeout_s`, over a client for Fuseki."""
     try:
@@ -266,6 +324,13 @@ def _checked(name: str) -> str:
     return name
 
 
+def _checked_query(query: NamedQuery) -> NamedQuery:
+    """Return a query, checked to be a `NamedQuery`: a plain string has no name, and mypy doesn't see every caller."""
+    if not isinstance(query, NamedQuery):
+        raise TypeError(f"a query must be a NamedQuery, which has a name, not a {type(query).__name__}")
+    return query
+
+
 class FusekiClient:
     """Sends SPARQL queries to Fuseki's datasets, over the app's HTTP client for Fuseki."""
 
@@ -276,7 +341,7 @@ class FusekiClient:
     async def select(
         self,
         dataset: str,
-        query: str,
+        query: NamedQuery,
         timeout_s: float = QUERY_TIMEOUT_S,
         max_chars: int | None = None,
         *,
@@ -306,7 +371,7 @@ class FusekiClient:
     async def construct(
         self,
         dataset: str,
-        query: str,
+        query: NamedQuery,
         timeout_s: float = QUERY_TIMEOUT_S,
         max_bytes: int = CONSTRUCT_MAX_BYTES,
         *,
@@ -338,7 +403,7 @@ class FusekiClient:
 
     @asynccontextmanager
     async def select_stream(
-        self, dataset: str, query: str, max_chars: int | None = None, *, default_graphs: tuple[IRI, ...] = ()
+        self, dataset: str, query: NamedQuery, max_chars: int | None = None, *, default_graphs: tuple[IRI, ...] = ()
     ) -> AsyncIterator[SelectStream]:
         """Run a SELECT query on a dataset, reading its result as it arrives, for results too large to hold.
 
@@ -371,7 +436,7 @@ class FusekiClient:
 
     @asynccontextmanager
     async def bulk_select(
-        self, dataset: str, query: str, prologue: str = "", *, default_graphs: tuple[IRI, ...] = ()
+        self, dataset: str, query: NamedQuery, *, default_graphs: tuple[IRI, ...] = ()
     ) -> AsyncIterator[BulkSelectStream]:
         """Run a SELECT query on a dataset, reading its result as it arrives, and check that the result is whole.
 
@@ -379,29 +444,30 @@ class FusekiClient:
         appended, and still parse. The query becomes a subquery, followed by a marker row, which `BulkSelectStream`
         checks comes last (why that works and costs nothing: DESIGN.md §2.14, the truncated-result row):
 
-            {prologue} SELECT * WHERE { { {query} } UNION { BIND(true AS ?browl_end) } }
+            SELECT * WHERE { { {query} } UNION { BIND(true AS ?browl_end) } }
 
         Each wait for data has a time limit (`STREAM_READ_TIMEOUT_S`), but the whole query has none.
 
         Args:
             dataset: The dataset's name.
-            query: A SELECT query without a prologue, which can't be in a subquery. Its solutions come in no
+            query: A SELECT query, whose `text` has no prologue, which can't be in a subquery. Its solutions come in no
                 particular order, and its columns in Fuseki's (`BulkSelectStream.variables`).
-            prologue: The query's `PREFIX` and `BASE` declarations.
             default_graphs: As `select`'s.
 
         Raises:
             ValueError: The dataset's name isn't letters, digits, '_' and '-'.
+            TypeError: The query isn't a `NamedQuery`.
             SparqlError: The query failed, or its result is malformed or incomplete (also while iterating).
             SparqlTimeoutError: Fuseki sent no data for `STREAM_READ_TIMEOUT_S` (also while iterating).
         """
-        wrapped = f"{prologue}\nSELECT *\nWHERE {{\n{{\n{query}\n}}\nUNION\n{{ BIND(true AS ?{END_VARIABLE}) }}\n}}\n"
-        async with self.select_stream(dataset, wrapped, default_graphs=default_graphs) as stream:
+        text = _checked_query(query).text
+        wrapped = f"SELECT *\nWHERE {{\n{{\n{text}\n}}\nUNION\n{{ BIND(true AS ?{END_VARIABLE}) }}\n}}\n"
+        async with self.select_stream(dataset, replace(query, text=wrapped), default_graphs=default_graphs) as stream:
             yield BulkSelectStream(stream)
 
     @asynccontextmanager
     async def construct_stream(
-        self, dataset: str, query: str, *, default_graphs: tuple[IRI, ...] = ()
+        self, dataset: str, query: NamedQuery, *, default_graphs: tuple[IRI, ...] = ()
     ) -> AsyncIterator[AsyncIterator[str]]:
         """Run a DESCRIBE or CONSTRUCT query on a dataset, yielding its N-Triples lines, each checked, as they arrive.
 
@@ -428,7 +494,7 @@ class FusekiClient:
             yield checked(_batches(response))
 
     async def construct_as(
-        self, dataset: str, query: str, media_type: str, timeout_s: float = QUERY_TIMEOUT_S
+        self, dataset: str, query: NamedQuery, media_type: str, timeout_s: float = QUERY_TIMEOUT_S
     ) -> bytes:
         """Run a CONSTRUCT query on a dataset, returning its result as Fuseki writes it in an RDF media type.
 
@@ -450,19 +516,21 @@ class FusekiClient:
 
     @asynccontextmanager
     async def _response(
-        self, dataset: str, query: str, accept: str, default_graphs: tuple[IRI, ...] = (), *, raw: bool = False
+        self, dataset: str, query: NamedQuery, accept: str, default_graphs: tuple[IRI, ...] = (), *, raw: bool = False
     ) -> AsyncIterator[httpx2.Response]:
         """Send a query and yield the streamed response, once its status and content type are checked.
 
         The query is POSTed as a form, or if `raw`, as the body itself (`application/sparql-query`; SPARQL 1.1
         Protocol §2.1.2, §2.1.3), so Fuseki's limit on a form's size (25 MiB) doesn't apply, and its bytes aren't
         percent-encoded. The default graphs go as the protocol's `default-graph-uri` parameters, in the form or else the
-        URL, not `FROM` clauses, so the query's text isn't edited.
+        URL, not `FROM` clauses, so the query's text isn't edited. Every query is sent here, with its
+        name (`NamedQuery.sent`).
 
         Raises:
             ValueError: The dataset's name isn't letters, digits, '_' and '-'.
-            TypeError: `default_graphs` isn't a tuple of `IRI`s.
+            TypeError: The query isn't a `NamedQuery`, or `default_graphs` isn't a tuple of `IRI`s.
         """
+        text = _checked_query(query).sent
         if not _DATASET.fullmatch(dataset):
             raise ValueError(f"not a dataset name: {dataset!r}")
         # A string would be sent a character at a time, or not at all if empty, so a wrong argument fails here.
@@ -473,8 +541,8 @@ class FusekiClient:
             "POST",
             f"/{dataset}/sparql",
             params={"default-graph-uri": graphs} if raw and graphs else None,  # no bare "?" if none
-            content=query.encode() if raw else None,
-            data=None if raw else {"query": query, "default-graph-uri": graphs},
+            content=text.encode() if raw else None,
+            data=None if raw else {"query": text, "default-graph-uri": graphs},
             headers={"Accept": accept, "Content-Type": SPARQL_QUERY} if raw else {"Accept": accept},
             timeout=_HTTP_TIMEOUT,
         )

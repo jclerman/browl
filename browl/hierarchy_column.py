@@ -14,7 +14,7 @@ from fastapi import Request
 
 from browl.derived import PROPERTY_TYPES, TYPE_LABELS, Entity
 from browl.enums import EntityType
-from browl.fuseki import FusekiClient, SparqlError, filled_query
+from browl.fuseki import FusekiClient, SparqlError
 from browl.hierarchy import (
     MAX_ANCESTORS,
     ChildPage,
@@ -27,7 +27,7 @@ from browl.hierarchy import (
 )
 from browl.links import read_entity_links
 from browl.pages import TREES, TreePage, href, link_root, tree_href, tree_path
-from browl.precache.core import PREFIXES, sparql_file
+from browl.precache.core import sparql_file
 from browl.rdf import IRI
 from browl.trees import (
     COLUMN_IDS,
@@ -61,8 +61,7 @@ SELF_TYPED = "Also a punned individual of this class."
 """The note under a class's tree when the IRI is also an individual whose only named type is the class itself, as
 common punning makes it (`read_column`); its own tree would repeat the class's, so it's left out."""
 
-_TYPES = PREFIXES + sparql_file("individual-types.rq")
-_ENTITY = "$entity"
+_TYPES = sparql_file("individual-types.rq")
 _CLASSES = next(tree for tree in TREES if tree.hierarchy == EntityType.CLASS)
 
 
@@ -124,7 +123,7 @@ async def fetch_types(
         RDFSyntaxError: The IRI isn't valid.
     """
     limit = MAX_ANCESTORS + 1  # one past, to know there are more; no ORDER BY, which would sort them all
-    query = filled_query(_TYPES, {_ENTITY: f"<{IRI(iri)}>"}) + f"LIMIT {limit}\n"
+    query = _TYPES.for_entity(iri).limited(limit)
     result = await sparql.select(dataset, query, default_graphs=default_graphs)
     column = result.variables.index("type")
     found: set[IRI] = set()  # each once: the imports' merge can repeat one

@@ -30,14 +30,14 @@ from browl.axioms import (
     pruned_annotations,
 )
 from browl.enums import AnnotationsLeftOut, RenderPanel, UsageRootKind, UsageSource
-from browl.fuseki import ResultTooLargeError, SparqlError, filled_query
+from browl.fuseki import NamedQuery, ResultTooLargeError, SparqlError
 from browl.jobs import JobState
 from browl.links import EntityLink, read_entity_links, read_page_links
 from browl.owlapi import FragmentError
 from browl.page_cache import not_cached
 from browl.pager import PageNotFoundError, page_count
 from browl.pages import link_root, read_derived
-from browl.precache.core import PREFIXES, logged_iri, sparql_file
+from browl.precache.core import logged_iri, sparql_file
 from browl.precache.owner_map import is_mapped
 from browl.rdf import (
     IRI,
@@ -83,12 +83,12 @@ USAGE_LABEL = "Usage"
 POLL_S = 5
 """How often a page whose usages are being prepared asks for its tab again, until the usage table is ready."""
 
-_TRIPLES = PREFIXES + sparql_file("usage-triples.rq")
-_CLOSURES = PREFIXES + sparql_file("usage-closures.rq")
-_REIFIED = PREFIXES + sparql_file("usage-reified.rq")
-_ANNOTATIONS = PREFIXES + sparql_file("usage-annotations.rq")
-_ASSERTIONS = PREFIXES + sparql_file("usage-assertions.rq")
-_TYPES = PREFIXES + sparql_file("declaration-types.rq")
+_TRIPLES = sparql_file("usage-triples.rq")
+_CLOSURES = sparql_file("usage-closures.rq")
+_REIFIED = sparql_file("usage-reified.rq")
+_ANNOTATIONS = sparql_file("usage-annotations.rq")
+_ASSERTIONS = sparql_file("usage-assertions.rq")
+_TYPES = sparql_file("declaration-types.rq")
 _RDF_TYPE = f"{RDF}type"
 _NO_TRIPLES = "VALUES (?subject ?predicate ?object) { }"
 _NO_ROOTS = "VALUES ?root { }"
@@ -721,7 +721,7 @@ def _without_individuals(ntriples: bytes) -> bytes:
     return "\n".join(line for line, subject in zip(lines, subjects, strict=True) if subject not in individuals).encode()
 
 
-async def _construct(store: UsageStore, query: str, empty: str, rows: Sequence[str], max_bytes: int) -> bytes:
+async def _construct(store: UsageStore, query: NamedQuery, empty: str, rows: Sequence[str], max_bytes: int) -> bytes:
     """Return a CONSTRUCT or DESCRIBE query's result, with `rows` in its empty `VALUES` block; none without rows.
 
     Raises:
@@ -734,6 +734,6 @@ async def _construct(store: UsageStore, query: str, empty: str, rows: Sequence[s
     )
 
 
-def _filled(query: str, empty: str, rows: Iterable[str]) -> str:
+def _filled(query: NamedQuery, empty: str, rows: Iterable[str]) -> NamedQuery:
     """Return a query with rows in its empty `VALUES` block."""
-    return filled_query(query, {empty: empty.replace("{ }", f"{{ {' '.join(rows)} }}")})
+    return query.filled({empty: empty.replace("{ }", f"{{ {' '.join(rows)} }}")})

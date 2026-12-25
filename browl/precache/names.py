@@ -7,8 +7,9 @@ import functools
 import sqlite3
 from collections.abc import Sequence
 
+from browl.fuseki import NamedQuery
 from browl.names import BLANK, LAST_CHAR, curie_prefixes, name_property_iris, normalize, rank_tables
-from browl.precache.core import PreCacheContext, batched, hook
+from browl.precache.core import PREFIXES, PreCacheContext, batched, hook
 from browl.rdf import Literal, Term
 
 NAME_VALUES = """SELECT ?entity ?name ?property ?value
@@ -47,7 +48,8 @@ async def names(context: PreCacheContext) -> None:
     properties = name_property_iris(settings)
     await context.db.run(_create_staging)
     if properties:
-        query = NAME_VALUES.format(properties=" ".join(f"<{iri}>" for iri in properties))
+        listed = " ".join(f"<{iri}>" for iri in properties)
+        query = NamedQuery("name-values", NAME_VALUES.format(properties=listed), PREFIXES)
         async with context.bulk_select(query) as stream:
             columns = tuple(stream.variables.index(name) for name in ("entity", "name", "property", "value"))
             async for batch in batched(stream):

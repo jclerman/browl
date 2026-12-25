@@ -10,10 +10,11 @@ import pytest
 
 import browl.precache.values
 from browl.enums import Reasoner
+from browl.fuseki import NamedQuery
 from browl.jobs import JobContext
 from browl.jobtypes import ImportResult
 from browl.loading import dataset_name
-from browl.precache.core import PREFIXES, Hook
+from browl.precache.core import Hook
 from browl.precache.entities import entities
 from browl.precache.names import names
 from browl.precache.search import search as search_hook
@@ -170,10 +171,10 @@ async def built(dataset: tuple[httpx2.AsyncClient, str, int], monkeypatch: pytes
     return settings, generation
 
 
-async def select(http: httpx2.AsyncClient, name: str, query: str) -> list[tuple[str, ...]]:
+async def select(http: httpx2.AsyncClient, name: str, query: NamedQuery) -> list[tuple[str, ...]]:
     """Return a SELECT query's rows, each value as its lexical form or IRI."""
     response = await http.post(
-        f"/{name}/query", data={"query": PREFIXES + query}, headers={"Accept": "application/sparql-results+json"}
+        f"/{name}/query", data={"query": query.sent}, headers={"Accept": "application/sparql-results+json"}
     )
     response.raise_for_status()
     result = response.json()
