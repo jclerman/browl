@@ -9156,16 +9156,18 @@ def test_tree_place_scrolled_while_loading(page: Page, places: LiveServer) -> No
     expect(item).to_be_in_viewport()
     page_until(page, lambda: bool(held), "the image to be asked for")
     page.mouse.move(300, 300)
+    # Its place may be kept partway, as WebKit slides there on Linux, so wait for where the scroll ends (#376).
+    end = pytest.approx(page.evaluate("scrollY") + 2000, abs=1)
     page.mouse.wheel(0, 2000)
+    page_until(page, lambda: page.evaluate("scrollY") == end, "the scroll to end")
     expect(item).not_to_be_in_viewport()
-    page_until(page, lambda: page.evaluate(PLACE_KEPT), "the scroll to end")
-    left = page.evaluate("scrollY")
+    page_until(page, lambda: page.evaluate(PLACE_KEPT), "the place to be kept")
     assert page.evaluate("document.readyState") == "interactive"
     held[0].abort()
     page.wait_for_load_state()
     for _ in range(2):
         drawn(page)
-    assert page.evaluate("scrollY") == left
+    assert page.evaluate("scrollY") == end
 
 
 def test_tree_place_in_address_with_fragment(page: Page, places: LiveServer) -> None:
