@@ -2757,8 +2757,8 @@ def test_filter_groups_named_by_legends(page: Page, searchable: LiveServer) -> N
         "Properties (none checked: names, IDs, and synonyms)",
         "Names, IDs, and synonyms",
         "Other properties",
-        "Values",
-        "Deprecation status",
+        "Sub-properties",
+        "Deprecated?",
     ):
         expect(page.get_by_role("group", name=name, exact=True)).to_have_count(1)
 
@@ -2853,7 +2853,12 @@ def test_search_filters_layout(page: Page, searchable: LiveServer, size: Viewpor
             each = box(label)
             assert each["y"] >= title["y"] + title["height"]
             assert outer["x"] < each["x"] and each["x"] + each["width"] < outer["x"] + outer["width"]
-    assert status["height"] < 170  # a title of a line or two, and three choices
+    # Each control is on one line, the three choices of deprecation too.
+    small = [page.locator(".search-filters .switch"), *page.locator(".search-filters .segmented label").all()]
+    assert all(box(each)["height"] < 30 for each in small)
+    assert len({box(each)["y"] for each in small[1:]}) == 1
+    if paired:
+        assert status["height"] < 90
     columns = page.locator(".type-choices > div")
     expect(columns.nth(0).locator("label")).to_have_text([re.compile(each) for each in ("Ontology", "Class", "Named")])
     expect(columns.nth(1).locator("label")).to_have_text([re.compile(" property$")] * 3)
@@ -10157,14 +10162,16 @@ def filter_choice(page: Page, name: str, value: str) -> Locator:
 
 
 def sub_property_values(page: Page) -> Locator:
-    """Return the search page's checkbox for whether sub-properties' values count: `values=all`, else `direct`."""
-    return page.get_by_role("checkbox", name="Include those of sub-properties")
+    """Return the search page's switch for whether sub-properties' values count: `values=all`, else `direct`."""
+    return page.get_by_role("switch", name="Include values")
 
 
 def choose_filter(page: Page, name: str, value: str) -> None:
     """Set one of the search page's filters, by its parameter's name and value."""
     if name == "values":
         sub_property_values(page).set_checked(value == "all")
+    elif name == "deprecated":  # its radio is hidden, all but its label
+        page.locator(".segmented label", has=filter_choice(page, name, value)).click()
     else:
         filter_choice(page, name, value).check()
 
@@ -10749,7 +10756,7 @@ def test_search_lists_without_text(page: Page, searchable: LiveServer, javascrip
     """Check that, with or without JS, submitting filters with a blank box lists the entities they allow."""
     page.goto(f"{searchable.url}/_browl/search")
     filter_choice(page, "type", "object_property").check()
-    filter_choice(page, "deprecated", "false").check()
+    choose_filter(page, "deprecated", "false")
     page.get_by_role("button", name="Search", exact=True).click()
     expect(page).to_have_url(
         f"{searchable.url}/_browl/search?q=&type=object_property&values=direct&values=all&deprecated=false"

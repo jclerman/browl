@@ -42,17 +42,20 @@
           {% endfor %}
         </fieldset>
         <fieldset>
-          <legend>Values</legend>
+          <legend>Sub-properties</legend>
           {# Unchecked, a checkbox submits nothing, which would mean the default, so the hidden field says `direct`;
              checked, its `all` overrides that (`browl.search_page.read_request`). #}
           <input type="hidden" name="values" value="direct" form="site-search">
-          <label><input type="checkbox" name="values" value="all" form="site-search"{% if not direct %} checked{% endif %}> <span>Include those of sub-properties</span></label>
+          <label class="switch"><input type="checkbox" role="switch" name="values" value="all" form="site-search"{% if not direct %} checked{% endif %}>
+            Include values</label>
         </fieldset>
         <fieldset>
-          <legend>Deprecation status</legend>
-          {% for value, label in (("any", "Any"), ("false", "Non-deprecated"), ("true", "Deprecated")) %}
-          <label><input type="radio" name="deprecated" value="{{ value }}" form="site-search"{% if value == deprecated %} checked{% endif %}> <span>{{ label }}</span></label>
-          {% endfor %}
+          <legend>Deprecated?</legend>
+          <div class="segmented segmented-words">
+            {% for value, label in (("any", "Any"), ("true", "Yes"), ("false", "No")) %}
+            <label><input type="radio" name="deprecated" value="{{ value }}" form="site-search" class="visually-hidden"{% if value == deprecated %} checked{% endif %}>{{ label }}</label>
+            {% endfor %}
+          </div>
         </fieldset>
       </div>
       {# Saves the filters as checked, for searches from other pages (P-43); using them here saves nothing. The script
@@ -70,7 +73,7 @@
     {# Kept in this browser by `static/search.js`, so hidden until it runs. Not the form's: no `name` or `form=`. #}
     <fieldset class="search-settings" aria-label="Keyboard" hidden>
       <label class="switch"><input type="checkbox" role="switch" id="slash-shortcut" autocomplete="off" checked>
-        Press <kbd>/</kbd> to search</label>
+        <span>Press <kbd>/</kbd> to search</span></label>
     </fieldset>
   </div>
   {# On a wide window, its heading shares the page heading's row, and its body is a panel under it, beside the
@@ -91,7 +94,7 @@
       they're deprecated, to list every such entity.</p>
     {% else %}
     {% if unused_filters %}
-    <p class="note">The filters by property and value aren't applied, as there's no text to search for.</p>
+    <p class="note">The filters by property and sub-property aren't applied, as there's no text to search for.</p>
     {% endif %}
     {% if common %}
     <ul class="common-values">

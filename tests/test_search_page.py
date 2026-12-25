@@ -1190,7 +1190,7 @@ def test_blank_list_reads_no_search(app: FastAPI, client: TestClient, monkeypatc
     assert blank.text.strip() == ""
 
 
-NOT_APPLIED = "The filters by property and value aren't applied"
+NOT_APPLIED = "The filters by property and sub-property aren't applied"
 
 
 @pytest.mark.parametrize("unused", [("property", LABEL), ("values", "direct")])

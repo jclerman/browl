@@ -3233,34 +3233,36 @@ too (P-38), and the JSON API's (P-33).
   properties' in a second column; the name-like properties with values, or with sub-properties that have some, as
   checkboxes (P-42), in walk order, each with its value count and its sub-properties', in two groups, "Names, IDs, and
   synonyms" (those searched by default) and "Other properties", whose names are muted so the first stand out, none
-  checked meaning the first; whether the values of sub-properties are included, a checkbox, checked by default; and the
-  deprecation status, any, non-deprecated or deprecated (`deprecated=`; U-57, P-84). The last two are small cards that
-  share a row, to save height. An unchecked checkbox submits nothing, so a hidden field gives `values=direct`, and the
-  checkbox's `all`, if it's given too, wins: it works without JS, and a URL without `values=` still means all. A
-  property is labelled by display name, else as `NAME_PROPERTIES` names it, else by CURIE, else by IRI; a `property=`
-  naming one the page doesn't offer gets "not found". Above the hits, the first page lists the common values that match
-  (§2.6), each with its property and its count and share of each type, "too common to list"; the autocomplete doesn't.
-  It shows 50 hits a page (`page=`, as the Usage tab is paged), as deep as search's `MAX_OFFSET` allows: 21 pages. Its
-  pager is the Usage tab's (P-45, `templates/pager.html`; [2.9](#29-page-layout), Pager), in the Results heading's row,
-  so it stays in view as the hits scroll. It loads whole pages (no htmx), and its links are `rel="nofollow"`. The
-  heading's note gives the number of results, "Showing 51–100 of 734", counted up to the deepest page and one more
-  (`COUNT_TO`, 1,051 IRIs), as an exact total would read every match: past that, "of more than 1,050" and "Page n of
-  21+". The autocomplete counts none. A page past the last, within the 21, says "No more results." without a pager; past
-  the 21, "not found"; `page=1` redirects to the URL without it. Text that is the CURIE or IRI of exactly one entity
-  (2.6, CURIEs and IRIs), counting only the types the filter allows, opens that entity's page instead, by a 303 redirect
-  (P-52); so a punned IRI is listed, first, unless the filter leaves it one type. The autocomplete lists the entity
-  first. One box (P-42): the page has no box of its own. Its filters belong to the navigation bar's form (`form=`), so
-  the bar's box searches with them, submitted with or without JS and in its suggestions (`hx-include`), and on the page
-  it holds the page's query; a Search button by the filters submits the form too. So the visitor gets the autocomplete
-  with the filters, and never two boxes. On a large enough window, the headings share a row, "Search" over the filters
-  and "Results" over a panel of the hits, and the filters and the panel each scroll within the window, as an entity page
-  fills it (U-30), so the filters stay in view while the results scroll; otherwise they stack, the filter cards' rows
-  sharing one width (#224), and the page scrolls as one. The bar links to the page, "Advanced search", beside the box,
-  so its filters can be set before searching; the autocomplete's "All results…" opens it too.
+  checked meaning the first; a switch for whether the values of sub-properties are included, on by default; and whether
+  the entities are deprecated, any, yes or no, a segmented control of radios, as the tree pages' bars' scale is, but
+  shown without JS too (`deprecated=`; U-57, P-84). The last two are cards of one line that share a row, to save height:
+  on RadLex, everything fits in a window 900px high. An unchecked checkbox submits nothing, so a hidden field gives
+  `values=direct`, and the switch's `all`, if it's given too, wins: it works without JS, and a URL without `values=`
+  still means all. A property is labelled by display name, else as `NAME_PROPERTIES` names it, else by CURIE, else by
+  IRI; a `property=` naming one the page doesn't offer gets "not found". Above the hits, the first page lists the common
+  values that match (§2.6), each with its property and its count and share of each type, "too common to list"; the
+  autocomplete doesn't. It shows 50 hits a page (`page=`, as the Usage tab is paged), as deep as search's `MAX_OFFSET`
+  allows: 21 pages. Its pager is the Usage tab's (P-45, `templates/pager.html`; [2.9](#29-page-layout), Pager), in the
+  Results heading's row, so it stays in view as the hits scroll. It loads whole pages (no htmx), and its links are
+  `rel="nofollow"`. The heading's note gives the number of results, "Showing 51–100 of 734", counted up to the deepest
+  page and one more (`COUNT_TO`, 1,051 IRIs), as an exact total would read every match: past that, "of more than 1,050"
+  and "Page n of 21+". The autocomplete counts none. A page past the last, within the 21, says "No more results."
+  without a pager; past the 21, "not found"; `page=1` redirects to the URL without it. Text that is the CURIE or IRI of
+  exactly one entity (2.6, CURIEs and IRIs), counting only the types the filter allows, opens that entity's page
+  instead, by a 303 redirect (P-52); so a punned IRI is listed, first, unless the filter leaves it one type. The
+  autocomplete lists the entity first. One box (P-42): the page has no box of its own. Its filters belong to the
+  navigation bar's form (`form=`), so the bar's box searches with them, submitted with or without JS and in its
+  suggestions (`hx-include`), and on the page it holds the page's query; a Search button by the filters submits the form
+  too. So the visitor gets the autocomplete with the filters, and never two boxes. On a large enough window, the
+  headings share a row, "Search" over the filters and "Results" over a panel of the hits, and the filters and the panel
+  each scroll within the window, as an entity page fills it (U-30), so the filters stay in view while the results
+  scroll; otherwise they stack, the filter cards' rows sharing one width (#224), and the page scrolls as one. The bar
+  links to the page, "Advanced search", beside the box, so its filters can be set before searching; the autocomplete's
+  "All results…" opens it too.
 - **Entities without a search term** (P-84). With a blank box and a filter by type or deprecation, the results page lists
   the entities the filters allow, by name, from the JSON API's entity lists ([2.5](#25-derived-data-pre-caching), Entity
   lists; `browl.search_page.read_listing`): so the total is exact, and it pages to the end. A row has the name, ID and
-  types, and no property. The filters by property and value have no text to apply to, so if any is set, a note says
+  types, and no property. The filters by property and sub-property have no text to apply to, so if any is set, a note says
   they aren't applied. Unlike the API's lists, it leaves out datatypes, which search doesn't find and have no page, and
   it can have the ontology, which comes first if its type is checked, on the first page beside the 50 others. The box's
   suggestions stay empty until there's text. Filters saved for all searches (below) are in the "Advanced search" link,
