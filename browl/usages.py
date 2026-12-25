@@ -516,19 +516,20 @@ async def _subject_run(store: UsageStore, tables: UsageTables, entity: int, subj
     reading one subject's first usage: 22 steps for the 3 M subjects of NCBITaxon's most used properties.
     """
 
-    def compare(connection: sqlite3.Connection, rows: list[_TableRow]) -> tuple[SubjectOrder, SubjectOrder]:
+    def order(connection: sqlite3.Connection, rows: list[_TableRow]) -> SubjectOrder:
         [usage] = _table_usages(connection, rows)
-        orders = subject_orders(connection, (usage.subject, subject))
-        return orders[usage.subject], orders[subject]
+        return subject_orders(connection, (usage.subject,))[usage.subject]
 
-    _, high, _, _ = await tables.read(store.generation, lambda connection: _subject_rows(connection, entity, 0, 0, 1))
+    orders = await store.derived.read(store.generation, lambda connection: subject_orders(connection, (subject,)))
+    sought = orders[subject]
+    _, _, high = await tables.read(store.generation, lambda connection: _table_count(connection, entity))
     low = 0
     while low < high:
         middle = (low + high) // 2
         _, _, [size], rows = await tables.read(
             store.generation, functools.partial(_subject_rows, entity=entity, start=middle, stop=middle + 1, most=1)
         )
-        found, sought = await store.derived.read(store.generation, functools.partial(compare, rows=rows))
+        found = await store.derived.read(store.generation, functools.partial(order, rows=rows))
         if found == sought:
             return rows[0][0], size
         if found < sought:

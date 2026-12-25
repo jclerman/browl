@@ -406,7 +406,7 @@ async def read_usage_page(
     max_bytes: int,
     page: UsagePageKey | None = None,
 ) -> UsagePage:
-    """Return a page of an entity's usages, by subject, with their axioms, rendered by a render worker.
+    """Return a page of an entity's usages, by subject, with their axioms, rendered by a render worker if it has any.
 
     Args:
         store: Where the usages were read.
@@ -424,6 +424,8 @@ async def read_usage_page(
         FragmentError: The OWLAPI couldn't parse a fragment, or convert an axiom (`browl.usage_axioms.usage_axioms`).
         RenderError: The axioms couldn't be rendered.
     """
+    if not chunk:
+        return UsagePage([])
     groups = _grouped(chunk)
     fragments = await fetch_usage_fragments(store, iri, chunk, max_bytes)
     subjects: dict[str, int] = {subject: len(each) for subject, each in groups if subject is not None}

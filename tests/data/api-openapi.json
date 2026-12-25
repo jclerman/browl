@@ -5313,7 +5313,7 @@
         "type": "object"
       },
       "SubjectUsagePage": {
-        "description": "A page of one subject's usages of an entity, or of those with no single subject.\n\n`page_size` and `total` count usages. Each has one axiom, whole, with its annotations, which `items` holds.",
+        "description": "A page of one subject's usages of an entity, or of those with no single subject.\n\n`page_size` and `total` count usages, as the RDF states them. `items` holds their axioms, whole, with their annotations: one each, but usages on the page that state the same axiom share one.",
         "properties": {
           "annotations_left_out": {
             "anyOf": [
@@ -6997,7 +6997,7 @@
     },
     "/_browl/api/v1/entity/usage/subject": {
       "get": {
-        "description": "Return a page of one subject's usages of an entity: the subject's axioms that mention it.\n\nUse it for a subject whose `more` is true in `entity/usage`. The usages are in the same order, so with the default\n`page_size` the first page has the axioms given there, and the next pages have the rest. Within a page, the axioms\nare sorted by kind and text.\n\nWithout `subject`, they're the usages with no single subject. A subject that doesn't use the entity has none: an\nempty page, whose `total` is 0. An entity with very many usages may wait for the usage table's build after a load:\n503, with `Retry-After`.",
+        "description": "Return a page of one subject's usages of an entity: the subject's axioms that mention it.\n\nUse it for a subject whose `more` is true in `entity/usage`. The usages are in the same order, so with the default\n`page_size` the first page has the axioms given there, and the next pages have the rest. Within a page, the axioms\nare sorted by kind and text.\n\nUse `total` to tell which page is the last, not the number of `items`. Usages that state the same axiom, each with\nblank nodes of its own, are one item on a page, so any page may have fewer items than `page_size`.\n\nWithout `subject`, they're the usages with no single subject. A subject that doesn't use the entity has none: an\nempty page, whose `total` is 0. An entity with very many usages may wait for the usage table's build after a load:\n503, with `Retry-After`.",
         "operationId": "entity_usage_subject__browl_api_v1_entity_usage_subject_get",
         "parameters": [
           {
@@ -7046,13 +7046,13 @@
             }
           },
           {
-            "description": "How many usages a page holds, each one axiom.",
+            "description": "How many usages a page holds.",
             "in": "query",
             "name": "page_size",
             "required": false,
             "schema": {
               "default": 50,
-              "description": "How many usages a page holds, each one axiom.",
+              "description": "How many usages a page holds.",
               "maximum": 500,
               "minimum": 1,
               "title": "Page Size",

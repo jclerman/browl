@@ -268,6 +268,33 @@ async def test_anonymous_individuals(
                 await tab_page(each, settings, f"{NS}A", 3, 2, only=OneSubject(None))
 
 
+async def test_axiom_stated_twice(jvm: None, fuseki_url: str, settings: Settings) -> None:
+    """Check that an axiom stated twice, with blank nodes of its own each time, is two usages, but one axiom on a page.
+
+    So a page can have fewer axioms than usages, and only `listed` tells which page is the last.
+    """
+    a, b, p = (f"<{NS}{name}>" for name in "ABp")
+    triples = f"{a} {RDF_TYPE} {OWL_CLASS} .\n{b} {RDF_TYPE} {OWL_CLASS} .\n{p} {RDF_TYPE} <{OWL}ObjectProperty> .\n"
+    for blank in ("_:x", "_:y"):
+        triples += (
+            f"{a} <{RDFS}subClassOf> {blank} .\n{blank} {RDF_TYPE} <{OWL}Restriction> .\n"
+            f"{blank} <{OWL}onProperty> {p} .\n{blank} <{OWL}someValuesFrom> {b} .\n"
+        )
+    only = OneSubject(IRI(f"{NS}A"))
+    async with (
+        loaded(fuseki_url, settings, {None: triples.encode()}, ()) as found,
+        with_table(found, settings) as tabled,
+    ):
+        for store in (found, tabled):
+            whole = await tab_page(store, settings, f"{NS}p", 1, 50, only=only)
+            halves = [await tab_page(store, settings, f"{NS}p", number, 1, only=only) for number in (1, 2)]
+            assert [tab.listed for tab in (whole, *halves)] == [2, 2, 2]
+            axioms = [
+                [axiom.manchester for group in tab.groups or [] for axiom in group.axioms] for tab in (whole, *halves)
+            ]
+            assert axioms == [[f"{a} SubClassOf {p} some {b}"]] * 3
+
+
 async def test_several_values(jvm: None, fuseki_url: str, settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check a subject's several values of one property, IRIs, a literal and a blank node, through the table.
 

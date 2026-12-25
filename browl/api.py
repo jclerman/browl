@@ -330,9 +330,9 @@ class SubjectUsageParams(BaseModel):
         ),
     ] = None
     page: PageParam = 1
-    page_size: Annotated[
-        int, Field(ge=1, le=MAX_SUBJECT_USAGE_PAGE, description="How many usages a page holds, each one axiom.")
-    ] = PAGE_USAGES
+    page_size: Annotated[int, Field(ge=1, le=MAX_SUBJECT_USAGE_PAGE, description="How many usages a page holds.")] = (
+        PAGE_USAGES
+    )
 
 
 @public.get("/info")
@@ -686,6 +686,9 @@ async def entity_usage_subject(request: Request, params: Annotated[SubjectUsageP
     Use it for a subject whose `more` is true in `entity/usage`. The usages are in the same order, so with the default
     `page_size` the first page has the axioms given there, and the next pages have the rest. Within a page, the axioms
     are sorted by kind and text.
+
+    Use `total` to tell which page is the last, not the number of `items`. Usages that state the same axiom, each with
+    blank nodes of its own, are one item on a page, so any page may have fewer items than `page_size`.
 
     Without `subject`, they're the usages with no single subject. A subject that doesn't use the entity has none: an
     empty page, whose `total` is 0. An entity with very many usages may wait for the usage table's build after a load:

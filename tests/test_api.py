@@ -50,7 +50,16 @@ from browl.api_models import MatchedBy as ApiMatchedBy
 from browl.api_tokens import LAST_USED_STEP, MAX_TOKENS, TOKEN_PREFIX, TokenStore, digest, is_token, new_token
 from browl.database_file import DatabaseFile
 from browl.entity_lists import EntityList, match_count
-from browl.enums import EntityKind, EntityType, JobStage, RenderPanel, Role, SearchMatchedBy, TokenType
+from browl.enums import (
+    AnnotationsLeftOut,
+    EntityKind,
+    EntityType,
+    JobStage,
+    RenderPanel,
+    Role,
+    SearchMatchedBy,
+    TokenType,
+)
 from browl.hierarchy_column import IndividualTypes
 from browl.individuals import MAX_MEMBER_TYPES
 from browl.jobs import STATE_DB, JobState, StageFunction
@@ -65,6 +74,7 @@ from browl.render import FailureKey
 from browl.search import MAX_OFFSET, CommonValue, SearchQuery, SearchResults
 from browl.swagger_ui import SWAGGER_UI_URL
 from browl.usage_tab import PAGE_USAGES, POLL_S, UsageGroup, UsageTab
+from browl.usages import OneSubject
 from tests.helpers import (
     AUTH_ON,
     TestClient,
@@ -1465,6 +1475,30 @@ def test_usage_more(client: TestClient, monkeypatch: pytest.MonkeyPatch, usages:
     monkeypatch.setattr(browl.api, "read_usage_tab", read)
     [group] = get(client, "entity/usage", iri=HASH)["items"]
     assert (group["usages"], group["more"]) == (usages, more)
+
+
+def test_subject_usage(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check a page of one subject's usages: what it asks for, and each of its fields."""
+    calls: list[Any] = []
+
+    async def read(request: object, state: object, *args: object) -> UsageTab:
+        calls.append(args)
+        top, hash_ = (owl.Entity(kind=EntityKind.CLASS, iri=each) for each in (ex("Top"), HASH))
+        group = UsageGroup(subject=ex("Top"), axioms=[owl.SubClassOf(sub=top, super=hash_)])
+        links: dict[IRI, browl.links.EntityLink] = {ex("Top"): browl.links.EntityLink(ex("Top"), "Heart", "/Top")}
+        too_many = AnnotationsLeftOut.TOO_MANY
+        return UsageTab(
+            count=61, page=2, pages=60, groups=[group], listed=60, links=links, annotations_left_out=too_many
+        )
+
+    monkeypatch.setattr(browl.api, "read_usage_tab", read)
+    page = get(client, "entity/usage/subject", iri=HASH, subject=ex("Top"), page=2, page_size=1)
+    assert calls == [(HASH, 2, 1, None, OneSubject(ex("Top")))]
+    assert (page["page"], page["page_size"], page["total"], page["total_exact"]) == (2, 1, 60, True)
+    assert page["subject"] == {"iri": ex("Top"), "name": "Heart", "href": "/Top", "deprecated": False}
+    assert [axiom["manchester"] for axiom in page["items"]] == [f"<{ex('Top')}> SubClassOf <{HASH}>"]
+    assert page["annotations_left_out"] == "too-many"
+    assert page["entities"].keys() == {ex("Top"), HASH}
 
 
 def test_subject_usage_parameters(client: TestClient) -> None:

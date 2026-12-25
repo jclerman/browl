@@ -748,7 +748,8 @@ class UsagePage(Page[UsageGroup]):
 class SubjectUsagePage(Page[owl.AnyAxiom]):
     """A page of one subject's usages of an entity, or of those with no single subject.
 
-    `page_size` and `total` count usages. Each has one axiom, whole, with its annotations, which `items` holds.
+    `page_size` and `total` count usages, as the RDF states them. `items` holds their axioms, whole, with their
+    annotations: one each, but usages on the page that state the same axiom share one.
 
     Attributes:
         subject: The entity whose axioms they are, or an IRI that's no entity's; None for those with no single subject.
