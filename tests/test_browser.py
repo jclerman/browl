@@ -2758,7 +2758,7 @@ def test_filter_groups_named_by_legends(page: Page, searchable: LiveServer) -> N
         "Names, IDs, and synonyms",
         "Other properties",
         "Sub-properties",
-        "Deprecated?",
+        "Deprecated entities",
     ):
         expect(page.get_by_role("group", name=name, exact=True)).to_have_count(1)
 
@@ -2824,13 +2824,13 @@ def test_results_head_on_card_surface(page: Page, searchable: LiveServer, scheme
 
 @pytest.mark.parametrize(
     ("size", "paired"),
-    [(WIDE, True), (NARROW, True), ({"width": 320, "height": 700}, False)],
-    ids=["beside", "stacked", "stacked-320"],
+    [(WIDE, True), ({"width": 600, "height": 700}, True), (NARROW, False), ({"width": 320, "height": 700}, False)],
+    ids=["beside", "stacked", "phone", "phone-320"],
 )
 def test_search_filters_layout(page: Page, searchable: LiveServer, size: ViewportSize, paired: bool) -> None:
     """Check the search filters' cards: 16px apart, the types and properties a row each, the last two sharing one.
 
-    On the narrowest phones those two have a row each too. The rows' edges line up (#224), and so do the types' two
+    On a phone those two have a row each too. The rows' edges line up (#224), and so do the types' two
     columns' and the properties' columns' if they have two; the second column has the properties' types.
     """
     page.set_viewport_size(size)
@@ -9751,6 +9751,17 @@ def searchable(shared_server: Callable[[Build], LiveServer]) -> LiveServer:
     return shared_server(serve_search)
 
 
+def serve_items_deprecated(live_server: Callable[[FastAPI], OwnServer]) -> OwnServer:
+    """Return `serve_search`'s live server, with every item deprecated."""
+    return serve_search(live_server, deprecated=[f"{EX}/item{n}" for n in range(MANY_ITEMS)])
+
+
+@pytest.fixture(scope="session")
+def items_deprecated(shared_server: Callable[[Build], LiveServer]) -> LiveServer:
+    """Return `serve_items_deprecated`'s live server, shared."""
+    return shared_server(serve_items_deprecated)
+
+
 def stub_entity_pages(page: Page, server: LiveServer) -> None:
     """Answer requests for entity pages with a stub, as they'd need Fuseki."""
     page.route(
@@ -10896,6 +10907,20 @@ def test_search_page_side_by_side(page: Page, searchable: LiveServer) -> None:
     expect(page.locator("#results-heading")).to_be_in_viewport()  # it doesn't scroll with the hits
     expect(page.locator("input[name=type]").first).to_be_in_viewport()
     expect_beside(page.locator("#results-heading"), page.get_by_role("navigation", name="Result pages"))
+
+
+@pytest.mark.parametrize("query", ["q=item", "type=class"])
+def test_search_page_does_not_scroll(page: Page, items_deprecated: LiveServer, query: str) -> None:
+    """Check that on a wide window only the results' panel scrolls, not the page, whatever text the results hide.
+
+    A deprecated entity's name has text for screen readers alone, absolutely positioned, which made the page as long
+    as the results.
+    """
+    page.set_viewport_size({"width": 1200, "height": 600})
+    page.goto(f"{items_deprecated.url}/_browl/search?{query}")
+    last = page.locator(".hits .visually-hidden").last
+    assert box(last)["y"] > 600  # out of view
+    assert page.evaluate("document.documentElement.scrollHeight") == 600
 
 
 def expect_beside(heading: Locator, nav: Locator) -> None:

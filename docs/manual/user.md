@@ -279,7 +279,7 @@ The **Advanced search** page lists every result, with filters:
   many. None checked means names, IDs and synonyms.
 - **Sub-properties**: whether to include their values (e.g. a value of a sub-property of `rdfs:label` then counts as a
   label).
-- **Deprecated?**: any entity, only deprecated ones ("Yes"), or only the others ("No").
+- **Deprecated entities**: include them, exclude them, or find only them.
 
 ![The Advanced search page for "dog": filters by entity type, property, values and deprecation on the left, results on the right](screenshots/search-results.png)
 

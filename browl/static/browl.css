@@ -3575,10 +3575,10 @@ a.pager-arrow:focus-visible,
 }
 
 /* The filters' groups, cards: the types and the properties fill a row each, and the small ones share one, if each is
-   at least 10rem wide in it. */
+   at least 13rem wide in it, as the choices by deprecation need. */
 .search-filters {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(max(10rem, (100% - var(--sp-4)) / 2), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(13rem, (100% - var(--sp-4)) / 2)), 1fr));
   gap: var(--sp-4);
 }
 
@@ -3706,8 +3706,11 @@ a.pager-arrow:focus-visible,
       margin: 0;
     }
 
+    /* Each holds its own hidden text (`.visually-hidden`), which is absolutely positioned, so that what's scrolled out
+       of view doesn't make the page scroll too. */
     .search-form,
     .results-body {
+      position: relative;
       align-self: stretch;
       min-height: 0;
       padding-bottom: var(--sp-4);

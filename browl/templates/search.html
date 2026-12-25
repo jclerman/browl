@@ -50,9 +50,9 @@
             Include values</label>
         </fieldset>
         <fieldset>
-          <legend>Deprecated?</legend>
+          <legend>Deprecated entities</legend>
           <div class="segmented segmented-words">
-            {% for value, label in (("any", "Any"), ("true", "Yes"), ("false", "No")) %}
+            {% for value, label in (("any", "Include"), ("false", "Exclude"), ("true", "Only")) %}
             <label><input type="radio" name="deprecated" value="{{ value }}" form="site-search" class="visually-hidden"{% if value == deprecated %} checked{% endif %}>{{ label }}</label>
             {% endfor %}
           </div>
