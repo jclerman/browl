@@ -204,7 +204,7 @@ TEMPLATES = {
     ),
     "usage_tab._TYPES": (usage_tab._TYPES, {usage_tab._NO_IRIS: f"VALUES ?iri {{ {E} }}"}),
     "usage_table._COUNT": (usage_table._COUNT, {usage_table._NO_TYPES: usage_table._not_in([])}),
-    "usage_table._SCAN": (  # a bulk query, which is a subquery, so its prologue is sent apart (`bulk_select`)
+    "usage_table._SCAN": (
         usage_table._SCAN,
         {usage_table._NO_TYPES: usage_table._not_in(["http://example.org/T"])},
     ),

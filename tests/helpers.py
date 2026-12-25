@@ -66,7 +66,17 @@ from browl.app import create_app
 from browl.derived import DerivedReader
 from browl.emails import canonical_email
 from browl.enums import EntityType, Reasoner
-from browl.fuseki import END_VARIABLE, NTRIPLES, SPARQL_QUERY, TSV, UNION_GRAPHS, FusekiClient, NamedQuery, SelectResult
+from browl.fuseki import (
+    _QUERY_NAME,
+    END_VARIABLE,
+    NTRIPLES,
+    SPARQL_QUERY,
+    TSV,
+    UNION_GRAPHS,
+    FusekiClient,
+    NamedQuery,
+    SelectResult,
+)
 from browl.imports import OWL_IMPORTS
 from browl.jobs import MIGRATIONS, STATE_DB, JobContext, StageFunction
 from browl.jobtypes import ImportResult
@@ -767,7 +777,7 @@ SCAN_RESULT = (
 """The usage table's scan (`usage-scan.rq`): x SubClassOf A, x's label, and a blank subject's triple naming A."""
 
 
-QUERY_COMMENT = re.compile(r"# (?P<name>[a-z0-9-]+(?:\.rq)?)(?: <(?P<entity>[^<>\s]+)>)?\n")
+QUERY_COMMENT = re.compile(rf"# ({_QUERY_NAME.pattern})(?: <[^<>\s]+>)?\n")
 """The comment a query is sent with: its name, and its entity's IRI if it's about one (`NamedQuery.sent`)."""
 
 
@@ -795,6 +805,13 @@ def answer(query: str) -> str:
     return CANNED_ANSWERS.get(variables) or empty_answer(query)[1]
 
 
+def query_name(query: str) -> str:
+    """Return the name a query, as sent, starts with (`NamedQuery.sent`), checking that it has one."""
+    comment = QUERY_COMMENT.match(query)
+    assert comment, f"a query without its name was sent: {query[:200]!r}"
+    return comment[1]
+
+
 def named(text: str, prologue: str = "") -> NamedQuery:
     """Return a test's query, named `test`, as `FusekiClient` sends only queries with names."""
     return NamedQuery("test", text, prologue)
@@ -820,7 +837,7 @@ def sent_query(request: httpx2.Request) -> tuple[str, tuple[str, ...]]:
     else:
         form = urllib.parse.parse_qs(request.content.decode())
         query, graphs = form["query"][0], form.get("default-graph-uri", [])
-    assert QUERY_COMMENT.match(query), f"a query without its name was sent: {query[:200]!r}"
+    query_name(query)
     return query, tuple(graphs)
 
 

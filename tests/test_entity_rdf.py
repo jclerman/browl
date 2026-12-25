@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import anyio
+import httpx2
 import pytest
 from fastapi import FastAPI
 from rdflib import Graph, Literal, URIRef
@@ -29,7 +30,17 @@ from browl.rdf import OWL, RDFS
 from browl.rdf import RDF as RDF_NS
 from browl.rdf_formats import FORMAT_SPECS, RdfFormat, negotiate
 from browl.settings import Settings
-from tests.helpers import Element, Elements, StaticServer, TestClient, derived_stage, make_app, parsed_rdf
+from tests.helpers import (
+    Element,
+    Elements,
+    StaticServer,
+    TestClient,
+    derived_stage,
+    empty_fuseki,
+    make_app,
+    parsed_rdf,
+    sent_query,
+)
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
@@ -188,6 +199,24 @@ def test_rdf(client: TestClient, fetched: list[str], format_: RdfFormat, by_link
         response.headers["content-type"],
     )
     assert fetched == [HEART if by_link else ORGAN] * 2
+
+
+def test_query_named(fetched: list[str]) -> None:
+    """Check that the query for an entity's RDF is sent with its name and the entity, and no prologue (#384).
+
+    Fuseki would write a prologue's prefixes in the RDF.
+    """
+    queries: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path.endswith("/sparql"):
+            queries.append(sent_query(request)[0])
+        return empty_fuseki(request)
+
+    with serving(make_app(httpx2.MockTransport(handler)), ENTITIES) as test_client:
+        assert test_client.get(rdf_href(HEART, RdfFormat.TURTLE)).status_code == 200
+    [query] = queries
+    assert query.startswith(f"# entity-rdf <{HEART}>\n\nCONSTRUCT ")
 
 
 @pytest.mark.parametrize("accept", [None, "*/*", BROWSER, "text/html, text/turtle;q=0.9"])

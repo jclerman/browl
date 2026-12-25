@@ -54,6 +54,7 @@ from browl.rdf import IRI, RDFS
 from browl.settings import Settings
 from tests.conftest import DATA
 from tests.helpers import (
+    CANNED_ANSWERS,
     DC_TITLE,
     DCTERMS_TITLE,
     END,
@@ -85,6 +86,7 @@ from tests.helpers import (
     make_settings,
     named,
     new_dataset,
+    query_name,
     sent_query,
     until_sync,
     values_of,
@@ -172,6 +174,43 @@ async def test_stage_builds_database(settings: Settings) -> None:
     [query] = queries
     assert "owl:Ontology" in query
     assert graphs == [()]  # the ontology's IRIs come from its own graph
+
+
+@pytest.mark.parametrize(
+    ("imports", "scan"),
+    [([], "predicates"), ([ImportResult(f"{EX}i", triples=3)], "graphs-predicates")],
+    ids=["alone", "imports"],
+)
+async def test_queries_named(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, imports: list[ImportResult], scan: str
+) -> None:
+    """Check the names of the queries a whole pre-caching run sends, in order, so none has another's (#384)."""
+    # An undeclared property is used, so the run asks for its structural evidence.
+    properties = f"?property\t?{END_VARIABLE}\n<{EX}used>\t\n\ttrue\n"
+    monkeypatch.setitem(CANNED_ANSWERS, frozenset({"property", END_VARIABLE}), properties)
+    queries: list[str] = []
+    async with fuseki(queries=queries) as http:
+        await pre_caching_stage(job(settings, 7, imports), http)
+    assert [query_name(query) for query in queries] == [
+        "ontology-header",
+        "entity-list.rq",
+        "property-facts",
+        "sub-properties",
+        scan,
+        "structural-evidence",
+        "deprecated.rq",
+        "name-values",
+        "member-types.rq",
+        "naming-properties",
+        "annotation-values",
+        "super-properties",
+        "hierarchy-edges",
+        "owner-map.rq",
+        "axiom-triples.rq",
+        "axiom-not-triples.rq",
+        "axiom-adjustments.rq",
+        "axiom-property-axioms.rq",
+    ]
 
 
 async def test_stage_reports_progress(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
