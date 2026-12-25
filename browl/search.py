@@ -394,7 +394,7 @@ def _fill_common(connection: sqlite3.Connection) -> None:
         connection.execute("DROP TABLE common_key")
     connection.executemany(
         "INSERT INTO common_value"
-        " (property, value, type, normalized, entities, deprecated, of_type, deprecated_of_type)"
+        " (property, value, type, normalized, entities, deprecated_entities, of_type, deprecated_of_type)"
         " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         sorted((p, value, kind, normalize(value), n, old, *of_type[kind]) for p, value, kind, n, old in rows),
     )
@@ -917,8 +917,8 @@ class _Fixed:
             tuple(connection.execute("SELECT type, property, language_rank, word, max_length FROM search_lane")),
             tuple(
                 connection.execute(
-                    "SELECT property, value, type, normalized, entities, deprecated, of_type, deprecated_of_type"
-                    " FROM common_value"
+                    "SELECT property, value, type, normalized, entities, deprecated_entities, of_type,"
+                    " deprecated_of_type FROM common_value"
                 )
             ),
             _Prefixes.of(dict(connection.execute("SELECT prefix, namespace FROM prefix"))),
@@ -994,19 +994,17 @@ def _common(
 
     found: dict[tuple[int, str], list[tuple[EntityType, int, int]]] = {}
     keys: dict[tuple[int, str], str] = {}
-    for property_id, value, kind, normalized, entities, deprecated, of_type, deprecated_of_type in fixed.common:
+    for property_id, value, kind, normalized, entities, deprecated_entities, *of_type in fixed.common:
         if property_id not in places or (query.types is not None and kind not in query.types):
             continue
-        counted = allowed(entities, deprecated)
+        counted = allowed(entities, deprecated_entities)
         if not counted:
             continue
         if query.exact and normalized != text:
             continue
         starts = [0, *word_starts(normalized[:MAX_QUERY_CHARS])]
         if any(normalized.startswith(text, start) for start in starts):
-            found.setdefault((property_id, value), []).append(
-                (EntityType(kind), counted, allowed(of_type, deprecated_of_type))
-            )
+            found.setdefault((property_id, value), []).append((EntityType(kind), counted, allowed(*of_type)))
             keys[property_id, value] = normalized
     order = list(EntityType)
 

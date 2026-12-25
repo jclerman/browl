@@ -14,7 +14,7 @@ CREATE TABLE common_value (
     type TEXT NOT NULL,
     normalized TEXT NOT NULL,
     entities INTEGER NOT NULL,
-    deprecated INTEGER NOT NULL,
+    deprecated_entities INTEGER NOT NULL,
     of_type INTEGER NOT NULL,
     deprecated_of_type INTEGER NOT NULL,
     PRIMARY KEY (property, value, type)
@@ -25,16 +25,16 @@ CREATE TABLE common_value (
 
 ## Columns
 
-| Name               | Type    | Default | Nullable | Children | Parents                               | Comment                                                                                                |
-| ------------------ | ------- | ------- | -------- | -------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| property           | INTEGER |         | false    |          | [search_property](search_property.md) | The property it's asserted with (search_property.id).                                                  |
-| value              | TEXT    |         | false    |          |                                       | The value's lexical form, in any language.                                                             |
-| type               | TEXT    |         | false    |          |                                       | An entity type it's on (entity.type).                                                                  |
-| normalized         | TEXT    |         | false    |          |                                       | The value normalized for search (browl.names.normalize), which a query matches as search_value's keys. |
-| entities           | INTEGER |         | false    |          |                                       | How many entities of that type have it.                                                                |
-| deprecated         | INTEGER |         | false    |          |                                       | How many of those are deprecated (entity.deprecated).                                                  |
-| of_type            | INTEGER |         | false    |          |                                       | How many entities that type has, for the share.                                                        |
-| deprecated_of_type | INTEGER |         | false    |          |                                       | How many of those are deprecated.                                                                      |
+| Name                | Type    | Default | Nullable | Children | Parents                               | Comment                                                                                                |
+| ------------------- | ------- | ------- | -------- | -------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| property            | INTEGER |         | false    |          | [search_property](search_property.md) | The property it's asserted with (search_property.id).                                                  |
+| value               | TEXT    |         | false    |          |                                       | The value's lexical form, in any language.                                                             |
+| type                | TEXT    |         | false    |          |                                       | An entity type it's on (entity.type).                                                                  |
+| normalized          | TEXT    |         | false    |          |                                       | The value normalized for search (browl.names.normalize), which a query matches as search_value's keys. |
+| entities            | INTEGER |         | false    |          |                                       | How many entities of that type have it.                                                                |
+| deprecated_entities | INTEGER |         | false    |          |                                       | How many of those are deprecated (entity.deprecated).                                                  |
+| of_type             | INTEGER |         | false    |          |                                       | How many entities that type has, for the share.                                                        |
+| deprecated_of_type  | INTEGER |         | false    |          |                                       | How many of those are deprecated.                                                                      |
 
 ## Constraints
 
@@ -64,7 +64,7 @@ erDiagram
   TEXT type PK
   TEXT normalized
   INTEGER entities
-  INTEGER deprecated
+  INTEGER deprecated_entities
   INTEGER of_type
   INTEGER deprecated_of_type
 }

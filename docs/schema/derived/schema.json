@@ -1268,7 +1268,7 @@
           "comment": "How many entities of that type have it."
         },
         {
-          "name": "deprecated",
+          "name": "deprecated_entities",
           "type": "INTEGER",
           "nullable": false,
           "comment": "How many of those are deprecated (entity.deprecated)."
@@ -1338,7 +1338,7 @@
           ]
         }
       ],
-      "def": "CREATE TABLE common_value (\n    property INTEGER NOT NULL,\n    value TEXT NOT NULL,\n    type TEXT NOT NULL,\n    normalized TEXT NOT NULL,\n    entities INTEGER NOT NULL,\n    deprecated INTEGER NOT NULL,\n    of_type INTEGER NOT NULL,\n    deprecated_of_type INTEGER NOT NULL,\n    PRIMARY KEY (property, value, type)\n) WITHOUT ROWID"
+      "def": "CREATE TABLE common_value (\n    property INTEGER NOT NULL,\n    value TEXT NOT NULL,\n    type TEXT NOT NULL,\n    normalized TEXT NOT NULL,\n    entities INTEGER NOT NULL,\n    deprecated_entities INTEGER NOT NULL,\n    of_type INTEGER NOT NULL,\n    deprecated_of_type INTEGER NOT NULL,\n    PRIMARY KEY (property, value, type)\n) WITHOUT ROWID"
     },
     {
       "name": "edge",

@@ -104,7 +104,7 @@ COLUMNS = {
         ("type", "TEXT", 1, 3),
         ("normalized", "TEXT", 1, 0),
         ("entities", "INTEGER", 1, 0),
-        ("deprecated", "INTEGER", 1, 0),
+        ("deprecated_entities", "INTEGER", 1, 0),
         ("of_type", "INTEGER", 1, 0),
         ("deprecated_of_type", "INTEGER", 1, 0),
     ],

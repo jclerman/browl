@@ -790,8 +790,8 @@ async def test_common_value_counted(data_dir: Path, monkeypatch: pytest.MonkeyPa
     await build_common(settings, monkeypatch)
     with closing(connect(settings, 1, HOOKS_USED)) as connection:
         common = connection.execute(
-            "SELECT p.iri, value, type, normalized, entities, deprecated, of_type, deprecated_of_type FROM common_value"
-            " JOIN search_property AS p ON p.id = common_value.property"
+            "SELECT p.iri, value, type, normalized, entities, deprecated_entities, of_type, deprecated_of_type"
+            " FROM common_value JOIN search_property AS p ON p.id = common_value.property"
         ).fetchall()
         rows = connection.execute("SELECT count(*) FROM search_value WHERE value = 'GC_ID:1'").fetchone()[0]
     assert common == [(XREF_IRI, "GC_ID:1", "class", "gc_id:1", 15, 0, 20, 0)]
@@ -1513,17 +1513,24 @@ async def test_deprecated_seek_their_indexes(
 
 
 @pytest.mark.parametrize(
-    ("deprecated", "counts"), [(None, [(15, 20)]), (False, [(12, 16)]), (True, [(3, 4)])], ids=["either", "not", "only"]
+    ("deprecated", "counts"),
+    [(None, [(15, 20), (2, 3)]), (False, [(12, 16), (1, 1)]), (True, [(3, 4), (1, 2)])],
+    ids=["either", "not", "only"],
 )
 async def test_common_value_deprecated(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch, deprecated: bool | None, counts: list[tuple[int, int]]
 ) -> None:
-    """Check that a common value is counted, and its share taken, among the entities the filter allows (U-57)."""
+    """Check that a common value is counted, and its share taken, among the entities the filter allows (U-57).
+
+    Each entity counts once, though it has the value twice, and each type's share is of its own entities.
+    """
     monkeypatch.setattr(search_module, "COMMON_MIN", 5)
     settings = make_settings()
     values = [(f"c{n}", LABEL, LABEL, f'"class {n}"@en') for n in range(20)]
-    values += [(f"c{n}", XREF, XREF, '"GC"') for n in range(15)]
-    await build(settings, values, deprecated=["c0", "c1", "c2", "c19"])
+    having = [*(f"c{n}" for n in range(15)), "p0", "p1"]
+    values += [(name, XREF, XREF, literal) for name in having for literal in ('"GC"', '"GC"@en')]
+    declared = [*((f"c{n}", "Class") for n in range(20)), *((f"p{n}", "AnnotationProperty") for n in range(3))]
+    await build(settings, values, declared, deprecated=["c0", "c1", "c2", "c19", "p1", "p2"])
     [common] = find(settings, "gc", properties=frozenset({XREF_IRI}), deprecated=deprecated).common
     assert [(n, of) for _, n, of in common.counts] == counts
 

@@ -178,7 +178,7 @@ CREATE TABLE common_value (
     type TEXT NOT NULL,
     normalized TEXT NOT NULL,
     entities INTEGER NOT NULL,
-    deprecated INTEGER NOT NULL,
+    deprecated_entities INTEGER NOT NULL,
     of_type INTEGER NOT NULL,
     deprecated_of_type INTEGER NOT NULL,
     PRIMARY KEY (property, value, type)
