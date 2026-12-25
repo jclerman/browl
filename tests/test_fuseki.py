@@ -138,7 +138,11 @@ async def test_plain_string_refused(method: str, arguments: tuple[str, ...], raw
 
 
 @pytest.mark.parametrize(
-    "name", ["", "a\nDROP ALL #", "a\r", "a\n", "a b", "a <x:y>", "a\\u000A", "a\u2028", "A", "../a.rq", "a.rq.rq", "é"]
+    "name",
+    [
+        *("", "a\nDROP ALL #", "a\r", "a\n", "a b", "a <x:y>", "a\\u000A", "a\u2028", "A", "../a.rq", "a.rq.rq", "é"),
+        "a_b",  # Fuseki's log would hold the query's text: its pattern (docker/fuseki/log4j2.properties) has no "_"
+    ],
 )
 def test_query_name_checked(name: str) -> None:
     """Check that a name that could end its comment, or be read as more than a name, is refused."""
