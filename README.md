@@ -9,8 +9,8 @@
 | browl/admin.py                  |       87 |        0 |    100.00% |           |
 | browl/annotation\_properties.py |       67 |        0 |    100.00% |           |
 | browl/annotations.py            |      160 |        2 |     98.75% |  218, 220 |
-| browl/api.py                    |      480 |        1 |     99.79% |       277 |
-| browl/api\_models.py            |      272 |        1 |     99.63% |       502 |
+| browl/api.py                    |      499 |        1 |     99.80% |       281 |
+| browl/api\_models.py            |      274 |        1 |     99.64% |       502 |
 | browl/api\_tokens.py            |      349 |        1 |     99.71% |       209 |
 | browl/app.py                    |      170 |        2 |     98.82% |   109-110 |
 | browl/auth.py                   |      264 |        2 |     99.24% |   116-117 |
@@ -76,7 +76,7 @@
 | browl/property\_usages.py       |       74 |        0 |    100.00% |           |
 | browl/rdf.py                    |      251 |        0 |    100.00% |           |
 | browl/rdf\_formats.py           |       42 |        0 |    100.00% |           |
-| browl/render.py                 |      299 |        9 |     96.99% |321, 355-356, 535, 551-553, 575-576 |
+| browl/render.py                 |      300 |        9 |     97.00% |323, 357-358, 537, 553-555, 577-578 |
 | browl/render\_worker.py         |       87 |       18 |     79.31% |137-138, 148-149, 180-192, 196 |
 | browl/robot.py                  |      182 |        0 |    100.00% |           |
 | browl/routes.py                 |       11 |        0 |    100.00% |           |
@@ -93,11 +93,11 @@
 | browl/upload.py                 |      388 |        0 |    100.00% |           |
 | browl/urls.py                   |       84 |        0 |    100.00% |           |
 | browl/usage\_axioms.py          |       61 |        0 |    100.00% |           |
-| browl/usage\_tab.py             |      339 |        0 |    100.00% |           |
+| browl/usage\_tab.py             |      333 |        0 |    100.00% |           |
 | browl/usage\_tables.py          |      310 |        2 |     99.35% |   171-172 |
-| browl/usages.py                 |      244 |        2 |     99.18% |  290, 366 |
+| browl/usages.py                 |      280 |        2 |     99.29% |  307, 407 |
 | browl/users\_page.py            |      139 |        0 |    100.00% |           |
-| **TOTAL**                       | **14480** |   **84** | **99.42%** |           |
+| **TOTAL**                       | **14532** |   **84** | **99.42%** |           |
 
 
 ## Setup coverage badge
