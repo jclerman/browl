@@ -820,7 +820,7 @@ class PropertyRef(Documented, BaseModel):
 
     Attributes:
         iri: Its IRI.
-        name: Its label, as the web search shows it, e.g. "label" or "exact synonym".
+        name: Its name, as this site shows it, e.g. "exact synonym"; if it has none, its CURIE, or else its IRI.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -834,7 +834,7 @@ class SearchableProperty(PropertyRef):
 
     Attributes:
         iri: Its IRI, which `search` takes as `property=`.
-        name: Its label, as `search` names it in its results.
+        name: Its name, as in `search`'s results; if it has none, its CURIE, or else its IRI.
         by_default: Whether `search` searches it when no `property=` is given.
         values: How many values it has itself.
         sub_values: How many values its sub-properties have, at any depth. Searching it searches those too, unless

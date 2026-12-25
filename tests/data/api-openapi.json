@@ -4663,7 +4663,7 @@
             "type": "string"
           },
           "name": {
-            "description": "Its label, as the web search shows it, e.g. \"label\" or \"exact synonym\".",
+            "description": "Its name, as this site shows it, e.g. \"exact synonym\"; if it has none, its CURIE, or else its IRI.",
             "title": "Name",
             "type": "string"
           }
@@ -4965,7 +4965,7 @@
             "type": "string"
           },
           "name": {
-            "description": "Its label, as `search` names it in its results.",
+            "description": "Its name, as in `search`'s results; if it has none, its CURIE, or else its IRI.",
             "title": "Name",
             "type": "string"
           },
