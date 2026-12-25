@@ -1,0 +1,8 @@
+# P-24b's inline variant: with p24b.sh's INLINE=1, the app imports inline/sitecustomize.py at startup, which runs each
+# `asyncio.to_thread` call on the event loop.
+services:
+  app:
+    environment:
+      PYTHONPATH: /p24b-inline
+    volumes:
+      - ./research/P-24b/inline:/p24b-inline:ro
