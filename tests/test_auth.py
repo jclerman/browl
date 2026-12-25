@@ -555,6 +555,7 @@ API_ROUTES = {
     ("GET", "/_browl/api/v1/entity/parents"),
     ("GET", "/_browl/api/v1/entity/children"),
     ("GET", "/_browl/api/v1/entity/usage"),
+    ("GET", "/_browl/api/v1/entity/usage/subject"),
     ("GET", "/_browl/api/v1/tree/{hierarchy}/roots"),
     ("GET", "/_browl/api/v1/class/individuals"),
     ("GET", "/_browl/api/v1/individual/types"),

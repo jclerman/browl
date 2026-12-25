@@ -43,6 +43,7 @@ from browl.render_worker import (
     frame,
 )
 from browl.settings import Settings, size_bytes
+from browl.usages import OneSubject
 
 logger = logging.getLogger(__name__)
 
@@ -88,8 +89,9 @@ WORKER_JAVA_OPTIONS = (
 WORKER_ENVIRONMENT = ("PATH", "JAVA_HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR")
 """The only environment variables a worker gets: what Python and Java need, and none of the app's settings."""
 
-type UsagePageKey = tuple[int, int, int | None]
-"""A Usage page's number, size and most usages per subject (`browl.usage_tab.read_usage_tab`)."""
+type UsagePageKey = tuple[int, int, int | OneSubject | None]
+"""A Usage page's number and size, and its most usages per subject or its one subject, if it has either
+(`browl.usage_tab.read_usage_tab`)."""
 
 _PROC = Path("/proc")  # Linux's, as in the app's image; elsewhere, such as macOS in development, `ps` reads RSS
 

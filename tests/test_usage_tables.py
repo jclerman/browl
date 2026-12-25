@@ -43,7 +43,16 @@ from browl.usage_tables import (
     remove_others,
     table_path,
 )
-from browl.usages import Usage, UsageCounts, UsageStore, count_usages, read_table_page, read_table_subjects, read_usages
+from browl.usages import (
+    OneSubject,
+    Usage,
+    UsageCounts,
+    UsageStore,
+    count_usages,
+    read_table_page,
+    read_table_subjects,
+    read_usages,
+)
 from tests.helpers import WAIT_S, LocalRenderer, app_request, loaded, make_settings, ontology_ntriples, until
 from tests.helpers import connect as connect_derived
 
@@ -142,6 +151,18 @@ async def assert_subjects_match(store: UsageStore, iri: str, count: int, ordered
         part = await read_table_subjects(store, iri, start, start + 1, 1)
         assert part is not None
         assert (part.usages, part.sizes) == (run[:1], [len(run)]), (iri, start)
+        only = OneSubject(run[0].subject)
+        for first in range(len(run) + 2):  # past its last too, where another subject's may follow
+            page = await read_table_page(store, iri, first, first + 2, only)
+            assert page is not None
+            previous = run[first - 1] if 0 < first <= len(run) else None
+            assert (page.count, page.listed) == (count, len(run)), (iri, only)
+            assert (page.usages, page.previous) == (run[first : first + 2], previous), (iri, only, first)
+    subjects = {run[0].subject for run in runs}
+    for absent in {None, IRI(iri), IRI("http://a.example/"), IRI("http://z.example/")} - subjects:
+        page = await read_table_page(store, iri, 0, 2, OneSubject(absent))
+        assert page is not None
+        assert (page.count, page.listed, page.usages) == (count, 0, []), (iri, absent)
 
 
 async def tab_page(
@@ -151,8 +172,9 @@ async def tab_page(
     page: int,
     page_size: int | None = None,
     per_subject: int | None = None,
+    only: OneSubject | None = None,
 ) -> UsageTab:
-    """Return a page of an entity's Usage tab, as the app reads it from the store; by subject with `per_subject`."""
+    """Return a page of an entity's Usage tab, as the app reads it from the store (`read_usage_tab`)."""
     request = app_request(
         sparql=store.sparql,
         derived=store.derived,
@@ -162,7 +184,7 @@ async def tab_page(
         renderer=LocalRenderer(),
     )
     jobs = JobState(generation=store.generation, ready_generation=store.generation)
-    return await read_usage_tab(request, jobs, iri, page, page_size, per_subject)
+    return await read_usage_tab(request, jobs, iri, page, page_size, per_subject, only)
 
 
 async def test_matches_streamed(store: UsageStore, settings: Settings) -> None:
@@ -237,6 +259,13 @@ async def test_anonymous_individuals(
         assert [(group.subject, group.usages, len(group.axioms)) for group in streamed.groups] == [(None, 4, 2)]
         with pytest.raises(PageNotFoundError):
             await tab_page(found, settings, f"{NS}A", 3, 1, per_subject=2)
+        for each in (tabled, found):  # those with no subject alone, two to a page
+            pages = [await tab_page(each, settings, f"{NS}A", number, 2, only=OneSubject(None)) for number in (1, 2)]
+            assert [(tab.listed, tab.pages) for tab in pages] == [(4, 2)] * 2
+            groups = [group for tab in pages for group in tab.groups or []]
+            assert [(group.subject, len(group.axioms)) for group in groups] == [(None, 2)] * 2
+            with pytest.raises(PageNotFoundError):
+                await tab_page(each, settings, f"{NS}A", 3, 2, only=OneSubject(None))
 
 
 async def test_several_values(jvm: None, fuseki_url: str, settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -279,6 +308,33 @@ async def test_several_values(jvm: None, fuseki_url: str, settings: Settings, mo
     ]
     assert [len(first.axioms) for first in firsts] == [2, 2]  # the first two usages' axioms
     assert by_subject[0].groups == by_subject[1].groups  # from the table, and streamed
+
+
+async def test_subject_page_reads_few(fuseki_url: str, settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a page of one subject's usages reads its own rows from the table, and a few to find the subject."""
+    note = f"<{NS}note>"
+    values = "".join(f'<{NS}Many> {note} "{number}" .\n' for number in range(100))
+    others = "".join(f'<{NS}Other{number}> {note} "x" .\n' for number in range(100))
+    triples = f"{note} {RDF_TYPE} <{OWL}AnnotationProperty> .\n{values}{others}"
+    read: list[int] = []
+    usage_rows = browl.usages._usage_rows
+
+    def spy(connection: sqlite3.Connection, entity: int, start: int, stop: int) -> list:
+        rows = usage_rows(connection, entity, start, stop)
+        read.append(len(rows))
+        return rows
+
+    async with (
+        loaded(fuseki_url, settings, {None: triples.encode()}, ()) as found,
+        with_table(found, settings) as tabled,
+    ):
+        monkeypatch.setattr(browl.usages, "_usage_rows", spy)
+        page = await read_table_page(tabled, f"{NS}note", 50, 60, OneSubject(IRI(f"{NS}Many")))
+    assert page is not None
+    assert (page.listed, [usage.index for usage in page.usages]) == (100, list(range(50, 60)))
+    *search, last = read
+    assert last == 11  # the page, and the usage before it
+    assert sum(search) <= 7  # a binary search among 101 subjects
 
 
 async def test_subjects_ordered(fuseki_url: str, settings: Settings) -> None:

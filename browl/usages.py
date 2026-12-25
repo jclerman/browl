@@ -15,6 +15,7 @@ one, is counted and not listed. The owner map finds anonymous individuals by the
 annotation assertions alone is missed.
 """
 
+import functools
 import logging
 import re
 import sqlite3
@@ -25,11 +26,12 @@ from dataclasses import dataclass
 from itertools import batched
 
 from browl.derived import DerivedReader, ready_generation
-from browl.enums import UsageRootKind, UsageSource, UsageTableSource
+from browl.enums import UsageRootKind, UsageSource, UsageSubjectGroup, UsageTableSource
 from browl.fuseki import UNION_GRAPHS, FusekiClient, SparqlError, dataset_graphs, filled_query
 from browl.jobs import JobState
 from browl.links import LOOKUP_BATCH
 from browl.loading import dataset_name
+from browl.names import sort_name
 from browl.precache.core import PREFIXES, has_loaded_imports, logged_iri, sparql_file
 from browl.rdf import IRI, BlankNode, Literal, RDFSyntaxError, Term, ntriples_term
 from browl.tasks import task_group
@@ -124,6 +126,21 @@ class Usage:
     predicate: IRI | None = None
     index: int = 0
     root: UsageRoot | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class OneSubject:
+    """The one subject whose usages of an entity to read, leaving out the others'.
+
+    Attributes:
+        subject: Its IRI; None for the usages with no single subject.
+    """
+
+    subject: IRI | None
+
+
+type SubjectOrder = tuple[int, str, str]
+"""What a subject sorts by in the tab's order (`subject_orders`): its `UsageSubjectGroup`, sort name and IRI."""
 
 
 @dataclass(frozen=True)
@@ -296,6 +313,30 @@ def _entity_id(connection: sqlite3.Connection, iri: str) -> int | None:
     return connection.execute("SELECT min(id) FROM entity WHERE iri = ?", (iri,)).fetchone()[0]
 
 
+def subject_orders(connection: sqlite3.Connection, subjects: Iterable[IRI | None]) -> dict[IRI | None, SubjectOrder]:
+    """Return what each subject sorts by in the tab's order, from its display name in the derived database.
+
+    A punned IRI's name is its first entity's; one without a display name sorts by its IRI (`browl.names.sort_name`).
+    It's the usage table's order too (`browl.precache.usage_table`), so its subjects can be searched by it.
+
+    Args:
+        connection: The derived database.
+        subjects: The subjects' IRIs; None for the usages with no single subject.
+    """
+    subjects = set(subjects)
+    orders: dict[IRI | None, SubjectOrder] = {
+        each: (UsageSubjectGroup.NO_SUBJECT, "", "") if each is None else (UsageSubjectGroup.NOT_ENTITY, "", each)
+        for each in subjects
+    }
+    for batch in batched(sorted(each for each in subjects if each is not None), LOOKUP_BATCH):
+        rows = connection.execute(
+            f"SELECT iri, display_name FROM entity WHERE iri IN ({', '.join('?' * len(batch))}) ORDER BY id DESC", batch
+        )
+        for iri, display_name in rows:  # a punned IRI's first entity comes last, and stays
+            orders[IRI.trusted(iri)] = (UsageSubjectGroup.NAMED, sort_name(iri, display_name), iri)
+    return orders
+
+
 def _root_usages(connection: sqlite3.Connection, iri: str, limit: int) -> list[Usage]:
     """Return the owner map's roots that are an entity's usages (`usage_ref`), with their owners, at most `limit`."""
     entity = _entity_id(connection, iri)
@@ -406,7 +447,7 @@ class TablePage:
 
     Attributes:
         count: How many usages the entity has, as `count_usages` counts them.
-        listed: How many of them can be listed.
+        listed: How many of them can be listed; of one subject's alone, if only those were asked for.
         usages: The usages at the positions asked for.
         previous: The usage just before them; None if they start at the first.
     """
@@ -432,7 +473,9 @@ async def read_table_count(store: UsageStore, iri: str) -> int | None:
     return count
 
 
-async def read_table_page(store: UsageStore, iri: str, start: int, stop: int) -> TablePage | None:
+async def read_table_page(
+    store: UsageStore, iri: str, start: int, stop: int, only: OneSubject | None = None
+) -> TablePage | None:
     """Return an entity's count, and its usages at positions `start` to `stop` (not included), from the usage table.
 
     Args:
@@ -440,6 +483,7 @@ async def read_table_page(store: UsageStore, iri: str, start: int, stop: int) ->
         iri: The entity's IRI.
         start: The first position, from 0.
         stop: The position after the last; `start` for none.
+        only: The one subject whose usages to read, the positions being among those; if None, every subject's.
 
     Returns:
         The page; None if the IRI isn't an entity's.
@@ -452,13 +496,46 @@ async def read_table_page(store: UsageStore, iri: str, start: int, stop: int) ->
     entity = await store.derived.read(store.generation, lambda connection: _entity_id(connection, iri))
     if entity is None:
         return None
-    first = max(start - 1, 0)
+    first, last = max(start - 1, 0), stop
+    size = None
+    if only is not None:
+        position, size = await _subject_run(store, store.tables, entity, only.subject)
+        first, last = position + first, position + min(stop, size)
     listed, count, rows = await store.tables.read(
-        store.generation, lambda connection: _table_rows(connection, entity, first, stop)
+        store.generation, lambda connection: _table_rows(connection, entity, first, last)
     )
     usages = await store.derived.read(store.generation, lambda connection: _table_usages(connection, rows))
     previous = usages.pop(0) if start > 0 and usages and rows[0][0] == first else None
-    return TablePage(count, listed, usages, previous)
+    return TablePage(count, listed if size is None else size, usages, previous)
+
+
+async def _subject_run(store: UsageStore, tables: UsageTables, entity: int, subject: IRI | None) -> tuple[int, int]:
+    """Return where a subject's usages of an entity start in the tab's order, and how many it has; (0, 0) if none.
+
+    The table has no index by subject, but its subjects are in order, so it's a binary search among them, each step
+    reading one subject's first usage: 22 steps for the 3 M subjects of NCBITaxon's most used properties.
+    """
+
+    def compare(connection: sqlite3.Connection, rows: list[_TableRow]) -> tuple[SubjectOrder, SubjectOrder]:
+        [usage] = _table_usages(connection, rows)
+        orders = subject_orders(connection, (usage.subject, subject))
+        return orders[usage.subject], orders[subject]
+
+    _, high, _, _ = await tables.read(store.generation, lambda connection: _subject_rows(connection, entity, 0, 0, 1))
+    low = 0
+    while low < high:
+        middle = (low + high) // 2
+        _, _, [size], rows = await tables.read(
+            store.generation, functools.partial(_subject_rows, entity=entity, start=middle, stop=middle + 1, most=1)
+        )
+        found, sought = await store.derived.read(store.generation, functools.partial(compare, rows=rows))
+        if found == sought:
+            return rows[0][0], size
+        if found < sought:
+            low = middle + 1
+        else:
+            high = middle
+    return 0, 0
 
 
 type _TableRow = tuple[int, int | None, str | None, int, str | None, int]
