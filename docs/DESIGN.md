@@ -1040,6 +1040,21 @@ the bulk queries alone take Fuseki's anonymous memory, which the kernel can't ev
 so don't set the limit below the heap plus 0.5 GiB. Below 1,792 MiB the JVM picks SerialGC instead of G1, which made no
 difference here. A 768 MB heap passed the bulk queries but saved nothing.
 
+**Logs** ([#384](https://github.com/jclerman/browl/issues/384)). Docker doesn't limit a container's log by default, and
+Fuseki logs every query's full text: a small server serving RadLex to crawlers got 2.2 GB of it a day, until its disk
+was full. So:
+
+- **Every Compose service's log is capped**, from one YAML anchor, by default at 5 files of 50 MB (`BROWL_LOG_MAX_SIZE`,
+  `BROWL_LOG_MAX_FILE`; 2.12). The `json-file` driver is named, since Docker refuses these options with some others,
+  such as `journald`, which a host may have as its default. On Kubernetes the kubelet rotates the logs.
+- **Every query has a name.** `FusekiClient` sends only a `NamedQuery`, never a plain string, and starts each with a
+  comment before the prologue: `# entity-axioms.rq <IRI>`, the IRI only if the query is about one entity. A query in a
+  file has the file's name (`sparql_file`). The name and IRI are checked, so neither can end the comment and add to the
+  query.
+- **Fuseki logs the name, not the text** (`docker/fuseki/log4j2.properties`): the comment, then the result's line, with
+  its duration. `FUSEKI_LOG_QUERIES=full` logs everything, as Jena does by default. Warnings, errors and the startup are
+  logged whole either way, and an unknown value means `names`, so a typo doesn't lose the log.
+
 ### 2.5 Derived data (pre-caching)
 
 Built once per load from bulk SPARQL queries, one per kind of data, and stored in the derived SQLite database. Bulk
@@ -3819,8 +3834,9 @@ builds each service from source instead, under Compose's own image names (`browl
 workflow's Bake builds do. Either way the app's `.env` is the project directory's, or the file `BROWL_ENV_FILE` names.
 In a clone, `--env-file` doesn't stop Compose reading that `.env` to interpolate the included file: the named file's
 values win, and `.env` fills in the rest. Compose reads a few variables of its own from `.env`, not browl settings:
-`BROWL_PORT`, the app's host port; `FUSEKI_HEAP` and `FUSEKI_MEM_LIMIT` (2.4); and `SANDBOX_MEM_LIMIT`, the sandbox's
-memory limit, none by default, which must hold `REASONER_MAX_HEAP` plus about 0.5 GiB. Upgrading a stack from before
+`BROWL_PORT`, the app's host port; `FUSEKI_HEAP` and `FUSEKI_MEM_LIMIT` (2.4); `BROWL_LOG_MAX_SIZE`,
+`BROWL_LOG_MAX_FILE` and `FUSEKI_LOG_QUERIES` (2.4, Logs); and `SANDBOX_MEM_LIMIT`, the sandbox's memory limit, none
+by default, which must hold `REASONER_MAX_HEAP` plus about 0.5 GiB. Upgrading a stack from before
 P-30 leaves its earlier uploads on the `data` volume, hidden under the `jobs` mount; with the stack stopped (`docker
 compose stop`, as removing the mount point breaks a running app's mount), remove them with `docker run --rm -v
 browl_data:/old browl-app rm -rf /old/uploads` (for the Compose project `browl`).
