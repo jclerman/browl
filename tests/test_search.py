@@ -40,6 +40,7 @@ from browl.search import (
 from browl.settings import Settings
 from tests.helpers import (
     LABEL,
+    NAMING_RESULT,
     ONTOLOGY_RESULT,
     SUB_END,
     SUB_HEADER,
@@ -101,6 +102,7 @@ async def build(
     bodies = (
         deprecated_result(*(f"{EX}{name}" for name in deprecated)),
         name_result(*rows),
+        NAMING_RESULT,
         values_result(*asserted),
         sub_result(*subs),
     )
@@ -997,7 +999,7 @@ async def build_ids(
     context.prefixes = prefixes or {}
     names = name_result(*((iri, LABEL, LABEL, literal) for iri, literal in labels))
     values = values_result(*((iri, LABEL, literal) for iri, literal in labels))
-    bodies = (deprecated_result(*deprecated), names, values, sub_result())
+    bodies = (deprecated_result(*deprecated), names, NAMING_RESULT, values, sub_result())
     found = entities_results(entity_result(*entities), predicates=[RDFS_LABEL])
     async with fuseki(ONTOLOGY_RESULT, *found, *bodies) as http:
         await pre_caching_stage(context, http, hooks=HOOKS_USED)

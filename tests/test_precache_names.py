@@ -33,6 +33,7 @@ from tests.helpers import (
     LABEL,
     NAME_END,
     NAME_HEADER,
+    NAMING_RESULT,
     ONTOLOGY_RESULT,
     OWL,
     SUB_END,
@@ -226,6 +227,7 @@ async def test_property_curies(data_dir: Path) -> None:
         HEADER + END,
         *entities_results(entity_rows),
         name_result(),
+        NAMING_RESULT,
         VALUES_HEADER + rows + VALUES_END,
         SUB_HEADER + SUB_END,
     )

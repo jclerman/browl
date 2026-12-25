@@ -30,6 +30,8 @@ ex:Heart a owl:Class ;
     ex:looseNote "This remark also has more than eight words, so prose." ;
     ex:looseLabel "beater" ;
     ex:looseLink ex:Lung ;
+    ex:dataName "engine" ;
+    ex:weight "heavy" ;
     dcterms:date "2020-01-01T00:00:00"^^xsd:dateTime ;
     owl:deprecated true ;
     rdfs:seeAlso "http://example.org/"^^xsd:anyURI ;
@@ -58,5 +60,7 @@ ex:loopB a owl:AnnotationProperty ; rdfs:subPropertyOf ex:loopA .
 ex:orphan a owl:AnnotationProperty ; rdfs:subPropertyOf ex:orphanSuper .  # values only on an undeclared IRI
 ex:orphanSuper a owl:AnnotationProperty .
 ex:looseLabel rdfs:subPropertyOf rdfs:label .
+ex:dataName a owl:DatatypeProperty ; rdfs:subPropertyOf rdfs:label .  # it names entities, though a data property
+ex:weight a owl:DatatypeProperty .
 ex:partOf a owl:ObjectProperty .
 ex:subPartOf a owl:ObjectProperty ; rdfs:subPropertyOf ex:partOf .  # not an annotation property's hierarchy

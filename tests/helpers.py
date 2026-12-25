@@ -728,6 +728,9 @@ NAME_RESULT = f'{NAME_HEADER}<{EX}onto#A>\t{LABEL}\t{LABEL}\t"A"@en\t\n{NAME_END
 VALUES_HEADER = f"?entity\t?property\t?value\t?{END_VARIABLE}\n"
 VALUES_END = "\t\t\ttrue\n"
 VALUES_RESULT = f'{VALUES_HEADER}<{EX}onto#A>\t{LABEL}\t"A"@en\t\n{VALUES_END}'
+NAMING_RESULT = f"?property\t?{END_VARIABLE}\n\ttrue\n"
+"""The annotation values hook's first query (`NAMING_PROPERTIES`): no name property has sub-properties."""
+
 SUB_HEADER = f"?sub\t?property\t?{END_VARIABLE}\n"
 SUB_END = "\t\ttrue\n"
 SUB_RESULT = SUB_HEADER + SUB_END
