@@ -209,8 +209,8 @@
     }
   }
 
-  // Saving the defaults isn't offered: the button is disabled. Without the page's load, filters couldn't be tied to it, so they
-  // aren't saved.
+  // Saving the defaults isn't offered: the button is disabled. Without the page's load, filters couldn't be tied to it,
+  // so they aren't saved.
   function saveFilters() {
     said = undefined;
     const load = pageLoad();
