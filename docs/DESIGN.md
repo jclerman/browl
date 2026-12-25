@@ -1044,9 +1044,10 @@ difference here. A 768 MB heap passed the bulk queries but saved nothing.
 Fuseki logs every query's full text: a small server serving RadLex to crawlers got 2.2 GB of it a day, until its disk
 was full. So:
 
-- **Every Compose service's log is capped**, from one YAML anchor, by default at 5 files of 50 MB (`BROWL_LOG_MAX_SIZE`,
-  `BROWL_LOG_MAX_FILE`; 2.12). The `json-file` driver is named, since Docker refuses these options with some others,
-  such as `journald`, which a host may have as its default. On Kubernetes the kubelet rotates the logs.
+- **Every Compose service's log is capped**, from one YAML anchor, by default at 5 files of 50 MB
+  (`BROWL_LOG_MAX_FILES`, `BROWL_LOG_MAX_FILE_SIZE`; 2.12). The `json-file` driver is named, since Docker refuses these
+  options with some others, such as `journald`, which a host may have as its default. On Kubernetes the kubelet rotates
+  the logs.
 - **Every query has a name.** `FusekiClient` sends only a `NamedQuery`, never a plain string, and starts each with a
   comment before the prologue: `# entity-axioms.rq <IRI>`, the IRI only if the query is about one entity. A query in a
   file has the file's name (`sparql_file`). The name and IRI are checked, so neither can end the comment and add to the
@@ -3834,8 +3835,8 @@ builds each service from source instead, under Compose's own image names (`browl
 workflow's Bake builds do. Either way the app's `.env` is the project directory's, or the file `BROWL_ENV_FILE` names.
 In a clone, `--env-file` doesn't stop Compose reading that `.env` to interpolate the included file: the named file's
 values win, and `.env` fills in the rest. Compose reads a few variables of its own from `.env`, not browl settings:
-`BROWL_PORT`, the app's host port; `FUSEKI_HEAP` and `FUSEKI_MEM_LIMIT` (2.4); `BROWL_LOG_MAX_SIZE`,
-`BROWL_LOG_MAX_FILE` and `FUSEKI_LOG_QUERIES` (2.4, Logs); and `SANDBOX_MEM_LIMIT`, the sandbox's memory limit, none
+`BROWL_PORT`, the app's host port; `FUSEKI_HEAP` and `FUSEKI_MEM_LIMIT` (2.4); `BROWL_LOG_MAX_FILE_SIZE`,
+`BROWL_LOG_MAX_FILES` and `FUSEKI_LOG_QUERIES` (2.4, Logs); and `SANDBOX_MEM_LIMIT`, the sandbox's memory limit, none
 by default, which must hold `REASONER_MAX_HEAP` plus about 0.5 GiB. Upgrading a stack from before
 P-30 leaves its earlier uploads on the `data` volume, hidden under the `jobs` mount; with the stack stopped (`docker
 compose stop`, as removing the mount point breaks a running app's mount), remove them with `docker run --rm -v

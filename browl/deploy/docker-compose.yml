@@ -31,8 +31,8 @@ x-healthcheck-timing: &healthcheck-timing
 x-logging: &logging
   driver: json-file
   options:
-    max-size: ${BROWL_LOG_MAX_SIZE:-50m}
-    max-file: "${BROWL_LOG_MAX_FILE:-5}"
+    max-size: ${BROWL_LOG_MAX_FILE_SIZE:-50m}
+    max-file: "${BROWL_LOG_MAX_FILES:-5}"
 
 services:
   app:

@@ -279,7 +279,7 @@ Compose itself reads a few more from `.env`, which aren't browl settings:
 | `FUSEKI_HEAP` | `1g` | Fuseki's heap. Raise it for ontologies larger than NCBITaxon or with large imports |
 | `FUSEKI_MEM_LIMIT` | none | A memory limit for Fuseki's container: the heap plus about 0.5 GiB, e.g. `1536m`. Optional; it contains a runaway Fuseki |
 | `SANDBOX_MEM_LIMIT` | none | A memory limit for the sandbox's container: `REASONER_MAX_HEAP` plus about 0.5 GiB, e.g. `8704m` |
-| `BROWL_LOG_MAX_SIZE`, `BROWL_LOG_MAX_FILE` | `50m`, `5` | The largest a container's log file may get, and how many of them Docker keeps, for each container ([Logs and health](#logs-and-health)) |
+| `BROWL_LOG_MAX_FILE_SIZE`, `BROWL_LOG_MAX_FILES` | `50m`, `5` | The largest a container's log file may get, and how many of them Docker keeps, for each container ([Logs and health](#logs-and-health)) |
 | `FUSEKI_LOG_QUERIES` | `names` | How Fuseki logs queries: `names` logs each one's name and result, `full` its whole text too ([Logs and health](#logs-and-health)). Any other value means `names` |
 | `BROWL_IMAGE_TAG` | the installed browl's version | The release whose [published images](#using-the-published-images) the packaged compose file runs, e.g. `0.3.0`: a release's version, not `latest`. A clone's `docker-compose.yml`, which builds the images, ignores it |
 
@@ -517,9 +517,9 @@ tokens, and any errors; `fuseki` and `sandbox` log too. Docker keeps the logs un
 recreated.
 
 **Size limits.** Each container keeps at most 5 log files of 50 MB, so 250 MB, and Docker then deletes the oldest. To
-change that, set `BROWL_LOG_MAX_SIZE` (e.g. `10m`) and `BROWL_LOG_MAX_FILE` in `.env`, then run `browl up`, or `make up`
-in a clone. That recreates the containers, as the limits apply only to new ones, and so deletes their logs so far; don't
-do it while a load runs.
+change that, set `BROWL_LOG_MAX_FILE_SIZE` (e.g. `10m`) and `BROWL_LOG_MAX_FILES` in `.env`, then run `browl up`, or
+`make up` in a clone. That recreates the containers, as the limits apply only to new ones, and so deletes their logs so
+far; don't do it while a load runs.
 
 The limits are options of Docker's `json-file` log driver, which the compose file names whatever the host's default is,
 as Docker refuses them with some other drivers. To use another driver, such as `journald`, replace each service's

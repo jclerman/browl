@@ -290,7 +290,7 @@ def test_logs_are_capped(compose: None, tmp_path: Path, source: str) -> None:
         return {"driver": "json-file", "options": {"max-size": size, "max-file": number}}
 
     assert logging() == [limits("50m", "5")] * 4
-    (project / ".env").write_text("BROWL_LOG_MAX_SIZE=7m\nBROWL_LOG_MAX_FILE=2\n")
+    (project / ".env").write_text("BROWL_LOG_MAX_FILE_SIZE=7m\nBROWL_LOG_MAX_FILES=2\n")
     assert logging() == [limits("7m", "2")] * 4
     override = project / "docker-compose.override.yml"
     services = "".join(f"  {name}:\n    logging:\n      driver: journald\n" for name in images(""))
