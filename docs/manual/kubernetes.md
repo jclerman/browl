@@ -435,11 +435,12 @@ container. The cluster's administrator can change that with `containerLogMaxSize
 [kubelet's configuration](https://kubernetes.io/docs/concepts/cluster-administration/logging/#log-rotation); a managed
 cluster may fix them. `kubectl logs` shows only the latest file.
 
-Treat these logs as short-term: a pod's logs go when it does, as on an upgrade. Kubernetes doesn't store them elsewhere
-itself, so if you need the history, such as the app's record of changes to users and API tokens, have the cluster
-collect them, as some managed clusters do by default. browl logs only to stdout and stderr, so a
-[logging agent on each node](https://kubernetes.io/docs/concepts/cluster-administration/logging/#using-a-node-logging-agent),
-usually a DaemonSet, can collect its logs with no change to these manifests, and no sidecar.
+Treat these logs as short-term: a pod's logs go when it does, as on an upgrade. Kubernetes has [no log storage of its
+own](https://kubernetes.io/docs/concepts/cluster-administration/logging/#cluster-level-logging-architectures), so if you
+need the history, such as the app's record of changes to users and API tokens, have the cluster collect them, as some
+managed clusters do by default. browl logs only to stdout and stderr, so a [logging agent on each
+node](https://kubernetes.io/docs/concepts/cluster-administration/logging/#using-a-node-logging-agent), usually a
+DaemonSet, can collect its logs with no change to these manifests, and no sidecar.
 
 Fuseki logs each query's name, result and duration ([Logs and health](operator.md#logs-and-health)). To log the queries'
 text too, for debugging, set `FUSEKI_LOG_QUERIES` to `full` in the `fuseki` container's `env`.

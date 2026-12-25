@@ -521,9 +521,10 @@ change that, set `BROWL_LOG_MAX_FILE_SIZE` (e.g. `10m`) and `BROWL_LOG_MAX_FILES
 `make up` in a clone. That recreates the containers, as the limits apply only to new ones, and so deletes their logs so
 far; don't do it while a load runs.
 
-The limits are options of Docker's `json-file` log driver, which the compose file names whatever the host's default is,
-as Docker refuses them with some other drivers. To use another driver, such as `journald`, replace each service's
-`logging` in `docker-compose.override.yml`, in the deployment's directory; the limits then don't apply:
+The limits are [options](https://docs.docker.com/engine/logging/drivers/json-file/#options) of Docker's `json-file` log
+driver, which the compose file names whatever the host's default is, as Docker refuses them with some other drivers. To
+use another driver, such as `journald`, replace each service's `logging` in `docker-compose.override.yml`, in the
+deployment's directory; the limits then don't apply:
 
 ```yaml
 services:
@@ -539,16 +540,22 @@ services:
 
 **Keeping the logs for longer.** Treat the containers' logs as short-term: the limits delete the oldest lines, and
 upgrading deletes them all. If you need the history, such as the app's record of changes to users and API tokens, keep
-the logs outside the containers. browl logs only to stdout and stderr, so the usual tools can collect its logs:
+the logs outside the containers. browl logs only to stdout and stderr, so any of
+[Docker's log drivers](https://docs.docker.com/engine/logging/configure/#supported-logging-drivers) can take its logs:
 
-- **On a single server that runs systemd,** the simplest way is the `journald` driver, as above. The logs then go to the
-  host's journal, which outlasts the containers and has its own size limits, in `journald.conf`. `docker compose logs`
-  still works, and `sudo journalctl CONTAINER_NAME=browl-app-1` also shows the logs of earlier containers of that name.
-  Check that the journal is stored on disk (`Storage=` in `journald.conf`), or a reboot clears it.
-- **If you already collect logs centrally,** have your log agent, such as Fluent Bit, read the `json-file` logs, under
-  `/var/lib/docker/containers` on Linux. Run it on the host, or in a Compose project of its own, so that it doesn't stop
-  with browl. In a container, mount that directory read-only rather than Docker's socket, access to which amounts to
-  root access to the host. The directory has every container's logs, not only browl's.
+- **On a single server that runs systemd,** the simplest is
+  [`journald`](https://docs.docker.com/engine/logging/drivers/journald/), as above, which sends them to the host's
+  journal. To read them there, see Docker's
+  [`journalctl` examples](https://docs.docker.com/engine/logging/drivers/journald/#retrieve-log-messages-with-journalctl);
+  the app's container is `browl-app-1`. The journal's size limits, and whether it's kept over a reboot (`Storage=`), are
+  set in [`journald.conf`](https://www.freedesktop.org/software/systemd/man/latest/journald.conf.html).
+- **If you already collect logs centrally,** use the driver for your log service, or `journald` with a log agent that
+  reads the journal, as [Fluent Bit](https://docs.fluentbit.io/manual/data-pipeline/inputs/systemd) can. Don't point an
+  agent at the `json-file` driver's files, which
+  [Docker says](https://docs.docker.com/engine/logging/drivers/json-file/) only its daemon should access.
+
+With a driver that sends the logs elsewhere, `docker compose logs`
+[still shows the latest](https://docs.docker.com/engine/logging/dual-logging/).
 
 **Fuseki's queries.** Fuseki logs each query's name, the IRI of the entity it's about, if it's about one, and then its
 result and how long it took, which has the same number in brackets:
@@ -563,8 +570,8 @@ log the queries' text too, for debugging, set `FUSEKI_LOG_QUERIES=full` in `.env
 log then grows many times faster, so its limits hold less history.
 
 **Docker's build cache.** Building from source also leaves a build cache, which can reach several gigabytes, and which
-these limits don't cover. `docker builder prune` clears it, for every project on the host; the next build is then
-slower.
+these limits don't cover. [`docker builder prune`](https://docs.docker.com/reference/cli/docker/builder/prune/) clears
+it, for every project on the host; the next build is then slower.
 
 `/_browl/health` answers `{"status":"ok","fuseki":"up"}` while the app is up, with `"down"` if Fuseki doesn't answer.
 It answers even while the site is loading or unavailable, so use it for uptime checks. Each container has its own
