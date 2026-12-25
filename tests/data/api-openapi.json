@@ -7408,8 +7408,40 @@
     },
     "/_browl/api/v1/search/properties": {
       "get": {
-        "description": "Return the properties that `search` can search in this ontology: the only ones its `property=` accepts.\n\nThey're the annotation properties with short values, such as names, synonyms and IDs, in the order the Advanced\nsearch page lists them. Those with long text, such as definitions and comments, can't be searched, so they aren't\nlisted. Neither are those with no values, unless their sub-properties have some.",
+        "description": "Return the properties that `search` can search in this ontology: the only ones its `property=` accepts.\n\nThey're the annotation properties with short values, such as names, synonyms and IDs, in the order the Advanced\nsearch page lists them. Those with long text, such as definitions and comments, can't be searched, so they aren't\nlisted. Those with no values, their own or their sub-properties', are listed only with `include_empty=true`.",
         "operationId": "searchable_properties__browl_api_v1_search_properties_get",
+        "parameters": [
+          {
+            "description": "`true`: only the properties `search` searches when it's given no `property=`; `false`: only the others. Both if left out.",
+            "in": "query",
+            "name": "by_default",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`true`: only the properties `search` searches when it's given no `property=`; `false`: only the others. Both if left out.",
+              "title": "By Default"
+            }
+          },
+          {
+            "description": "Whether to list properties with no values too: neither their own nor their sub-properties'. `search` accepts them, but finds nothing in them.",
+            "in": "query",
+            "name": "include_empty",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Whether to list properties with no values too: neither their own nor their sub-properties'. `search` accepts them, but finds nothing in them.",
+              "title": "Include Empty",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -7424,6 +7456,31 @@
               }
             },
             "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
           }
         },
         "security": [

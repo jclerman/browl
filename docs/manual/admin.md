@@ -170,7 +170,8 @@ CURIE or IRI (`matched_by`).
 To search only some properties, give each one's IRI as `property=`. `/_browl/api/v1/search/properties` lists those you
 can use with the ontology being served: the same ones as the Advanced search page offers, with how many values each has
 (`values`), and how many its sub-properties have (`sub_values`). Those marked `by_default` are the ones searched if you
-don't give any.
+don't give any; `by_default=true` lists only those, and `by_default=false` only the others. Properties with no values at
+all are left out unless you ask for them with `include_empty=true`. You can search those too, but nothing is found.
 
 To list entities rather than search for the best matches, use `/_browl/api/v1/entities`, or the route for one type:
 `classes`, `object-properties`, `data-properties`, `annotation-properties`, `datatypes` or `individuals`. They're in

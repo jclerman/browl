@@ -1892,12 +1892,37 @@ def test_search_properties(client: TestClient) -> None:
     ]
 
 
+def test_search_properties_filters(client: TestClient, app: FastAPI) -> None:
+    """Check that `by_default` and `include_empty` choose the properties listed, together too, and others are 400."""
+    source = ex("source")
+    values = [*VALUES, *[(ex(name), source, "atlas", None) for name in ("Top", "Left", "Right")]]
+    entities = [*ENTITIES, (source, ANNOTATION_PROPERTY)]
+    stage = derived_stage(entities, ex("onto"), "Onto", names=NAMES, annotation_values=values)
+    app.state.jobs.register(JobStage.PRE_CACHING, stage)
+    client.call(app.state.jobs.start)
+    client.call(app.state.jobs.wait)
+
+    def listed(**params: bool) -> list[str]:
+        return [each["iri"] for each in get(client, "search/properties", **params)]
+
+    synonym = f"{OBO_IN_OWL}hasExactSynonym"  # searched by default, but the ontology has none
+    assert listed() == [LABEL, ex("short"), source]
+    assert listed(by_default=True) == [LABEL, ex("short")]
+    assert listed(by_default=False) == listed(by_default=False, include_empty=True) == [source]
+    assert synonym in listed(include_empty=True)
+    assert set(listed(include_empty=True)) == {*listed(by_default=True, include_empty=True), source}
+    assert [iri for iri in listed(include_empty=True) if iri in listed()] == listed()
+    assert error(client, "search/properties", 400, by_defualt=True)[0]["loc"] == ["query", "by_defualt"]
+
+
 def test_search_properties_access(secured: TestClient, data_dir: Path) -> None:
     """Check that the route needs the same access as `search`."""
     assert secured.get(f"{API}/search/properties").status_code == 401
     sign_in_as(secured, data_dir, SEED)
     token = create(secured)
-    assert with_token(secured, token, "search/properties") == 200
+    secured.cookies.clear()
+    response = secured.get(f"{API}/search/properties", headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 200
 
 
 def test_search_accepts_properties_listed(client: TestClient, app: FastAPI) -> None:
@@ -1925,7 +1950,11 @@ def test_search_accepts_properties_listed(client: TestClient, app: FastAPI) -> N
     for iri, text in ((synonym, "cor"), (source, "atlas")):
         assert get(client, "search", q=text, property=iri)["total"] > 0
         assert (get(client, "search", q=text)["total"] > 0) == listed[iri]
-    for iri in (LABEL, definition, empty, ex("short")):
+    every = {each["iri"]: each for each in get(client, "search/properties", include_empty=True)}
+    assert (every[LABEL]["by_default"], every[LABEL]["values"], every[LABEL]["sub_values"]) == (True, 0, 0)
+    assert all(get(client, "search", q="cor", property=iri)["total"] == (iri == synonym) for iri in every)
+    for iri in (definition, empty, ex("short")):
+        assert iri not in every
         assert "no such property" in error(client, "search", 400, q="cor", property=iri)
     assert get(client, "openapi.json") == schema
 

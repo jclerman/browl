@@ -733,11 +733,32 @@ async def individual_types(request: Request, iri: IRIParam) -> IndividualTypes:
     return IndividualTypes(iri=iri, types=linked(types.iris, links), more=types.more)
 
 
+class SearchablePropertiesParams(BaseModel):
+    """The parameters of the list of searchable properties. Any other is refused, such as a misspelled one."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    by_default: Annotated[
+        bool | None,
+        Field(
+            description="`true`: only the properties `search` searches when it's given no `property=`; `false`: only"
+            " the others. Both if left out."
+        ),
+    ] = None
+    include_empty: Annotated[
+        bool,
+        Field(
+            description="Whether to list properties with no values too: neither their own nor their sub-properties'."
+            " `search` accepts them, but finds nothing in them."
+        ),
+    ] = False
+
+
 async def _searchable(request: Request, generation: int) -> list[PropertyChoice]:
-    """Return the properties `search` accepts, as the web search offers them, and in its order."""
+    """Return every property `search` accepts, those with no values included, in the web search's order."""
     names = name_properties(request.app.state.settings)
     backend: SearchBackend = request.app.state.search
-    return property_choices(await backend.properties(generation, list(names)), names, ())
+    return property_choices(await backend.properties(generation, list(names)), names, (), include_empty=True)
 
 
 @router.get("/search")
@@ -842,12 +863,14 @@ async def search(
 
 
 @router.get("/search/properties")
-async def searchable_properties(request: Request) -> list[SearchableProperty]:
+async def searchable_properties(
+    request: Request, params: Annotated[SearchablePropertiesParams, Query()]
+) -> list[SearchableProperty]:
     """Return the properties that `search` can search in this ontology: the only ones its `property=` accepts.
 
     They're the annotation properties with short values, such as names, synonyms and IDs, in the order the Advanced
     search page lists them. Those with long text, such as definitions and comments, can't be searched, so they aren't
-    listed. Neither are those with no values, unless their sub-properties have some.
+    listed. Those with no values, their own or their sub-properties', are listed only with `include_empty=true`.
     """
     generation = ready_generation(await request.app.state.jobs.current())
     return [
@@ -859,6 +882,8 @@ async def searchable_properties(request: Request) -> list[SearchableProperty]:
             sub_values=choice.sub_values,
         )
         for choice in await _searchable(request, generation)
+        if (params.include_empty or choice.values or choice.sub_values)
+        and params.by_default in (None, choice.by_default)
     ]
 
 

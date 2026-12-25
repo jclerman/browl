@@ -3928,9 +3928,12 @@ Settled in P-33:
 - **Searchable properties** _(P-82)_. `search/properties` lists the properties `property=` accepts: those the Advanced
   search page offers, in its order, from the same function (`browl.search_page.property_choices`), which `search` checks
   `property=` against. Each has its IRI, its name as in search's results, whether it's searched by default, and its
-  own and its sub-properties' value counts. A property searched by default but without values, its own or its
-  sub-properties', isn't listed, and nor is a prose one, until P-46. It's a plain list, as an ontology has few. They
-  depend on the ontology, so they're data, and stay out of `openapi.json`, which is the same for every ontology.
+  own and its sub-properties' value counts. `by_default=` lists only those that are, or aren't, searched by default. A
+  property searched by default but without values, its own or its sub-properties', is listed only with
+  `include_empty=true`; `search` accepts it, though the web search doesn't, and finds nothing in it. So a client can
+  name `skos:prefLabel`, say, whichever ontology is served. A prose property isn't listed, until P-46. An unknown
+  parameter is a 400, as on the entity lists. It's a plain list, as an ontology has few. The properties depend on
+  the ontology, so they're data, and stay out of `openapi.json`, which is the same for every ontology.
 - **Access.** The routes marked API require an API token (`Authorization: Bearer …`) or the session cookie of
   a user, admin or not (for Swagger UI's "Try it out" on the same site); a token is valid while it's unrevoked and its
   owner, unless it's a service token, has a role ([2.11](#211-authentication-and-admins)). Without either, 401 with a

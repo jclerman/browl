@@ -330,7 +330,11 @@ def property_label(found: SearchProperty, names: Mapping[str, str]) -> str:
 
 
 def property_choices(
-    properties: Sequence[SearchProperty], names: Mapping[str, str], chosen: Sequence[str]
+    properties: Sequence[SearchProperty],
+    names: Mapping[str, str],
+    chosen: Sequence[str],
+    *,
+    include_empty: bool = False,
 ) -> list[PropertyChoice]:
     """Return the properties the results page offers: the name-like ones with values, or sub-properties with values.
 
@@ -338,6 +342,8 @@ def property_choices(
         properties: The properties search knows, in walk order, the name properties first.
         names: The name properties, by IRI, each with its name in `NAME_PROPERTIES` (`name_properties`).
         chosen: The IRIs of those the query names.
+        include_empty: Whether to return those with no values too, their own or their sub-properties', as the JSON API
+            can.
     """
     return [
         PropertyChoice(
@@ -349,7 +355,7 @@ def property_choices(
             found.iri in chosen,
         )
         for found in properties
-        if (found.values or found.sub_values) and not found.prose
+        if (include_empty or found.values or found.sub_values) and not found.prose
     ]
 
 
