@@ -161,7 +161,7 @@ class Tree(html.parser.HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         """Start an item, a toggle, a group or counts, or note an input of the form."""
         at = dict(attrs)
-        if tag == "input" and at.get("type") == "hidden":
+        if tag == "input" and at.get("type") == "hidden" and "form" not in at:  # not the search box's
             self.inputs.append((at["name"] or "", at["value"] or ""))
         if tag == "ul" and at.get("role") == "group":
             self._groups.append("hidden" in at)
