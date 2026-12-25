@@ -1647,6 +1647,20 @@ indexes: 50 results for `s`, counted to 1,051, median of 5 runs on an M3 Mac:
 
 RadLex's searches gain less, as they walk many properties' lanes at every length, whatever they hold.
 
+Measured again with the change, on a full load of NCBITaxon (3.03 M entities, 50 of them deprecated; 12.3 M rows in
+`search_value`, 107 of them deprecated), in the app's container, the usage table built; 9 runs each of `a`, `s`, `sp`,
+`homo`, `uncultured bacterium`, `9606` and `NCBITaxon:`. The first run of each reads from disk what the ones before it
+didn't, and no filter came first, so its first runs aren't comparable with the others':
+
+| 50 results, counted to 1,051 | No filter | Only current | Only deprecated |
+| --- | --- | --- | --- |
+| Medians | 0.9–7.8 ms | 1.0–8.1 ms | 5.4–7.1 ms |
+| Slowest first run | 36 ms | 8.6 ms | 9.7 ms |
+
+The slowest of all was 35 ms, a first run of 10 suggestions, so N-2 holds. Lists without a search term (2.9), 50 to a
+page: 0.6 ms for the first page and the last, and 38–43 ms for the middle one, 1.5 M entities in; at most 92 ms for a
+first run.
+
 Results are grouped per IRI: an IRI appears once, with its best-matching value shown, and a punned IRI is one result
 listing its types, as it has one page. A query matches the start of the whole value or of a later word; leading
 whitespace is ignored, in the query and in values, and a blank query finds nothing. A query also takes a limit and an
@@ -4240,7 +4254,7 @@ go into this document.
 | P-33 | JSON API over the pages' data: routes under `api/v1/` returning the models the pages render, and API tokens (2.8, 2.11, 2.13) | U-42 | P-16, P-17, P-18, P-19, P-27, P-38, P-47, P-48, P-49 | Done | [#76](https://github.com/jclerman/browl/issues/76) |
 | P-60 | List entities through the JSON API, all or by type, by name to the end, with an optional text that a word of the name starts with, a deprecation filter and exact totals; a route for each OWL entity type, declared datatypes among them; an FTS5 index of the entities in name order (2.5, 2.13) | U-42 | P-33, P-39, P-41, P-48, P-51 | Done | [#287](https://github.com/jclerman/browl/issues/287) |
 | P-82 | An API route that lists the properties search covers in the served ontology, with their value counts and which are searched by default (2.13) | U-42 | P-33, P-42 | Done | [#372](https://github.com/jclerman/browl/issues/372) |
-| P-84 | Filter search by deprecation, on the Advanced search page, in its suggestions and in the JSON API; list entities on that page without a search term, by type or deprecation; the CURIE and whether it's undeclared on each of the API's search results, whose unknown parameters are refused (2.5, 2.6, 2.9, 2.13) | U-57, U-10, U-42 | P-39, P-60, P-82 | In progress | [#378](https://github.com/jclerman/browl/issues/378) |
+| P-84 | Filter search by deprecation, on the Advanced search page, in its suggestions and in the JSON API; list entities on that page without a search term, by type or deprecation; the CURIE and whether it's undeclared on each of the API's search results, whose unknown parameters are refused (2.5, 2.6, 2.9, 2.13) | U-57, U-10, U-42 | P-39, P-60, P-82 | Done | [#378](https://github.com/jclerman/browl/issues/378) |
 | P-85 | Every route in `admin/docs`, the website's in sections of their own, but for a short list of exceptions that a test checks; each Swagger page says what it covers (2.13) | U-42 | P-33 | To do | [#379](https://github.com/jclerman/browl/issues/379) |
 | P-21 | Page cache keyed by generation | O-10, N-3 | P-16 | Done | [#40](https://github.com/jclerman/browl/issues/40) |
 | P-22 | Google sign-in, admin-route protection, dev no-auth mode (cancelling a job: P-36) | A-1, O-6, O-7 | P-6 | Done | [#17](https://github.com/jclerman/browl/issues/17) |
