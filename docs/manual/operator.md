@@ -173,14 +173,14 @@ first, see [Trying browl](#trying-browl) below.
 
   It pulls the images, if they're not there yet, starts the services, and waits until they're healthy.
 
-Run `browl` in the deployment's directory. `browl up`, `browl down`, `browl status` (the containers) and `browl logs`
-(which passes options such as `-f` and `--tail 100` on to `docker compose logs`) run Docker Compose on the packaged
-file, with that directory as the project's (`docker compose --project-directory . -f <packaged file>`). `browl up`
-refuses to start without a `.env` there; `--env-file FILE` names another settings file instead. Where this manual says
-`docker compose`, use `browl compose`, which runs any Compose command that way: `browl compose exec app sh`. Running
-`browl` in another directory with a `.env`, such as a clone's, would recreate this deployment's containers, under the
-same project name, with that directory's settings; to run more than one deployment, give each its own project name, as
-above.
+Run `browl` in the deployment's directory. `browl backup` and `browl restore` are under [Backups](#backups). `browl up`,
+`browl down`, `browl status` (the containers) and `browl logs` (which passes options such as `-f` and `--tail 100` on to
+`docker compose logs`) run Docker Compose on the packaged file, with that directory as the project's (`docker compose
+--project-directory . -f <packaged file>`). `browl up` refuses to start without a `.env` there; `--env-file FILE` names
+another settings file instead. Where this manual says `docker compose`, use `browl compose`, which runs any Compose
+command that way: `browl compose exec app sh`. Running `browl` in another directory with a `.env`, such as a clone's,
+would recreate this deployment's containers, under the same project name, with that directory's settings; to run more
+than one deployment, give each its own project name, as above.
 
 The images' tag is the installed browl's version; `BROWL_IMAGE_TAG=0.3.0` in `.env` runs another release's instead.
 Set it to a release's version, not `latest`, which moves to each new release; to pin the images, use their digests
@@ -346,9 +346,10 @@ to people outside your team, set them in the reverse proxy.
 
 ## Upgrading
 
-1. **[Back up](#backups) first**, however you run browl. A new release can upgrade the database that holds the users, API
-   tokens, sign-outs and job state (`state.sqlite3`, on the `data` volume) as it starts, and an older browl then refuses
-   to open it. So going back to the old release needs a backup made before the upgrade.
+1. **[Back up](#backups) first**, with `browl backup`, or `make backup` in a clone. A new release can upgrade the
+   database that holds the users, API tokens, sign-outs and job state (`state.sqlite3`, on the `data` volume) as it
+   starts, and an older browl then refuses to open it. So going back to the old release needs a backup made before the
+   upgrade.
 2. **Read the release notes** on the [Releases page](https://github.com/jclerman/browl/releases).
 3. **Upgrade**, when no load is running: [from a clone](#from-a-clone) or
    [with the published images](#with-the-published-images).
@@ -396,8 +397,48 @@ sign in as an admin, and the users' email addresses. Keep backups outside the gi
 store them as you would a password. (Leaving `session.key` out, with `--exclude=./session.key`, is also fine: browl
 makes a new one, and everyone signs in again.)
 
-Each backup gets a folder of its own, named with the project and the time, outside the checkout. The stack is stopped
-meanwhile, so the files are consistent. Set `project` to the Compose project's name:
+Back up when no load is running, as the services are stopped meanwhile, so the files are consistent. In the
+deployment's directory:
+
+```sh
+browl backup
+```
+
+It makes a folder that only you can read, named with the Compose project and the time, such as
+`~/browl-backups/browl-2026-01-31-093000`, and starts the services again if they were running. `--output-dir DIR` puts
+the folder in another directory. If a step fails, it says so, removes the unfinished backup and exits with an error; a
+folder whose name ends in `.partial` is from a backup that was killed, so delete it.
+
+Nothing deletes old backups. Delete those you no longer need, as each holds the session key and the users' email
+addresses.
+
+To restore, which **replaces everything on the two volumes**, name the folder of the backup you choose:
+
+```sh
+browl restore ~/browl-backups/browl-2026-01-31-093000
+```
+
+It checks the backup, says which deployment and volumes it will replace, and asks before it stops or deletes anything
+(`--yes` skips the question, for scripts). It then starts the services, even if they weren't running before. If a step
+fails after the deletion starts, the services stay stopped: fix the cause, and run it again. On a new host, first create
+the deployment without starting it: `browl compose up --no-start`, or in a clone, `make images` and
+`docker compose up --no-start`.
+
+Both commands take `--env-file`, as `browl up` does. In a clone, they work on the deployment that `make up` started, and
+`make backup` and `make restore BACKUP=~/browl-backups/browl-2026-01-31-093000` run them, from the venv that
+`make install` makes. If you installed `browl` with pipx instead, run it in the clone, or add `BROWL=browl` to the
+`make` command.
+
+A backup made as this manual said up to 0.3.0 is two files, `browl_data.tar.gz` and `browl_fuseki.tar.gz`. To restore
+it, put them in a folder as `data.tar.gz` and `fuseki.tar.gz`.
+
+The two archives belong together: the job state on `data` names the store on `fuseki`. Instead of backing up
+`fuseki`, you can keep the ontology file and upload it again after a restore; the site is unavailable until you do.
+
+### Without the browl command
+
+These scripts do the same with only Docker, and each can use the other's backups. Set `project` to the Compose project's
+name. To back up:
 
 ```sh
 project=browl
@@ -412,11 +453,8 @@ docker compose -p "$project" start
 ls -l "$backup"
 ```
 
-Nothing deletes old backups. Delete those you no longer need, as each holds the session key and the users' email
-addresses.
-
-To restore, which **replaces everything on the two volumes**, set `backup` to the folder of the backup you choose. On a
-new host, first create the stack without starting it, `docker compose up --no-start`.
+On Linux, the archives this makes are root's, so reading or copying them needs `sudo`. To restore, set `backup` to the
+folder of the backup you choose:
 
 ```sh
 project=browl
@@ -435,12 +473,6 @@ docker compose -p "$project" start
 
 It checks both archives first: if `backup` isn't set, or either is missing or damaged, it stops there with an error,
 and the site goes on as it was. If a later step fails, the stack stays stopped: fix the cause, and restore again.
-
-A backup made as this manual said up to 0.3.0 is two files, `browl_data.tar.gz` and `browl_fuseki.tar.gz`. To restore
-it, put them in a folder as `data.tar.gz` and `fuseki.tar.gz`.
-
-The two archives belong together: the job state on `data` names the store on `fuseki`. Instead of backing up
-`fuseki`, you can keep the ontology file and upload it again after a restore; the site is unavailable until you do.
 
 ## Logs and health
 
