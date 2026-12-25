@@ -29,7 +29,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Generator, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -605,8 +605,10 @@ def free_port() -> int:
         return port
 
 
-def _start_fuseki(image: str, base: Path, host_network: bool) -> tuple[str, str]:
+def _start_fuseki(image: str, base: Path, host_network: bool, env: Mapping[str, str] | None = None) -> tuple[str, str]:
     """Start a Fuseki container from an image, with `base` as its base directory; return the container and its URL.
+
+    `env` adds to its environment.
 
     On the host's own network (`host_network`), the container adds no network interface, which would make Chromium
     fail the requests under way in other workers' browser tests (`net::ERR_NETWORK_CHANGED`). Its port is one that was
@@ -624,6 +626,8 @@ def _start_fuseki(image: str, base: Path, host_network: bool) -> tuple[str, str]
         "--volume",
         f"{base}:/fuseki",
     ]
+    for name, value in (env or {}).items():
+        run += ["--env", f"{name}={value}"]
     attempt = 1
     while True:
         port = free_port() if host_network else None
