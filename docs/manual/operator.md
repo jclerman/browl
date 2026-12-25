@@ -33,7 +33,7 @@ And four volumes:
 | --- | --- | --- | --- | --- |
 | `data` | `/data` | app | Job state, the users added in the UI and their roles, the API tokens' digests, the session key, derived databases (search index, hierarchy counts) | **Back it up.** Users added in the UI, and all API tokens, are gone, and the site shows no ontology until an admin uploads again |
 | `fuseki` | `/fuseki` | fuseki, app | The served ontology's TDB2 store | **Back it up**, or keep the ontology file: pages fail until an admin uploads again |
-| `jobs` | `/data/uploads` | app; sandbox, read-only but for `outbox/`; jobs-init | The latest load's files: the upload, fetched imports, reasoner output, which the site offers for download, and gzipped copies of them written when first downloaded; and `outbox/`, where the sandbox's tools write their outputs for the app to move in | The downloads, until the next upload; each upload replaces them, and `jobs-init` makes `outbox/` again at the next start |
+| `jobs` | `/data/uploads` | app; sandbox, read-only but for `outbox/`; jobs-init | The latest load's files: the upload, fetched imports, reasoner output, which the site offers for download, and gzipped copies of them written when first downloaded; and `outbox/`, where the sandbox's tools write their outputs for the app to move in | **Back it up**, or keep the ontology file: the site offers no ontology file for download until the next upload; each upload replaces them, and `jobs-init` makes `outbox/` again at the next start |
 | `sandbox` | `/sandbox` | app, sandbox | The sandbox's socket | Nothing; recreated at start |
 
 The app's loader writes each new TDB2 store onto Fuseki's volume, and the app and sandbox share the jobs volume at the
@@ -181,6 +181,8 @@ refuses to start without a `.env` there; `--env-file FILE` names another setting
 `browl` in another directory with a `.env`, such as a clone's, would recreate this deployment's containers, under the
 same project name, with that directory's settings; to run more than one deployment, give each its own project name, as
 above.
+
+`browl backup` and `browl restore` are under [Backups](#backups).
 
 The images' tag is the installed browl's version; `BROWL_IMAGE_TAG=0.3.0` in `.env` runs another release's instead.
 Set it to a release's version, not `latest`, which moves to each new release; to pin the images, use their digests
@@ -346,9 +348,11 @@ to people outside your team, set them in the reverse proxy.
 
 ## Upgrading
 
-1. **[Back up](#backups) first**, however you run browl. A new release can upgrade the database that holds the users, API
-   tokens, sign-outs and job state (`state.sqlite3`, on the `data` volume) as it starts, and an older browl then refuses
-   to open it. So going back to the old release needs a backup made before the upgrade.
+1. **[Back up](#backups) first**, with `browl backup`, or `make backup` in a clone. Up to 0.3.0, browl has no such
+   commands: use the [script](#without-the-browl-command). A new release can upgrade the database that holds the users,
+   API tokens, sign-outs and job state (`state.sqlite3`, on the `data` volume) as it starts, and an older browl then
+   refuses to open it. So [going back](#going-back-to-the-old-release) to the old release needs a backup made before
+   the upgrade.
 2. **Read the release notes** on the [Releases page](https://github.com/jclerman/browl/releases).
 3. **Upgrade**, when no load is running: [from a clone](#from-a-clone) or
    [with the published images](#with-the-published-images).
@@ -386,61 +390,118 @@ upgrade Docker first if they're older. Nothing else: at `up`, `jobs-init` create
 volume, and the sandbox then mounts it. A Docker Engine too old for the sandbox's mounts makes the sandbox exit at
 start, saying so (see [Troubleshooting](#troubleshooting)).
 
+### Going back to the old release
+
+Put the old release back **before** you restore: otherwise the new one starts on the restored database, and upgrades it
+again.
+
+1. Put the old release back, but don't start it: in a clone, check it out; with the published images, install it, and
+   put back `BROWL_IMAGE_TAG` and the digests if you set them.
+2. Recreate the containers, without starting them: `browl compose up --no-start`, or in a clone, `make images` and
+   `docker compose up --no-start`.
+3. [Restore](#backups) the backup you made before the upgrade. Up to 0.3.0, use the
+   [script](#without-the-browl-command).
+
 ## Backups
 
 The volumes live in Docker's data root (on Docker Desktop, inside its VM), so host backups don't cover them. Back up
-`data` and `fuseki`; `jobs` and `sandbox` need none.
+`data`, `fuseki` and `jobs`; `sandbox` needs none.
 
 **A backup of `data` is a secret.** It holds the key that signs sign-in cookies (`session.key`), with which anyone can
 sign in as an admin, and the users' email addresses. Keep backups outside the git checkout, readable only by you, and
-store them as you would a password. (Leaving `session.key` out, with `--exclude=./session.key`, is also fine: browl
-makes a new one, and everyone signs in again.)
+store them as you would a password. Nothing deletes old backups, so delete those you no longer need.
 
-Each backup gets a folder of its own, named with the project and the time, outside the checkout. The stack is stopped
-meanwhile, so the files are consistent. Set `project` to the Compose project's name:
+**Restore only backups you trust.** A backup sets who the admins are, the API tokens and the session key. `browl restore`
+checks that the archives can be read, not what's in them.
+
+Back up when no load is running, as the services are stopped meanwhile, so the files are consistent. In the
+deployment's directory:
+
+```sh
+browl backup
+```
+
+It makes a folder that only you can read, named with the Compose project and the time, such as
+`~/browl-backups/browl-2026-01-31-093000`, and starts the services again if they were running. `--output-dir DIR` puts
+the folder in another directory. If a step fails, or the backup is interrupted, as by a dropped SSH session, it says so,
+removes the unfinished backup, starts the services again and exits with an error. It can't if it's killed outright
+(`kill -9`, or the host goes down): then run `browl up`, or `make up` in a clone, and delete the folder, whose name ends
+in `.partial`.
+
+Run one backup at a time: one that ends starts the services, and another under way then fails.
+
+To restore, which **replaces everything on the three volumes**, name the folder of the backup you choose:
+
+```sh
+browl restore ~/browl-backups/browl-2026-01-31-093000
+```
+
+It checks the backup, says which deployment and volumes it will replace, and asks before it stops or deletes anything
+(`--yes` skips the question, for scripts). It then starts the services, even if they weren't running before. If a step
+fails after the deletion starts, the services stay stopped: fix the cause, and run it again.
+
+To restore to a new host, first create the deployment there without starting it: `browl compose up --no-start`, or in a
+clone, `make images` and `docker compose up --no-start`.
+
+Both commands refuse to stop the services if `jobs-init`'s container is gone, as after `docker container prune`, since
+the services couldn't start again. `browl up`, or `make up` in a clone, creates it.
+
+Both commands take `--env-file`, as `browl up` does. In a clone, they work on the deployment that `make up` started, and
+`make backup` and `make restore BACKUP=~/browl-backups/browl-2026-01-31-093000` run them, from the venv that
+`make install` makes. If you installed `browl` with pipx instead, run it in the clone, or add `BROWL=browl` to the
+`make` command.
+
+A backup made as this manual said up to 0.3.0 is two files, `browl_data.tar.gz` and `browl_fuseki.tar.gz`. To restore
+it, put them in a folder as `data.tar.gz` and `fuseki.tar.gz`. It has no `jobs.tar.gz`, so a restore leaves `jobs` as it
+is: until the next upload, the site may offer no ontology file for download, or another load's.
+
+The archives belong together: the job state on `data` names the store on `fuseki` and the files on `jobs`. `jobs` holds
+the uploaded ontology, its imports and any reasoner output, so with a large ontology, its archive can be large.
+
+### Without the browl command
+
+These scripts need only Docker, and they and the commands can use each other's backups. They check less: the backup
+script keeps a failed backup, under its usual name, and always starts the services, and the restore script doesn't ask
+before it deletes. Set `project` to the Compose project's name. To back up:
 
 ```sh
 project=browl
 backup="$HOME/browl-backups/$project-$(date +%Y-%m-%d-%H%M%S)"
 mkdir -p "$backup" && chmod 700 "$backup"
 docker compose -p "$project" stop
-for v in data fuseki; do
-  docker run --rm -v "${project}_$v":/volume:ro -v "$backup":/backup debian:trixie-slim \
+for v in data fuseki jobs; do
+  docker run --rm --network none -v "${project}_$v":/volume:ro -v "$backup":/backup debian:trixie-slim \
     sh -c "umask 077 && tar -czf /backup/$v.tar.gz -C /volume ." || echo "FAILED: the backup of $v"
 done
 docker compose -p "$project" start
 ls -l "$backup"
 ```
 
-Nothing deletes old backups. Delete those you no longer need, as each holds the session key and the users' email
-addresses.
+If it prints `FAILED`, delete the folder. To leave `session.key` out, add `--exclude=./session.key` after `tar`: browl
+makes a new one after a restore, and everyone signs in again.
 
-To restore, which **replaces everything on the two volumes**, set `backup` to the folder of the backup you choose. On a
-new host, first create the stack without starting it, `docker compose up --no-start`.
+On Linux, the archives this makes are root's, so reading or copying them needs `sudo`. To restore, set `backup` to the
+folder of the backup you choose:
 
 ```sh
 project=browl
 backup="$HOME/browl-backups/browl-2026-01-31-093000"
-docker run --rm --mount type=bind,src="$backup",dst=/backup,readonly debian:trixie-slim \
-  gzip -t /backup/data.tar.gz /backup/fuseki.tar.gz &&
+docker run --rm --network none --mount type=bind,src="$backup",dst=/backup,readonly debian:trixie-slim \
+  sh -ec 'cd /backup; gzip -t data.tar.gz fuseki.tar.gz; [ ! -e jobs.tar.gz ] || gzip -t jobs.tar.gz' &&
 docker compose -p "$project" stop &&
-docker run --rm --mount type=bind,src="$backup",dst=/backup,readonly \
-  -v "${project}_data":/volumes/data -v "${project}_fuseki":/volumes/fuseki debian:trixie-slim \
-  sh -ec 'for v in data fuseki; do
+docker run --rm --network none --mount type=bind,src="$backup",dst=/backup,readonly \
+  -v "${project}_data":/volumes/data -v "${project}_fuseki":/volumes/fuseki -v "${project}_jobs":/volumes/jobs \
+  debian:trixie-slim sh -ec 'for v in data fuseki jobs; do
+    [ -e "/backup/$v.tar.gz" ] || continue
     find "/volumes/$v" -mindepth 1 -delete
     tar -xzpf "/backup/$v.tar.gz" -C "/volumes/$v"
   done' &&
 docker compose -p "$project" start
 ```
 
-It checks both archives first: if `backup` isn't set, or either is missing or damaged, it stops there with an error,
-and the site goes on as it was. If a later step fails, the stack stays stopped: fix the cause, and restore again.
-
-A backup made as this manual said up to 0.3.0 is two files, `browl_data.tar.gz` and `browl_fuseki.tar.gz`. To restore
-it, put them in a folder as `data.tar.gz` and `fuseki.tar.gz`.
-
-The two archives belong together: the job state on `data` names the store on `fuseki`. Instead of backing up
-`fuseki`, you can keep the ontology file and upload it again after a restore; the site is unavailable until you do.
+It checks the archives first: if `backup` isn't set, or one is damaged, or `data`'s or `fuseki`'s is missing, it stops
+there with an error, and the site goes on as it was. Without `jobs.tar.gz`, as in older backups, it leaves `jobs` as it
+is. If a later step fails, the stack stays stopped: fix the cause, and restore again.
 
 ## Logs and health
 

@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from packaging.version import Version
 
-from tests.conftest import PLUGINS, skip_or_fail
+from tests.conftest import PLUGINS
 
 ROOT = Path(__file__).parent.parent
 
@@ -43,10 +43,8 @@ def test_script_matches_plugin_here(plugin: None) -> None:
     assert script_version(ROOT) == plugin_version(ROOT)
 
 
-def test_make_version_matches_script() -> None:
+def test_make_version_matches_script(make: None) -> None:
     """Check that `make version`, which `make up`, `make images` and CI use, prints the script's version."""
-    if not shutil.which("make"):
-        skip_or_fail("no make on PATH")
     assert run(ROOT, "make", "--silent", "--no-print-directory", "version") == script_version(ROOT)
 
 

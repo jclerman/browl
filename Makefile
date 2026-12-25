@@ -193,6 +193,19 @@ WITH_VERSION = version=$$(scripts/version.sh) && export BROWL_VERSION=$$version 
 up:  ## Build the images, with browl's version from git, and start the services (docs/manual/operator.md)
 	$(WITH_VERSION) docker compose up -d --build
 
+# The browl command that the backup targets run: the venv's (`make install`), or for a host without Poetry, another, as
+# `make backup BROWL=browl`.
+BROWL ?= poetry run browl
+
+.PHONY: backup
+backup:  ## Back up the deployment's data to a new folder in ~/browl-backups (docs/manual/operator.md)
+	$(BROWL) backup
+
+.PHONY: restore
+restore:  ## Replace the deployment's data with the backup in the folder BACKUP, after asking
+	@test -n "$(BACKUP)" || { echo "usage: make restore BACKUP=~/browl-backups/FOLDER" >&2; exit 2; }
+	$(BROWL) restore "$(BACKUP:~/%=$(HOME)/%)"
+
 .PHONY: images
 images:  ## Build the images, with browl's version from git, without starting them
 	$(WITH_VERSION) docker compose build

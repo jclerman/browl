@@ -522,6 +522,13 @@ def plugin() -> None:
 
 
 @pytest.fixture(scope="session")
+def make() -> None:
+    """Skip the test (fail it in CI) if `make` is missing."""
+    if not shutil.which("make"):
+        skip_or_fail("no `make`")
+
+
+@pytest.fixture(scope="session")
 def compose() -> None:
     """Skip the test (fail it in CI) if `docker compose`, which `config` needs without a daemon, is missing."""
     if shutil.which("docker") is None or subprocess.run(["docker", "compose", "version"], check=False).returncode:

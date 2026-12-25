@@ -6,7 +6,10 @@ own. It imports only click, the standard library and browl's modules that use on
 `browl.enums`), so it starts quickly and needs none of the app's dependencies (`tests/test_cli.py`).
 """
 
+import csv
+import gzip
 import http.client
+import io
 import json
 import os
 import re
@@ -14,12 +17,17 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import time
 import uuid
 import webbrowser
-from collections.abc import Mapping, Sequence
+import zlib
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
+from typing import IO, Any
 
 import click
 
@@ -59,6 +67,20 @@ HTTP_TIMEOUT_S = 30
 MAX_UNANSWERED_POLLS = 60
 """How many polls in a row the app may leave unanswered, e.g. while it restarts, before `browl demo` gives up."""
 
+JOBS_VOLUME = "jobs"
+"""The volume of the latest load's files, which the site offers for download."""
+BACKUP_VOLUMES = ("data", "fuseki", JOBS_VOLUME)
+"""The compose file's volumes that a backup holds, each as `archive_name`; `sandbox` needs none. One made with the
+operator manual's script up to 0.3.0 lacks `JOBS_VOLUME`."""
+BACKUPS = Path("~/browl-backups")
+"""The directory `browl backup` puts each backup's folder in, unless `--output-dir` names another."""
+PARTIAL_SUFFIX = ".partial"
+"""Ends the name of a backup's folder until the backup is complete."""
+ARCHIVER_IMAGE = "debian:trixie-slim"
+"""The image whose tar and gzip write, check and unpack a backup's archives."""
+ARCHIVER_NAME = "browl-archiver"
+"""Begins the names of `ARCHIVER_IMAGE`'s containers."""
+
 RELEASE = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)((a|b|rc)(0|[1-9]\d*))?")
 """A release's version, whose images are published: scripts/tag-grammar.sh's grammar (tests/test_release.py)."""
 IMAGE_TAG = re.compile(r"\$\{BROWL_IMAGE_TAG:-([^}]*)\}")
@@ -71,11 +93,114 @@ IMAGE_TAG_SETTING = re.compile(
 """A settings file's `BROWL_IMAGE_TAG`, for Compose, with a value: unquoted, or in quotes."""
 
 GET_DOCKER = "https://docs.docker.com/get-started/get-docker/"
+HOW_TO_START = "start them with `browl up`, or `make up` in a clone, and if that fails, see `browl logs`"
+"""What to do about a deployment's services that didn't start."""
 OPERATOR_MANUAL = "https://github.com/jclerman/browl/blob/main/docs/manual/operator.md"
 
 
 class CliError(click.ClickException):
-    """A problem to report in a line, with no traceback; the command exits with status 1."""
+    """A problem to report in a line, with no traceback; the command exits with `exit_code`."""
+
+    def __init__(self, message: str, exit_code: int = 1) -> None:
+        """Make the error."""
+        super().__init__(message)
+        self.exit_code = exit_code  # type: ignore[misc]  # click types it as the class's, but reads the error's own
+
+    def show(self, file: IO[Any] | None = None) -> None:
+        """Show the message, if the terminal is still there: after SIGHUP, it isn't.
+
+        Newer Pythons keep what they couldn't write, try again as they exit, and then exit with 120, not `exit_code`.
+        So that goes to the null device.
+        """
+        with suppress(OSError):
+            super().show(file)
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.flush()
+            except OSError:
+                with open(os.devnull, "wb") as null:
+                    os.dup2(null.fileno(), stream.fileno())
+
+
+class Termination:
+    """SIGTERM, and SIGHUP on systems that have it, as errors, so that a command cleans up before it ends.
+
+    A signal raises only within `raised`, around a long step, and otherwise at the next such step or `check`. So it
+    can't break into stopping or starting the services, or into a cleanup. Only the first one raises.
+
+    Attributes:
+        count: How many signals have come.
+    """
+
+    def __init__(self) -> None:
+        """Start with no signal received."""
+        self.count = 0
+        self._first: int | None = None
+        self._raising = False
+
+    @contextmanager
+    def handled(self) -> Iterator[None]:
+        """Handle the signals meanwhile, except one that's ignored, as `nohup` has SIGHUP."""
+        self.count, self._first, self._raising = 0, None, False
+        signals = [getattr(signal, name) for name in ("SIGTERM", "SIGHUP") if hasattr(signal, name)]
+        previous = {
+            signum: signal.signal(signum, self._receive)
+            for signum in signals
+            if signal.getsignal(signum) != signal.SIG_IGN
+        }
+        try:
+            yield
+        finally:
+            for signum, handler in previous.items():
+                signal.signal(signum, handler)
+
+    def error(self) -> CliError | None:
+        """Return the error for the first signal received, if any, with a shell's exit status for it."""
+        if self._first is None:
+            return None
+        return CliError(f"stopped by {signal.Signals(self._first).name}", 128 + self._first)
+
+    def check(self) -> None:
+        """Raise the error for the first signal received, if any."""
+        if error := self.error():
+            raise error
+
+    @contextmanager
+    def raised(self) -> Iterator[None]:
+        """Let a signal interrupt what runs meanwhile, or if one has come already, don't run it."""
+        self._raising = True
+        try:
+            self.check()
+            yield
+        finally:
+            self._raising = False
+
+    def _receive(self, signum: int, frame: object) -> None:
+        """Note a signal, and raise its error if it's the first, within `raised`."""
+        self.count += 1
+        if self._first is None:
+            self._first = signum
+            if self._raising:
+                self.check()
+
+
+TERMINATION = Termination()
+"""The signals received by `browl backup` or `browl restore`."""
+
+
+@contextmanager
+def ctrl_c_left_to_the_child() -> Iterator[list[int]]:
+    """Leave Ctrl-C to the command run meanwhile, which gets it from the terminal too, so it can stop what it started.
+
+    browl then goes on once that command has exited. Yields a list that gets an item at each Ctrl-C.
+    """
+    pressed: list[int] = []
+    # The child has the default handler.
+    interrupt = signal.signal(signal.SIGINT, lambda signum, frame: pressed.append(signum))
+    try:
+        yield pressed
+    finally:
+        signal.signal(signal.SIGINT, interrupt)
 
 
 @dataclass(frozen=True)
@@ -102,8 +227,7 @@ class ComposeStack:
         Raises:
             click.exceptions.Exit: With Compose's exit status, if it failed and `check`.
         """
-        interrupt = signal.signal(signal.SIGINT, lambda signum, frame: None)  # Compose has the default handler
-        try:
+        with ctrl_c_left_to_the_child():
             result = subprocess.run(
                 self.command(*args),
                 env=os.environ | dict(self.variables),
@@ -111,8 +235,6 @@ class ComposeStack:
                 capture_output=capture,
                 text=True,
             )
-        finally:
-            signal.signal(signal.SIGINT, interrupt)
         if check and result.returncode:
             raise click.exceptions.Exit(result.returncode)
         return result
@@ -358,6 +480,291 @@ def show_sandbox_log(stack: ComposeStack) -> None:
         click.echo(f"The sandbox's last log line: {lines[-1]}", err=True)
 
 
+def archive_name(volume: str) -> str:
+    """Return the name of `volume`'s archive in a backup's folder, which the operator manual's scripts use too."""
+    return f"{volume}.tar.gz"
+
+
+def compose_output(stack: ComposeStack, *args: str) -> str:
+    """Return what Compose's command `args` prints for `stack`.
+
+    Raises:
+        CliError: It failed.
+    """
+    result = stack.run(*args, capture=True)
+    if result.returncode:
+        raise TERMINATION.error() or CliError(f"`docker compose {args[0]}` failed: {result.stderr.strip()}")
+    return result.stdout
+
+
+def compose_config(stack: ComposeStack) -> dict[str, Any]:
+    """Return the config Compose resolves for `stack`.
+
+    Raises:
+        CliError: Compose failed.
+    """
+    config: dict[str, Any] = json.loads(compose_output(stack, "config", "--format", "json"))
+    return config
+
+
+def backed_up_volumes(config: Mapping[str, Any]) -> dict[str, str]:
+    """Return Docker's name for each of `BACKUP_VOLUMES`, by a deployment's `config`.
+
+    Raises:
+        CliError: The deployment uses no such volume, or it doesn't exist, so there's no such deployment here. Docker
+            would create it, empty.
+    """
+    project = config["name"]
+    if unused := [volume for volume in BACKUP_VOLUMES if volume not in config.get("volumes", {})]:
+        raise CliError(
+            f"the deployment {project} doesn't use the volume {' or '.join(unused)}, as when {OVERRIDE_FILE} puts a "
+            "host directory in its place: browl backs up and restores only Docker volumes"
+        )
+    volumes = {volume: config["volumes"][volume]["name"] for volume in BACKUP_VOLUMES}
+    missing = [name for name in volumes.values() if _run(["docker", "volume", "inspect", name]).returncode]
+    if missing:
+        raise CliError(
+            f"the deployment {project} has no volume {' or '.join(missing)}: run browl in the deployment's directory, "
+            "or to restore to a new host, first create the deployment without starting it "
+            "(`browl compose up --no-start`)"
+        )
+    return volumes
+
+
+def created_services(config: Mapping[str, Any]) -> list[str]:
+    """Return the services of a deployment's `config` that have a container, running or not.
+
+    Raises:
+        CliError: Docker couldn't list them.
+    """
+    labels = (f"com.docker.compose.project={config['name']}", "com.docker.compose.oneoff=False")
+    filters = [arg for label in labels for arg in ("--filter", f"label={label}")]
+    result = _run(["docker", "ps", "--all", *filters, "--format", '{{.Label "com.docker.compose.service"}}'])
+    if result.returncode:
+        raise CliError(f"couldn't list the deployment's containers: {result.stderr.strip()}")
+    created = result.stdout.split()
+    return [service for service in config["services"] if service in created]
+
+
+def check_startable(config: Mapping[str, Any], services: Sequence[str], created: Sequence[str]) -> None:
+    """Check that all that Compose needs to start `services` again are `created`, before they're stopped.
+
+    `jobs-init`, which has always exited, goes with `docker container prune`, and `start` creates no containers.
+
+    Raises:
+        CliError: A service they depend on has no container.
+    """
+    needed, found = list(services), set(services)
+    for service in needed:  # grows meanwhile
+        dependencies = config["services"].get(service, {}).get("depends_on", {})
+        new = {name for name, how in dependencies.items() if how.get("required", True)} - found
+        needed += sorted(new)
+        found |= new
+    if missing := [service for service in needed if service not in created and service not in services]:
+        raise CliError(
+            f"nothing was stopped, as the services couldn't be started again: {' and '.join(missing)} has no "
+            "container, as after `docker container prune`. Create it with `browl up`, or `make up` in a clone; for a "
+            "deployment that's stopped, with `browl compose up --no-start`, or `docker compose up --no-start` in a "
+            "clone. Then try again"
+        )
+
+
+def running_services(stack: ComposeStack) -> list[str]:
+    """Return the services of `stack` that are running, or that Docker keeps restarting."""
+    return compose_output(stack, "ps", "--services", "--status", "running", "--status", "restarting").split()
+
+
+def pull_archiver() -> None:
+    """Pull `ARCHIVER_IMAGE` unless it's there, so a failed download doesn't come after the services have stopped.
+
+    Raises:
+        CliError: It couldn't be pulled.
+    """
+    if _run(["docker", "image", "inspect", ARCHIVER_IMAGE]).returncode:
+        with ctrl_c_left_to_the_child(), TERMINATION.raised():
+            failed = subprocess.run(["docker", "pull", "--quiet", ARCHIVER_IMAGE], check=False).returncode
+        if failed:
+            raise CliError(f"couldn't pull {ARCHIVER_IMAGE}, whose tar makes and unpacks the backups")
+
+
+def mount(kind: str, source: str, target: str, *options: str) -> str:
+    """Return a mount for Docker's `--mount`, which reads it as a line of CSV.
+
+    Examples:
+        >>> mount("bind", "/a, b", "/backup", "readonly")
+        'type=bind,"src=/a, b",dst=/backup,readonly'
+    """
+    line = io.StringIO()
+    csv.writer(line, lineterminator="").writerow([f"type={kind}", f"src={source}", f"dst={target}", *options])
+    return line.getvalue()
+
+
+def run_archiver(mounts: Sequence[str], script: str, *args: str, output: Path | None = None) -> bool:
+    """Run the shell `script` with `args` in a container of `ARCHIVER_IMAGE`, and return whether it succeeded.
+
+    However it ends, the container has stopped by then.
+
+    Args:
+        mounts: The container's mounts (`mount`).
+        script: The script, for `sh -e`.
+        args: The script's arguments, `$1` on.
+        output: A file to create for the script's output, readable only by the user; if None, the output is shown.
+
+    Raises:
+        CliError: A signal has ended browl (`TERMINATION`).
+    """
+    name = f"{ARCHIVER_NAME}-{uuid.uuid4().hex}"
+    create = ["docker", "create", "--name", name, "--rm", "--init", "--network", "none"]
+    # Docker would keep the output, which may be the backup, in the container's log too.
+    create += ["--log-driver", "none"]
+    # So Ctrl-C stops the script's current command, such as tar, too: the shell alone would wait for its end.
+    create += ["--env", "TINI_KILL_PROCESS_GROUP=1"]
+    for item in mounts:
+        create += ["--mount", item]
+    create += [ARCHIVER_IMAGE, "sh", "-ec", script, "sh", *args]
+    with ctrl_c_left_to_the_child() as pressed:
+        try:
+            # Not `docker run`: killed at the wrong time, it leaves a container that's still being created, and so isn't
+            # there to remove yet. In a session of its own, this gets none of the terminal's signals.
+            created = subprocess.run(create, check=False, stdout=subprocess.DEVNULL, start_new_session=True)
+            if created.returncode or pressed:
+                return False
+            with TERMINATION.raised(), nullcontext() if output is None else private_file(output) as file:
+                ran = subprocess.run(["docker", "start", "--attach", name], check=False, stdout=file)
+            return ran.returncode == 0 and not pressed
+        finally:
+            subprocess.run(["docker", "rm", "--force", name], check=False, capture_output=True, start_new_session=True)
+
+
+def private_file(path: Path) -> IO[bytes]:
+    """Create the file `path`, readable only by the user, and return it, open for writing."""
+    return open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb")
+
+
+def backup_mount(folder: Path) -> str:
+    """Return the read-only mount of a backup's `folder`, at /backup."""
+    return mount("bind", str(folder), "/backup", "readonly")
+
+
+def check_archives(folder: Path) -> list[str]:
+    """Check that the backup in `folder` can be restored, and return the volumes whose archives it has.
+
+    It must have all but `JOBS_VOLUME`'s, and each it has must be readable to its end: in a container, as root there, as
+    the operator manual's script leaves archives only root can read on Linux.
+
+    Raises:
+        CliError: One is missing or damaged.
+    """
+    held = [volume for volume in BACKUP_VOLUMES if (folder / archive_name(volume)).is_file()]
+    if missing := [archive_name(volume) for volume in BACKUP_VOLUMES if volume not in {*held, JOBS_VOLUME}]:
+        raise CliError(f"{folder} isn't a complete backup: it has no {' or '.join(missing)}")
+    script = 'for name; do tar -tzf "/backup/$name" > /dev/null || { echo "$name is damaged" >&2; exit 1; }; done'
+    if not run_archiver([backup_mount(folder)], script, *map(archive_name, held)):
+        raise CliError(f"the backup in {folder} is damaged, or Docker can't read it")
+    return held
+
+
+def read_back(archive: Path) -> None:
+    """Check that `archive`, just written, was written whole: gzip's checksum, at its end, matches.
+
+    Not with `check_archives`: Docker Desktop's file sharing may not see a new folder at once, where an old one was.
+
+    Raises:
+        CliError: It's cut short or damaged.
+    """
+    try:
+        with gzip.open(archive) as file:
+            empty = not file.read(1)  # tar's output never is
+            while file.read(2**20):
+                pass
+    except (OSError, EOFError, zlib.error) as error:
+        raise CliError(f"{archive.name} can't be read back: {error}") from error
+    if empty:
+        raise CliError(f"{archive.name} is empty")
+
+
+def run_to_the_end(stack: ComposeStack, *args: str) -> bool:
+    """Run Compose's command `args` on `stack`, which can be repeated, and return whether it succeeded.
+
+    A signal to browl (`TERMINATION`) may reach Compose too, such as a closed terminal's, and stop it: then again.
+    """
+    while True:
+        signals = TERMINATION.count
+        # After a signal, the terminal may be gone, so Compose mustn't write to it.
+        if stack.run(*args, capture=signals > 0).returncode == 0:
+            return True
+        if TERMINATION.count == signals:
+            return False
+
+
+def stop_services(stack: ComposeStack) -> None:
+    """Stop the services. If this fails, some may be stopped.
+
+    Raises:
+        CliError: They couldn't be stopped, or a signal has ended browl (`TERMINATION`).
+    """
+    TERMINATION.check()
+    if not run_to_the_end(stack, "stop"):
+        # After Ctrl-C, Docker goes on stopping a container. Started now, it would still stop, so wait for that.
+        run_to_the_end(stack, "stop")
+        raise CliError("couldn't stop the services")
+    TERMINATION.check()
+
+
+def start_again(stack: ComposeStack, services: Sequence[str]) -> list[str]:
+    """Start `services`, those running before, and return what to tell the operator if that failed, else nothing."""
+    if not services or run_to_the_end(stack, "start", *services):
+        return []
+    return [f"the services didn't start again: {HOW_TO_START}"]
+
+
+@contextmanager
+def services_stopped(stack: ComposeStack, running: Sequence[str], problems: list[str]) -> Iterator[None]:
+    """Stop the services meanwhile, then start those `running` before, even after an error.
+
+    If they don't start, that's added to `problems`, not raised, as the backup may be good.
+
+    Raises:
+        CliError: As `stop_services`.
+    """
+    try:
+        stop_services(stack)
+        yield
+    finally:
+        problems += start_again(stack, running)
+
+
+def write_archives(stack: ComposeStack, volumes: Mapping[str, str], folder: Path) -> None:
+    """Write the archives of `volumes` to `folder`, while the services of `stack` are stopped.
+
+    Raises:
+        CliError: An archive couldn't be written, or a service was started meanwhile.
+    """
+    for volume, name in volumes.items():
+        click.echo(f"Archiving {name}…")
+        script = "tar --numeric-owner -czf - -C /volume ."
+        source = mount("volume", name, "/volume", "readonly")
+        if not run_archiver([source], script, output=folder / archive_name(volume)):
+            raise CliError(f"couldn't archive the volume {name}")
+    if running := running_services(stack):
+        raise CliError(
+            f"{' and '.join(running)} started before the archives were complete, as when another backup ends: "
+            "run one at a time"
+        )
+
+
+def failure(what: str, error: BaseException, problems: Sequence[str] = ()) -> CliError:
+    """Return the error to report for `error`: `what` failed, why, and any other `problems`.
+
+    After a signal (`TERMINATION`), that's why, with its exit status, whatever failed as a result.
+    """
+    cause = TERMINATION.error() or error
+    reason = "interrupted" if isinstance(cause, KeyboardInterrupt) else str(cause)
+    return CliError(
+        ". Also, ".join([f"{what}: {reason}", *problems]), cause.exit_code if isinstance(cause, CliError) else 1
+    )
+
+
 env_file_option = click.option(
     "--env-file",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
@@ -421,6 +828,127 @@ def compose(env_file: Path | None, args: tuple[str, ...]) -> None:
     As `docker compose` would with the packaged file, e.g. `browl compose exec app sh`.
     """
     run_deployment(env_file, *args)
+
+
+@main.command()
+@env_file_option
+@click.option(
+    "--output-dir",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=BACKUPS,
+    show_default=True,
+    help="The directory to make the backup's folder in.",
+)
+@TERMINATION.handled()
+def backup(env_file: Path | None, output_dir: Path) -> None:
+    """Back up the deployment's data.
+
+    Archives the data, fuseki and jobs volumes to a new folder, named with the project and the time. The services are
+    stopped meanwhile, then started again if they were running.
+
+    Keep the backup secret: it holds the key that signs sign-ins, and the users' email addresses.
+    """
+    stack, _ = deployment(env_file)
+    check_docker()
+    config = compose_config(stack)
+    volumes = backed_up_volumes(config)
+    pull_archiver()
+    running = running_services(stack)
+    check_startable(config, running, created_services(config))
+    folder = output_dir.expanduser().resolve() / f"{config['name']}-{datetime.now():%Y-%m-%d-%H%M%S}"
+    partial = folder.with_name(folder.name + PARTIAL_SUFFIX)
+    if folder.exists():
+        raise CliError(f"there's a backup in {folder} already: try again")
+    try:
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        partial.mkdir(mode=0o700)
+    except OSError as error:
+        raise CliError(f"couldn't make the backup's folder: {error}") from error
+    problems: list[str] = []
+    try:
+        with services_stopped(stack, running, problems):
+            write_archives(stack, volumes, partial)
+        with TERMINATION.raised():
+            for volume in volumes:
+                read_back(partial / archive_name(volume))
+        partial.rename(folder)
+    except BaseException as error:
+        shutil.rmtree(partial, ignore_errors=True)
+        if isinstance(error, CliError | OSError | KeyboardInterrupt):
+            raise failure("the backup failed, and was removed", error, problems) from error
+        raise
+    click.echo(f"The backup is in {folder}:")
+    for volume in volumes:
+        name = archive_name(volume)
+        click.echo(f"  {name}  {(folder / name).stat().st_size / 1000:,.0f} kB")
+    if problems:
+        raise CliError(f"the backup is complete, but {' and '.join(problems)}")
+
+
+@main.command()
+@env_file_option
+@click.option("--yes", "-y", is_flag=True, help="Don't ask before replacing the deployment's data.")
+@click.argument("folder", type=click.Path(exists=True, file_okay=False, resolve_path=True, path_type=Path))
+@TERMINATION.handled()
+def restore(env_file: Path | None, yes: bool, folder: Path) -> None:
+    """Replace the deployment's data with a backup's.
+
+    FOLDER is one that `browl backup` made. Everything on the volumes it holds is deleted, after the backup is checked
+    and you confirm. The services are stopped meanwhile, then started, even if they weren't running before.
+    """
+    stack, _ = deployment(env_file)
+    check_docker()
+    config = compose_config(stack)
+    names = backed_up_volumes(config)
+    created = created_services(config)
+    check_startable(config, created, created)
+    pull_archiver()
+    click.echo(f"Checking the backup in {folder}…")
+    volumes = {volume: names[volume] for volume in check_archives(folder)}
+    click.echo(
+        f"This replaces everything on the volumes {' and '.join(volumes.values())} of the deployment "
+        f"{config['name']} with the backup in {folder}."
+    )
+    if JOBS_VOLUME not in volumes:
+        click.echo(
+            f"The backup has no {archive_name(JOBS_VOLUME)}, as when an older script made it, so {names[JOBS_VOLUME]} "
+            "is left as it is: until the next upload, the site may offer no ontology file for download, or another "
+            "load's."
+        )
+    if not yes:
+        with TERMINATION.raised():
+            click.confirm("Delete the deployment's current data, and restore the backup?", abort=True)
+    running = running_services(stack)
+    click.echo("Restoring…")
+    try:
+        stop_services(stack)
+    except CliError as error:
+        raise failure("nothing was deleted or restored", error, start_again(stack, running)) from error
+    mounts = [mount("volume", name, f"/volumes/{volume}") for volume, name in volumes.items()]
+    # All are emptied before any is unpacked, so a failure never leaves one volume's old data with another's new.
+    script = """
+        find /volumes -mindepth 2 -delete
+        while [ $# -gt 0 ]; do
+            tar --numeric-owner -xzpf "/backup/$2" -C "/volumes/$1"
+            shift 2
+        done
+    """
+    archives = [arg for volume in volumes for arg in (volume, archive_name(volume))]
+    try:
+        if not run_archiver([backup_mount(folder), *mounts], script, *archives):
+            raise CliError("couldn't replace the volumes' content")
+    except CliError as error:
+        raise CliError(
+            f"the restore failed ({error}), so the deployment's data is incomplete, and its services are left stopped: "
+            "fix the cause, then run the same `browl restore` again",
+            error.exit_code,
+        ) from error
+    if not created:
+        click.echo("The backup is restored. Start the deployment with `browl up`, or `make up` in a clone.")
+        return
+    if not run_to_the_end(stack, "start", *created):
+        raise CliError(f"the backup is restored, but the services didn't start: {HOW_TO_START}")
+    click.echo("The backup is restored, and the services are started.")
 
 
 @main.command()

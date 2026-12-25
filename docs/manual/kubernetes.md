@@ -367,9 +367,9 @@ Notes:
 - Until the sandbox is up, a load that needs it (a reasoner, or an OWL Functional Syntax file or import) fails;
   browsing doesn't need it.
 - To move browl to another node, scale both Deployments to 0, move the label, and scale them back to 1.
-- Back up the `browl-data` and `browl-fuseki` volumes with your cluster's volume snapshots or backup tool, ideally with
-  the app scaled to 0. As in [Backups](operator.md#backups), a backup of `browl-data` holds the session key: store it
-  as a secret.
+- Back up the `browl-data`, `browl-fuseki` and `browl-jobs` volumes with your cluster's volume snapshots or backup tool,
+  ideally with the app scaled to 0. As in [Backups](operator.md#backups), a backup of `browl-data` holds the session
+  key: store it as a secret.
 
 ## Checking the isolation
 
@@ -391,10 +391,11 @@ ontologies.
    to the old release needs a backup made before the upgrade.
    - When no load is running, scale the `browl` Deployment to 0, so that the files are consistent, and wait until its pod
      is gone. The site is down from then until the upgrade is done.
-   - Back up the `browl-data` and `browl-fuseki` volumes, with your cluster's volume snapshots or backup tool, and check
-     that both backups are complete. They belong together: the job state on `browl-data` names the store on
-     `browl-fuseki`. Store them as secrets ([Manifests](#manifests), Notes). The other two volumes need no backup.
-   - To go back, restore both volumes and set the images back to the old release's, with the Deployment scaled to 0
+   - Back up the `browl-data`, `browl-fuseki` and `browl-jobs` volumes, with your cluster's volume snapshots or backup
+     tool, and check that the backups are complete. They belong together: the job state on `browl-data` names the store
+     on `browl-fuseki` and the files on `browl-jobs`, which the site offers for download. Store them as secrets
+     ([Manifests](#manifests), Notes). The sandbox's volume needs no backup.
+   - To go back, restore all three volumes and set the images back to the old release's, with the Deployment scaled to 0
      meanwhile. Setting the images back isn't enough.
 2. **Read the release notes** on the [Releases page](https://github.com/jclerman/browl/releases).
 3. **Upgrade**, as below, then scale the `browl` Deployment back to 1.

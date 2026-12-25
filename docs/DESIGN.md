@@ -336,11 +336,11 @@ containers' own file systems hold only what's lost harmlessly (last row).
 
 Nothing is written to the host's file system directly: the services have no bind mounts and the app never gets the
 Docker socket. The volumes live in Docker's data root (on Docker Desktop, inside its VM), so host backups don't cover
-them; Compose reads only `.env` from the host. Development and tests differ: `make test` downloads `robot.jar` and
-Jena's tools to `.cache/` in the checkout, and Playwright's headless Chromium to Playwright's own cache; tests point
-`DATA_DIR` at pytest's temporary directories, and the Fuseki the tests start bind-mounts one as its base, running as the
-tests' user. Run outside Compose, the app writes to `/data` and `/fuseki` unless `DATA_DIR` and `FUSEKI_BASE` are set,
-and without `SANDBOX_SOCKET`, ROBOT and the OFN lister run beside it, unsandboxed.
+them, but `browl backup` does (2.12); Compose reads only `.env` from the host. Development and tests differ: `make test`
+downloads `robot.jar` and Jena's tools to `.cache/` in the checkout, and Playwright's headless Chromium to Playwright's
+own cache; tests point `DATA_DIR` at pytest's temporary directories, and the Fuseki the tests start bind-mounts one as
+its base, running as the tests' user. Run outside Compose, the app writes to `/data` and `/fuseki` unless `DATA_DIR` and
+`FUSEKI_BASE` are set, and without `SANDBOX_SOCKET`, ROBOT and the OFN lister run beside it, unsandboxed.
 
 ### 2.2 Libraries and components
 
@@ -3837,6 +3837,20 @@ only, with authentication off (2.11) and none of a deployment's settings, and no
 auth-off demo doesn't outlive a reboot. The commands and their options are in `browl/cli.py` and the operator manual
 (`docs/manual/operator.md`).
 
+**Backups** _(P-80)_. `browl backup` archives the `data`, `fuseki` and `jobs` volumes with tar, in a container, and
+`browl restore` replaces their content from the archives. `jobs` holds the ready load's files, offered for download,
+which the app finds by generation number alone: restored together, they're always the load's own. A backup made with the
+operator manual's script up to 0.3.0 has no `jobs`, and a restore then leaves that volume as it is, and says so. Both
+find the project and its volumes with `docker compose config`, and only stop and start its containers, never recreate
+them, so they also work on a deployment that `make up` started with other images. As `start` creates no containers, both
+first check that each service it needs has one: `docker container prune` removes `jobs-init`'s, which has always exited.
+The archives are streamed to files the user owns, in a folder renamed from `….partial` once they've been read back, and
+not to the container's log (`--log-driver none`). A backup fails if a service runs once the archives are written, as
+when another backup has ended. SIGTERM and SIGHUP end either command as an error does: the archiver is removed, and
+unless a restore has begun to delete, the services start again. A restore reads the archives as root in the container,
+as those the operator manual's script makes are root's on Linux. It needs the volumes to exist, so a mistyped project
+name is an error, not a new deployment.
+
 ### 2.13 URL space for the service's own pages
 
 Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
@@ -4300,6 +4314,7 @@ go into this document.
 | P-37 | Axioms broken across lines by their structure, where they have more than one set of parentheses: `and` and `or` leading their lines, opening parentheses ending theirs, indented by depth; axiom keywords and constructors each semibold in a color of its own; on the Overview's Logical axioms panel and the Usage tab (2.8, 2.9); amends U-32 | U-32 | P-15, P-16, P-27 | Done | [#114](https://github.com/jclerman/browl/issues/114) |
 | P-55 | Automated accessibility scan: axe-core's WCAG 2.1 A and AA rules on every page and interactive state, in both themes, in the browser tests and so in CI, with a reviewed list of exceptions (empty); fixes what it found: the hierarchy column's resize handle without `aria-valuenow` at the default width, autocomplete options that held links, and the "loading" page's timed refresh, now only without JS (it polls its progress instead) | U-17 | P-34 | Done | [#279](https://github.com/jclerman/browl/issues/279) |
 | P-64 | The sandbox writes only to an outbox: the jobs volume read-only in the sandbox but for `outbox/`, a subpath mount a one-shot `jobs-init` service creates; the app moves each output into the job's directory with `rename()` and checks it there (a regular file with one link), opening job files with `O_NOFOLLOW`; Docker Engine 26 and Compose 2.26 or later (2.4, "The sandbox"; found by P-61's review) | A-3, A-4 | P-30 | Done | [#296](https://github.com/jclerman/browl/issues/296) |
+| P-80 | `browl backup` and `browl restore`: archive a deployment's `data`, `fuseki` and `jobs` volumes to a folder, with the services stopped meanwhile, and replace the volumes from one, after checking it and asking; `make backup` and `make restore` (2.12) | O-9 | P-3 | Done | [#370](https://github.com/jclerman/browl/issues/370) |
 | P-26 | Update README: remove Owlready2 and Fuseki (now the OWLAPI via JPype); replace "cached once built" with the bounded cache | | | Done | [#7](https://github.com/jclerman/browl/pull/7) |
 
 ### Later

@@ -30,9 +30,9 @@ DEMO_IMAGE_TAG = "BROWL_TEST_DEMO_IMAGE_TAG"
 """The images' tag for the demo in real Docker (`test_demo_in_docker`), which runs only if it's set."""
 
 
-def invoke(argv: list[str]) -> Result:
-    """Run the `browl` command with `argv`, its output captured."""
-    return CliRunner().invoke(cli.main, argv, prog_name="browl")
+def invoke(argv: list[str], input: str | None = None) -> Result:
+    """Run the `browl` command with `argv`, and `input` on its stdin, its output captured."""
+    return CliRunner().invoke(cli.main, argv, prog_name="browl", input=input)
 
 
 CLI_MODULES = frozenset({"browl", "browl.cli", "browl.enums", "browl.routes"})
@@ -276,7 +276,7 @@ def test_version(argv: list[str]) -> None:
         ),
     ],
 )
-@pytest.mark.parametrize("argv", [["demo"], ["demo", "--down"], ["up"], ["logs"]])
+@pytest.mark.parametrize("argv", [["demo"], ["demo", "--down"], ["up"], ["logs"], ["backup"], ["restore", "."]])
 def test_missing_docker_is_reported_before_anything_starts(
     docker: Docker,
     deployment_dir: Path,
@@ -772,6 +772,30 @@ def test_ctrl_c_lets_compose_stop(tmp_path: Path) -> None:
         os.killpg(browl_process.pid, signal.SIGINT)
         out, err = browl_process.communicate(timeout=10)
     assert (browl_process.returncode, out, err) == (7, "stopped\n", "")
+
+
+UNSEEN_ERROR = """
+import click
+from browl import cli
+
+@click.command()
+def fail():
+    raise cli.CliError("unseen", 129)
+
+fail()
+"""
+
+
+def test_an_error_that_cant_be_shown_keeps_its_exit_status() -> None:
+    """With nothing left to write to, as after SIGHUP: newer Pythons would otherwise exit with 120."""
+    reader, writer = os.pipe()
+    os.close(reader)
+    try:
+        command = [sys.executable, "-c", UNSEEN_ERROR]
+        result = subprocess.run(command, cwd=ROOT, check=False, stdout=writer, stderr=writer)
+    finally:
+        os.close(writer)
+    assert result.returncode == 129
 
 
 def test_the_demo_listens_on_localhost_without_a_deployments_settings(compose: None, tmp_path: Path) -> None:
