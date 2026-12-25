@@ -44,6 +44,13 @@ docker compose exec -T app sh -c \
     'test -d "$JAVA_HOME" && java -version && test -f "$ROBOT_JAR" && "$JENA_HOME/bin/tdb2.tdbloader" --version'
 docker compose exec -T fuseki java -version
 
+# #384: tests/test_compose.py checks the limits' values, in the resolved configuration.
+check "Check that every service's log is capped"
+for service in $(docker compose config --services); do
+    docker inspect "$(docker compose ps -aq "$service")" | jq -e '.[0].HostConfig.LogConfig
+      | .Type == "json-file" and .Config["max-size"] != null and .Config["max-file"] != null'
+done
+
 # P-30: ROBOT and the OFN lister run in the sandbox, which has no network (no DNS either), none of the app's files but
 # the jobs volume, none of its settings, and the hardening the compose file gives it. Each network check passes only
 # on the error it expects.
