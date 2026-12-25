@@ -365,10 +365,16 @@ stage. Don't restart the app during the rebuild ([Settings](#settings) says why)
 
 **Up to 0.3.0**, the database had an earlier form. A later release upgrades it, and 0.3.0 can't open it afterwards.
 
-**Up to 0.3.0**, the containers' logs had no size limit. The first `browl up` or `make up` after upgrading from such a
-release recreates the containers, which gives them the [limits](#logs-and-health) and **deletes their old logs**, so
-save any you need first, e.g. with `docker compose logs --no-color app > app.log`. That upgrade also rebuilds the
-derived data, as above.
+**Up to 0.3.0**, browl set no size limit on the containers' logs, and used Docker's default log driver. The first
+`browl up` or `make up` after upgrading from such a release recreates the containers. That:
+
+- gives their logs the [limits](#logs-and-health);
+- **deletes their old logs**, so save any you need first, e.g. with `docker compose logs --no-color app > app.log`;
+- **switches them to the `json-file` driver for good**, not just during the upgrade, whatever the host's default is. If
+  that's another driver, such as `journald`, browl's logs stop going there. To keep it, set each service's `logging` in
+  `docker-compose.override.yml` before you upgrade, as [Logs and health](#logs-and-health) shows.
+
+That upgrade also rebuilds the derived data, as above.
 
 ### From a clone
 
