@@ -287,7 +287,7 @@ You can also leave the search box empty: choose entity types, or leave out depre
 and press **Search** to list every such entity by name. The filters by property and sub-property then have no text to
 apply to, and the page says so if you set any.
 
-A search from the Advanced search page uses its filters; a search from any other page uses none. To filter those
+A search from the Advanced search page uses its filters; a search from any other page doesn't. To filter those
 too, set the filters and press **Apply selected filters to all searches**, in the **Saved filters** row under them. The
 search box then shows **Filtered**; it opens the Advanced search page with the saved filters checked, as **Advanced
 search** does. There the row says whether the filters checked are the saved ones, and lets you **Show** the saved

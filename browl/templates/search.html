@@ -2,6 +2,7 @@
 {% from "pager.html" import pager_nav %}
 {% from "search_hits.html" import hit_text %}
 {% block title %}{% if blank %}Search{% else %}Search: {{ text | isolate }}{% endif %}{% endblock %}
+{% block search_defaults %}{% endblock %}
 {% block content %}
 {# The full results page, with type and property filters (U-10; `browl.search_page`). #}
 <div class="search-page">
@@ -43,10 +44,7 @@
         </fieldset>
         <fieldset>
           <legend>Sub-properties</legend>
-          {# Unchecked, a checkbox submits nothing, which would mean the default, so the hidden field says `direct`;
-             checked, its `all` overrides that (`browl.search_page.read_request`). #}
-          <input type="hidden" name="values" value="direct" form="site-search">
-          <label class="switch"><input type="checkbox" role="switch" name="values" value="all" form="site-search"{% if not direct %} checked{% endif %}>
+          <label class="switch"><input type="checkbox" role="switch" name="sub_property_values" value="true" form="site-search"{% if entailed %} checked{% endif %}>
             Include values</label>
         </fieldset>
         <fieldset>

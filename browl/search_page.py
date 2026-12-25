@@ -5,6 +5,7 @@ import sqlite3
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import cached_property
 from typing import NamedTuple
 
 from fastapi import APIRouter, Request
@@ -21,6 +22,7 @@ from browl.pages import (
     MAX_IRI_CHARS,
     PANEL_HEADERS,
     SEARCH_PATH,
+    SUB_PROPERTY_VALUES_PARAM,
     SUGGEST_PARAM,
     cut_name,
     cut_text,
@@ -57,9 +59,6 @@ TYPE_PARAM = "type"
 PROPERTY_PARAM = "property"
 """The query parameter, repeated, that names each property, by IRI, whose values to search; none for the defaults."""
 
-VALUES_PARAM = "values"
-"""The query parameter that says which values count: `all`, the default, or `direct`, without entailed ones."""
-
 DEPRECATED_PARAM = "deprecated"
 """The query parameter that says which entities count: `any`, the default, or only those deprecated (`true`) or not
 (`false`), as the JSON API's `deprecated=` has it (U-57)."""
@@ -73,9 +72,6 @@ LAST_PAGE = MAX_OFFSET // PAGE_SIZE + 1
 COUNT_TO = MAX_OFFSET + PAGE_SIZE + 1
 """How many results the results page counts, at most: those of its deepest page, and one more, to tell whether there
 are more than it shows. An exact count would read every match."""
-
-_VALUES = ("all", "direct")
-"""What `values=` may give. The page's form gives `direct`, then `all` too if its checkbox is checked, which wins."""
 
 _DEPRECATED = {"any": None, "true": True, "false": False}
 """What `deprecated=` may give, with what each means to a search (`SearchQuery.deprecated`)."""
@@ -110,7 +106,7 @@ class SearchRequest:
         properties: The properties to search, by IRI, each once, sorted; empty for those searched by default. Once
             checked against the served ontology's (`property_choices`), in their walk order
             (`browl.search.SearchBackend.properties`).
-        direct: Whether only direct values count.
+        entailed: Whether values entailed through a sub-property count too, not only direct ones.
         deprecated: Whether the entities to find are deprecated; None for either.
         page: The page of results it shows, from 1.
         suggest: Whether it asks for the autocomplete fragment.
@@ -119,7 +115,7 @@ class SearchRequest:
     text: str
     types: tuple[EntityType, ...]
     properties: tuple[str, ...]
-    direct: bool
+    entailed: bool
     deprecated: bool | None
     page: int
     suggest: bool
@@ -129,10 +125,15 @@ class SearchRequest:
         """Return how many results come before those shown."""
         return (self.page - 1) * PAGE_SIZE
 
+    @cached_property
+    def normalized(self) -> str:
+        """Return its text, normalized for search."""
+        return normalize(self.text)
+
     @property
     def blank(self) -> bool:
         """Return whether its text would find nothing, as nothing is left of it once normalized."""
-        return not normalize(self.text)
+        return not self.normalized
 
     @property
     def lists(self) -> bool:
@@ -206,14 +207,14 @@ def read_request(request: Request) -> SearchRequest | None:
     The properties `property=` names are checked once the served ontology's are read (`property_choices`).
     """
     params = request.query_params
-    single = single_params(request, (QUERY_PARAM, DEPRECATED_PARAM, SUGGEST_PARAM))
+    single = single_params(request, (QUERY_PARAM, SUB_PROPERTY_VALUES_PARAM, DEPRECATED_PARAM, SUGGEST_PARAM))
     if single is None:
         return None
     text, suggest = single[QUERY_PARAM] or "", single[SUGGEST_PARAM]
     if len(text) > MAX_QUERY_CHARS or suggest not in (None, "1"):
         return None
-    values = params.getlist(VALUES_PARAM)
-    if not set(values) <= set(_VALUES) or len(set(values)) < len(values):
+    sub_values = single[SUB_PROPERTY_VALUES_PARAM]
+    if sub_values not in (None, "true"):
         return None
     deprecated = single[DEPRECATED_PARAM] or "any"
     if deprecated not in _DEPRECATED:
@@ -229,7 +230,7 @@ def read_request(request: Request) -> SearchRequest | None:
     # the URL's.
     types = tuple(kind for kind in EntityType if kind in kinds)
     named = tuple(sorted(set(params.getlist(PROPERTY_PARAM))))
-    asked = SearchRequest(text, types, named, values == ["direct"], _DEPRECATED[deprecated], page, suggest == "1")
+    asked = SearchRequest(text, types, named, sub_values is not None, _DEPRECATED[deprecated], page, suggest == "1")
     return asked if asked.lists or page <= LAST_PAGE else None  # a list pages to its end
 
 
@@ -578,8 +579,8 @@ def _params(asked: SearchRequest) -> list[tuple[str, str]]:
     params = [(QUERY_PARAM, asked.text)] if asked.text else []
     params += [(TYPE_PARAM, kind.value) for kind in asked.types]
     params += [(PROPERTY_PARAM, iri) for iri in asked.properties]
-    if asked.direct:
-        params.append((VALUES_PARAM, "direct"))
+    if asked.entailed:
+        params.append((SUB_PROPERTY_VALUES_PARAM, "true"))
     if asked.deprecated is not None:
         params.append((DEPRECATED_PARAM, _DEPRECATED_VALUES[asked.deprecated]))
     return params
@@ -617,16 +618,18 @@ async def search_page(request: Request) -> Response:
     """
     settings: Settings = request.app.state.settings
     names = name_properties(settings)
-    asked = read_request(request)
-    if asked is None:
+    asked_candidate = read_request(request)
+    if asked_candidate is None:
         return not_found(request)
+    else:
+        asked = asked_candidate
     try:
         query = SearchQuery(
             asked.text,
             types=frozenset(asked.types) or None,
             properties=frozenset(asked.properties) or None,
             order=tuple(names),
-            entailed=not asked.direct,
+            entailed=asked.entailed,
             deprecated=asked.deprecated,
             limit=SEARCH_LIMIT if asked.suggest else PAGE_SIZE,
             offset=0 if asked.lists else asked.offset,  # a list isn't searched, and may be deeper
@@ -634,7 +637,6 @@ async def search_page(request: Request) -> Response:
         )
     except ValidationError:
         return not_found(request)  # e.g. a lone surrogate
-    normalized = normalize(asked.text)
     if asked.suggest and asked.blank:
         return templates.TemplateResponse(request, "search_suggestions.html", {"blank": True}, headers=PANEL_HEADERS)
     state = await request.app.state.jobs.current()
@@ -668,7 +670,7 @@ async def search_page(request: Request) -> Response:
     def read(connection: sqlite3.Connection) -> list[ShownHit] | Listing:
         if asked.lists:
             return read_listing(connection, asked, prefix, root)
-        hits = shown_hits(connection, results.hits, normalized, prefix, root, with_ids=not asked.suggest)
+        hits = shown_hits(connection, results.hits, asked.normalized, prefix, root, with_ids=not asked.suggest)
         if asked.suggest:
             return hits
         return [
@@ -695,7 +697,7 @@ async def search_page(request: Request) -> Response:
         "search_text": asked.text,  # the navigation bar's box
         "blank": asked.blank,
         "listed": asked.lists,
-        "unused_filters": asked.lists and (bool(asked.properties) or asked.direct),
+        "unused_filters": asked.lists and (bool(asked.properties) or not asked.entailed),
         "hits": hits,
         "common": shown_common(results.common, labels),
         "offset": asked.offset if listing is None else listing.offset,
@@ -706,7 +708,7 @@ async def search_page(request: Request) -> Response:
         "action": href(request, page_path),
         "types": _type_columns(asked.types),
         "properties": choices,
-        "direct": asked.direct,
+        "entailed": asked.entailed,
         "deprecated": _DEPRECATED_VALUES[asked.deprecated],
         "max_query_chars": MAX_QUERY_CHARS,
     }

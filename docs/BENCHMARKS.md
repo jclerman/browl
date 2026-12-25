@@ -50,6 +50,8 @@ grow as queries read more of it: the slowest entity pages are those whose data i
   - **Advanced search:** the results page (`/_browl/search?q=…`) for the 121 two-letter strings.
   - **Entity pages:** 400 class pages, chosen at random from those linked from the first three pages of Advanced search
     results for 20 single letters. browl has no page cache yet, so each view renders afresh.
+  - The script's searches now have `sub_property_values=true`, without which they'd no longer include sub-properties'
+    values, as these did (P-84).
 
 ## Earlier measurements
 

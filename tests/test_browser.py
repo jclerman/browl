@@ -9777,7 +9777,7 @@ def search_box(page: Page) -> Locator:
 
 def typed(page: Page, server: LiveServer, text: str) -> Locator:
     """Open the search page, type text in the navigation bar's box, and return the box."""
-    page.goto(f"{server.url}/_browl/search")
+    page.goto(f"{server.url}/_browl/search?{SUB_VALUES}=true")
     box = search_box(page)
     box.fill(text)
     return box
@@ -10115,21 +10115,27 @@ def test_shortcut_setting_not_searched(page: Page, searchable: LiveServer, on: b
     page.wait_for_url(re.compile(r"[?&]q=myo"))
     for url in (suggested.value.url, page.url):
         names = set(urllib.parse.parse_qs(urllib.parse.urlsplit(url).query))
-        assert names <= {"q", "type", "property", "values", "deprecated", "suggest"}, url
+        assert names <= {"q", "type", "property", SUB_VALUES, "deprecated", "suggest"}, url
         assert "type" in names, url
     expect(shortcut_setting(page)).to_be_checked(checked=on)
 
 
 # Saved filters (P-43, U-48, DESIGN.md §2.9 "Search")
 
-FILTERS_KEY = "browl.searchFilters"
+FILTERS_KEY = "browl.savedSearchFilters"
 """Where `static/search.js` keeps the saved search filters."""
 
 PERSISTED = "window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))"
 """Script that shows the page as the back-forward cache would restore it."""
 
-SYNONYM_FILTER = [["property", SYNONYM]]
-"""The synonym property's filter, as `static/search.js` stores it."""
+SUB_VALUES = "sub_property_values"
+"""The parameter of the search page's switch for sub-properties' values, which it sends, as `true`, only when on."""
+
+DEFAULT_FILTERS = [[SUB_VALUES, "true"]]
+"""The filters of a search with none chosen or saved."""
+
+SYNONYM_FILTER = [["property", SYNONYM], *DEFAULT_FILTERS]
+"""The synonym property's filter, chosen with the default ones, as `static/search.js` stores it."""
 
 TREE = "/_browl/tree/classes"
 """A page other than the search page."""
@@ -10173,14 +10179,14 @@ def filter_choice(page: Page, name: str, value: str) -> Locator:
 
 
 def sub_property_values(page: Page) -> Locator:
-    """Return the search page's switch for whether sub-properties' values count: `values=all`, else `direct`."""
+    """Return the search page's switch for whether sub-properties' values count."""
     return page.get_by_role("switch", name="Include values")
 
 
 def choose_filter(page: Page, name: str, value: str) -> None:
     """Set one of the search page's filters, by its parameter's name and value."""
-    if name == "values":
-        sub_property_values(page).set_checked(value == "all")
+    if name == SUB_VALUES:
+        sub_property_values(page).set_checked(value == "true")
     elif name == "deprecated":  # its radio is hidden, all but its label
         page.locator(".segmented label", has=filter_choice(page, name, value)).click()
     else:
@@ -10189,8 +10195,8 @@ def choose_filter(page: Page, name: str, value: str) -> None:
 
 def expect_chosen(page: Page, name: str, value: str) -> None:
     """Check that one of the search page's filters is set, by its parameter's name and value."""
-    if name == "values":
-        expect(sub_property_values(page)).to_be_checked(checked=value == "all")
+    if name == SUB_VALUES:
+        expect(sub_property_values(page)).to_be_checked(checked=value == "true")
     else:
         expect(filter_choice(page, name, value)).to_be_checked()
 
@@ -10237,7 +10243,7 @@ def stored_filters(page: Page) -> Any:
 
 def save_filters(page: Page, server: LiveServer, choices: list[tuple[str, str]]) -> None:
     """Check filters on the search page, with none saved, and save them."""
-    page.goto(f"{server.url}/_browl/search")
+    page.goto(server.url + search_href(DEFAULT_FILTERS))
     for name, value in choices:
         choose_filter(page, name, value)
     row_button(page, APPLY).click()
@@ -10257,12 +10263,17 @@ def search_href(filters: list[list[str]]) -> str:
     )
 
 
-def expect_applied(page: Page, filters: list[list[str]]) -> None:
-    """Check that the page applies filters, or none: "Filtered", the hidden fields, and the links to the search page."""
-    expect(filtered(page)).to_be_visible(visible=bool(filters))
-    expect(page.locator("#site-search .saved-filter")).to_have_count(len(filters))
+def expect_applied(page: Page, saved: list[list[str]] | None) -> None:
+    """Check that the page applies the saved filters, or with None, the default ones.
+
+    They're in the hidden fields and the links to the search page; "Filtered" shows only for saved ones.
+    """
+    filters = DEFAULT_FILTERS if saved is None else saved
+    expect(filtered(page)).to_be_visible(visible=saved is not None)
     expect(advanced_link(page)).to_have_attribute("href", search_href(filters))
     expect(page.locator("#site-search-filtered")).to_have_attribute("href", search_href(filters))
+    fields = page.locator("#site-search .bar-filter")
+    assert fields.evaluate_all("(all) => all.map((each) => [each.name, each.value])") == filters
 
 
 def expect_row(page: Page, note: str, buttons: list[str], show: bool = False) -> None:
@@ -10310,7 +10321,7 @@ def test_saved_filters_used_from_other_pages(page: Page, searchable: LiveServer)
     search_box(page).press("Escape")
     search_box(page).press("Enter")
     page.wait_for_url(re.compile(r"/_browl/search\?"))
-    assert query_of(page.url) == {"q": ["myo"], "property": [SYNONYM]}
+    assert query_of(page.url) == {"q": ["myo"], "property": [SYNONYM], SUB_VALUES: ["true"]}
     expect(page.locator(".hits .hit")).to_have_count(1)
     expect(synonym_choice(page)).to_be_checked()
     expect(filtered(page)).to_be_hidden()
@@ -10322,19 +10333,24 @@ def test_saved_filters_used_from_other_pages(page: Page, searchable: LiveServer)
     "choices",
     [
         [("type", "class")],
-        [("property", SYNONYM), ("values", "direct")],
+        [("property", SYNONYM), (SUB_VALUES, "false")],
+        [(SUB_VALUES, "false")],
         [("property", LABEL), ("property", SYNONYM), ("type", "class"), ("type", "named_individual")],
         [("deprecated", "false")],
     ],
-    ids=["type", "values", "several", "deprecated"],
+    ids=["type", "direct", "direct-alone", "several", "deprecated"],
 )
 def test_saved_filters_each_kind(page: Page, searchable: LiveServer, choices: list[tuple[str, str]]) -> None:
     """Check that each filter, and several of a kind, are saved as checked, and sent by the suggestions and Enter."""
     save_filters(page, searchable, choices)
-    expected = {name: [value for each, value in choices if each == name] for name, _ in choices}
-    assert {name: [value for each, value in stored_filters(page)["filters"] if each == name] for name in expected} == (
-        expected
-    )
+    expected: dict[str, list[str]] = {}
+    for name, value in [*choices, *([] if (SUB_VALUES, "false") in choices else [(SUB_VALUES, "true")])]:
+        if (name, value) != (SUB_VALUES, "false"):  # off, the switch sends nothing
+            expected.setdefault(name, []).append(value)
+    stored: dict[str, list[str]] = {}
+    for name, value in stored_filters(page)["filters"]:
+        stored.setdefault(name, []).append(value)
+    assert stored == expected
     page.goto(searchable.url + TREE)
     assert query_of(suggest_myo(page)) == {"q": ["myo"], "suggest": ["1"], **expected}
     expect(page.get_by_role("listbox", name="Suggestions")).to_be_visible()  # so Escape closes it, not clears the box
@@ -10353,7 +10369,7 @@ def test_saved_filters_row_follows_choices(page: Page, searchable: LiveServer) -
     saving isn't offered.
     """
     save_filters(page, searchable, [("property", SYNONYM)])
-    page.goto(f"{searchable.url}/_browl/search?q=myo&type=class")
+    page.goto(f"{searchable.url}/_browl/search?q=myo&type=class&{SUB_VALUES}=true")
     expect_row(page, DIFFER, [UPDATE, CLEAR], show=True)
     page.evaluate(
         """window.writes = 0; new MutationObserver(() => window.writes++).observe(
@@ -10363,17 +10379,17 @@ def test_saved_filters_row_follows_choices(page: Page, searchable: LiveServer) -
     expect_row(page, DIFFER, [UPDATE, CLEAR], show=True)
     assert page.evaluate("window.writes") == 0  # a live region, so not rewritten unchanged
     expect(row_button(page, UPDATE)).to_be_disabled()
-    expect(row_button(page, UPDATE)).to_have_attribute("title", "Check a filter first")
+    expect(row_button(page, UPDATE)).to_have_attribute("title", "Choose a filter first")
     synonym_choice(page).check()
     expect_row(page, SAME, [CLEAR])
-    choose_filter(page, "values", "direct")
+    choose_filter(page, SUB_VALUES, "false")
     expect_row(page, DIFFER, [UPDATE, CLEAR], show=True)
-    choose_filter(page, "values", "all")
-    expect_row(page, SAME, [CLEAR])  # `values=all` is the default, not a filter
+    choose_filter(page, SUB_VALUES, "true")
+    expect_row(page, SAME, [CLEAR])
     filter_choice(page, "type", "class").check()
     saved_row(page).get_by_role("link", name="Show").click()
     page.wait_for_url(re.compile(r"/_browl/search\?"))
-    assert query_of(page.url) == {"q": ["myo"], "property": [SYNONYM]}
+    assert query_of(page.url) == {"q": ["myo"], "property": [SYNONYM], SUB_VALUES: ["true"]}
     expect_row(page, SAME, [CLEAR])
     filter_choice(page, "type", "class").check()
     row_button(page, UPDATE).click()
@@ -10385,7 +10401,7 @@ def test_saved_filters_row_follows_choices(page: Page, searchable: LiveServer) -
 def test_saved_filters_row_same_in_any_order(page: Page, searchable: LiveServer) -> None:
     """Check that the row finds the filters checked the same as those saved, whatever their order."""
     store_filters(page, searchable, [*SYNONYM_FILTER, ["type", "class"]])
-    page.goto(f"{searchable.url}/_browl/search?type=class&property={urllib.parse.quote(SYNONYM, safe='')}")
+    page.goto(searchable.url + search_href([["type", "class"], *SYNONYM_FILTER]))
     expect_row(page, SAME, [CLEAR])
 
 
@@ -10427,7 +10443,7 @@ def test_filtered_link_shows_saved_filters(page: Page, searchable: LiveServer) -
     page.goto(searchable.url + TREE)
     filtered(page).click()
     page.wait_for_url(re.compile(r"/_browl/search\?"))
-    assert query_of(page.url) == {"property": [SYNONYM]}
+    assert query_of(page.url) == {"property": [SYNONYM], SUB_VALUES: ["true"]}
     expect(synonym_choice(page)).to_be_checked()
     expect_row(page, SAME, [CLEAR])
 
@@ -10437,18 +10453,18 @@ def test_advanced_search_link_carries_saved_filters(page: Page, searchable: Live
 
     On the search page too, the link carries the saved filters, not the page's.
     """
-    filters = [*SYNONYM_FILTER, ["values", "direct"]]
+    filters = [["property", SYNONYM]]  # with the switch for sub-properties' values off
     store_filters(page, searchable, filters)
     page.goto(searchable.url + TREE)
     advanced_link(page).click()
     page.wait_for_url(re.compile(r"/_browl/search\?"))
-    assert query_of(page.url) == {"property": [SYNONYM], "values": ["direct"]}
+    assert query_of(page.url) == {"property": [SYNONYM]}
     expect(synonym_choice(page)).to_be_checked()
-    expect_chosen(page, "values", "direct")
+    expect_chosen(page, SUB_VALUES, "false")
     filter_choice(page, "type", "class").check()  # the page's, not saved
     expect(advanced_link(page)).to_have_attribute("href", search_href(filters))
     row_button(page, CLEAR).click()
-    expect(advanced_link(page)).to_have_attribute("href", "/_browl/search")
+    expect(advanced_link(page)).to_have_attribute("href", search_href(DEFAULT_FILTERS))
 
 
 def test_filters_used_alone_not_saved(page: Page, searchable: LiveServer) -> None:
@@ -10460,7 +10476,7 @@ def test_filters_used_alone_not_saved(page: Page, searchable: LiveServer) -> Non
     search_box(page).press("Enter")
     page.wait_for_url(re.compile(r"[?&]property="))
     page.goto(searchable.url + TREE)
-    expect_applied(page, [])
+    expect_applied(page, None)
     assert "property" not in query_of(suggest_myo(page))
     expect(page.get_by_role("option")).to_have_count(3)  # Myoblast, the heart, all results
     assert stored_filters(page) is None
@@ -10473,7 +10489,7 @@ def test_saved_filters_not_on_search_page(page: Page, searchable: LiveServer) ->
     expect(page.locator(".hits .hit")).to_have_count(1)  # by its label, not a synonym
     expect(synonym_choice(page)).not_to_be_checked()
     assert "property" not in query_of(suggest_myo(page))
-    expect(page.locator("#site-search .saved-filter")).to_have_count(0)
+    expect(page.locator("#site-search .bar-filter")).to_have_count(0)
 
 
 @pytest.mark.parametrize("checked", [True, False], ids=["checked", "none-checked"])
@@ -10483,7 +10499,7 @@ def test_saved_filters_cleared(page: Page, searchable: LiveServer, checked: bool
     "Clear" hides, so the focus moves to the saving button if it's enabled, else to the first filter.
     """
     store_filters(page, searchable, SYNONYM_FILTER)
-    page.goto(f"{searchable.url}/_browl/search" + ("?type=class" if checked else ""))
+    page.goto(f"{searchable.url}/_browl/search" + f"?{SUB_VALUES}=true" + ("&type=class" if checked else ""))
     row_button(page, CLEAR).focus()
     page.keyboard.press("Enter")
     expect_row(page, NONE, [APPLY])
@@ -10494,7 +10510,7 @@ def test_saved_filters_cleared(page: Page, searchable: LiveServer, checked: bool
         expect(page.locator("input[form='site-search'][name]").first).to_be_focused()
     assert stored_filters(page) is None
     page.goto(searchable.url + TREE)
-    expect_applied(page, [])
+    expect_applied(page, None)
 
 
 def test_saved_filters_follow_changes(page: Page, searchable: LiveServer) -> None:
@@ -10505,11 +10521,11 @@ def test_saved_filters_follow_changes(page: Page, searchable: LiveServer) -> Non
     expect_applied(page, SYNONYM_FILTER)
     assert query_of(suggest_myo(page))["property"] == [SYNONYM]
     row_button(other, CLEAR).click()
-    expect_applied(page, [])
+    expect_applied(page, None)
     row_button(other, APPLY).click()
     expect_applied(page, SYNONYM_FILTER)
     other.evaluate("localStorage.clear()")  # a `storage` event with no key
-    expect_applied(page, [])
+    expect_applied(page, None)
 
 
 def test_saved_filters_follow_back_forward_cache(page: Page, searchable: LiveServer) -> None:
@@ -10519,7 +10535,7 @@ def test_saved_filters_follow_back_forward_cache(page: Page, searchable: LiveSer
     expect_applied(page, SYNONYM_FILTER)
     set_stored(page, None)  # a page gets no storage event of its own
     page.evaluate(PERSISTED)
-    expect_applied(page, [])
+    expect_applied(page, None)
     set_stored(page, json.dumps({"load": page_load(page), "filters": SYNONYM_FILTER}))
     page.evaluate(PERSISTED)
     expect_applied(page, SYNONYM_FILTER)
@@ -10534,9 +10550,9 @@ def test_saved_filters_from_other_load_ignored(page: Page, searchable: LiveServe
     store_filters(page, searchable, SYNONYM_FILTER, load_offset=load_offset)
     page.reload()
     expect_row(page, NONE, [APPLY])
-    expect(advanced_link(page)).to_have_attribute("href", "/_browl/search")
+    expect(advanced_link(page)).to_have_attribute("href", search_href(DEFAULT_FILTERS))
     page.goto(searchable.url + TREE)
-    expect_applied(page, [])
+    expect_applied(page, None)
     assert "property" not in query_of(suggest_myo(page))
     assert stored_filters(page)["filters"] == SYNONYM_FILTER
 
@@ -10549,7 +10565,7 @@ def test_saved_filters_without_load(page: Page, live_server: Callable[[FastAPI],
     stored = json.dumps({"load": 1, "filters": SYNONYM_FILTER})
     set_stored(page, stored)
     page.reload()
-    expect_applied(page, [])
+    expect_applied(page, None)
     assert stored_filters(page) == json.loads(stored)
 
 
@@ -10579,8 +10595,8 @@ def test_saved_filters_invalid_ignored(page: Page, searchable: LiveServer, store
     """Check that saved filters that aren't the search's filters, saved under a load, are ignored."""
     store_text(page, searchable, stored)
     page.goto(searchable.url + TREE)
-    expect_applied(page, [])
-    assert set(query_of(suggest_myo(page))) == {"q", "suggest"}
+    expect_applied(page, None)
+    assert set(query_of(suggest_myo(page))) == {"q", "suggest", SUB_VALUES}
 
 
 def test_saved_filters_storage_blocked(page: Page, searchable: LiveServer) -> None:
@@ -10598,7 +10614,7 @@ def test_saved_filters_storage_blocked(page: Page, searchable: LiveServer) -> No
     synonym_choice(page).uncheck()  # the message lasts until the choices change
     expect_row(page, NONE, [APPLY])
     page.goto(searchable.url + TREE)
-    expect_applied(page, [])
+    expect_applied(page, None)
     assert "property" not in query_of(suggest_myo(page))
     expect(page.get_by_role("option")).to_have_count(3)
     assert errors == []
@@ -10712,26 +10728,29 @@ def test_search_enter_without_option_opens_results(page: Page, searchable: LiveS
     expect(page.get_by_role("option")).to_have_count(3)
     box.press("Enter")
     expect(page).to_have_url(
-        f"{searchable.url}/_browl/search?q=myo&values=direct&values=all&deprecated=any"
+        f"{searchable.url}/_browl/search?q=myo&{SUB_VALUES}=true&deprecated=any"
     )  # with the page's filters
     expect(page.locator(".hits .hit")).to_have_count(2)
 
 
-def test_search_enter_elsewhere_sends_only_query(page: Page, searchable: LiveServer) -> None:
-    """Check that Enter in the box on a page other than the search page sends the query alone, with no filters."""
+@pytest.mark.parametrize("javascript", [True, pytest.param(False, marks=NO_JS)])
+def test_search_enter_elsewhere(page: Page, searchable: LiveServer, javascript: bool) -> None:
+    """Check that Enter in the box on a page other than the search page sends the query with the default filters."""
     page.goto(searchable.url + "/_browl/tree/classes")
     box = search_box(page)
     box.fill("myo")
-    expect(page.get_by_role("option")).to_have_count(3)
+    if javascript:
+        expect(page.get_by_role("option")).to_have_count(3)
     box.press("Enter")
-    expect(page).to_have_url(f"{searchable.url}/_browl/search?q=myo")
+    expect(page).to_have_url(f"{searchable.url}/_browl/search?q=myo&{SUB_VALUES}=true")
+    expect_chosen(page, SUB_VALUES, "true")
 
 
 def test_search_all_results_option(page: Page, searchable: LiveServer) -> None:
     """Check that "All results…" opens the full results page for the query."""
     typed(page, searchable, "he")
     page.get_by_role("option", name="All results…").click()
-    expect(page).to_have_url(f"{searchable.url}/_browl/search?q=he")
+    expect(page).to_have_url(f"{searchable.url}/_browl/search?q=he&{SUB_VALUES}=true")
 
 
 def test_search_only_latest_shown(page: Page, searchable: LiveServer) -> None:
@@ -10753,12 +10772,12 @@ def test_search_only_latest_shown(page: Page, searchable: LiveServer) -> None:
 @NO_JS
 def test_search_without_javascript(page: Page, searchable: LiveServer) -> None:
     """Check that, without JS, submitting the box opens the full results page (U-17)."""
-    page.goto(f"{searchable.url}/_browl/search")
+    page.goto(f"{searchable.url}/_browl/search?{SUB_VALUES}=true")
     box = page.locator("#site-search-box")
     box.fill("myo")
     box.press("Enter")
     # with the page's filters
-    expect(page).to_have_url(f"{searchable.url}/_browl/search?q=myo&values=direct&values=all&deprecated=any")
+    expect(page).to_have_url(f"{searchable.url}/_browl/search?q=myo&{SUB_VALUES}=true&deprecated=any")
     expect(page.locator(".hits .hit")).to_have_count(2)
 
 
@@ -10769,9 +10788,7 @@ def test_search_lists_without_text(page: Page, searchable: LiveServer, javascrip
     filter_choice(page, "type", "object_property").check()
     choose_filter(page, "deprecated", "false")
     page.get_by_role("button", name="Search", exact=True).click()
-    expect(page).to_have_url(
-        f"{searchable.url}/_browl/search?q=&type=object_property&values=direct&values=all&deprecated=false"
-    )
+    expect(page).to_have_url(f"{searchable.url}/_browl/search?q=&type=object_property&deprecated=false")
     expect(page.locator(".hits .hit")).to_have_text(["has part"])
     expect(filter_choice(page, "deprecated", "false")).to_be_checked()
 
@@ -10989,7 +11006,7 @@ def test_advanced_search_link(page: Page, searchable: LiveServer) -> None:
         link = page.locator(".site-bar").get_by_role("link", name="Advanced search")
         expect(link).to_be_visible()
         link.click()
-        expect(page).to_have_url(f"{searchable.url}/_browl/search")
+        expect(page).to_have_url(searchable.url + search_href(DEFAULT_FILTERS))
         expect(page.get_by_role("heading", name="Search")).to_be_visible()
 
 
@@ -12296,7 +12313,7 @@ def open_search(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: 
 @scans("search page, entities listed")
 def open_listed(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open the search page with filters but no text, which lists entities, with a note on the filters not applied."""
-    page.goto(f"{serve_search(serve).url}/_browl/search?type=class&values=direct&deprecated=false")
+    page.goto(f"{serve_search(serve).url}/_browl/search?type=class&deprecated=false")
     expect(page.get_by_role("navigation", name="Result pages")).to_be_visible()
     expect(page.get_by_text("aren't applied")).to_be_visible()
 

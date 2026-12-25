@@ -1,13 +1,12 @@
 """The JSON API (U-42; DESIGN.md §2.13, JSON API): routes under `/{RESERVED_PREFIX}/api/v1/`.
 
-Each read-only route returns, as JSON, the data an HTML page shows, from the functions that page uses, but for the
-entity lists (`browl.entity_lists`), which no page shows. `info`, `ontology` and the docs are public; the rest need an
-API token, or the session of a user or admin (`browl.api_tokens.require_api_access`), and `caches`, `users` and
-`users/tokens` an admin's (`require_admin_access`). An entity is named by its IRI in the query string. Errors are JSON,
-`{"detail": …}`: an unknown IRI is 404, a bad parameter 400 (`validation_error`), an unexpected error 500
-(`server_error`). While no ontology is ready, the site gate answers every route but `info`, the docs and `users` with
-503 (`browl.pages.unavailable_json`). Responses carry `Access-Control-Allow-Origin: *`, without credentials (`ApiCors`),
-unless `AUTH_DISABLED`, when the API needs no token.
+Each read-only route returns, as JSON, the data an HTML page shows, from the functions that page uses. `info`,
+`ontology` and the docs are public; the rest need an API token, or the session of a user or admin
+(`browl.api_tokens.require_api_access`), and `caches`, `users` and `users/tokens` an admin's (`require_admin_access`).
+An entity is named by its IRI in the query string. Errors are JSON, `{"detail": …}`: an unknown IRI is 404, a bad
+parameter 400 (`validation_error`), an unexpected error 500 (`server_error`). While no ontology is ready, the site gate
+answers every route but `info`, the docs and `users` with 503 (`browl.pages.unavailable_json`). Responses carry
+`Access-Control-Allow-Origin: *`, without credentials (`ApiCors`), unless `AUTH_DISABLED`, when the API needs no token.
 """
 
 import asyncio

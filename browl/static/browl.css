@@ -585,13 +585,14 @@ code {
   align-items: center;
 }
 
-/* A segmented control: the theme switch, three small icons in a pill, the chosen one raised on the card's surface, and
-   those whose options are words, chosen by their radios (`.segmented-words`): a tree page's scale for its bars, and the
-   search page's filter by deprecation, which needs no script, so is always shown.
-   Each is a radio, hidden but for its icon; its label takes the focus ring. Shown once `static/theme.js` has marked
-   `<html>` (`data-js`), before the page is first drawn, so it doesn't shift the bar as it appears; its negative margin
-   keeps it within the sign-in link's line, so the bar is as tall as without it. The chosen icon follows `data-theme`,
-   set with the theme, rather than its radio, which is checked only once the switch is parsed. */
+/* A segmented control: small options in a pill, the chosen one raised on the card's surface. Each is a hidden radio,
+   whose label shows an icon or a word, and takes the focus ring. It's shown once `static/theme.js` has marked `<html>`
+   (`data-js`), before the page is first drawn, as most need a script; the search page's doesn't, so is always shown.
+   - The theme switch, of icons, in the bar: its negative margin keeps it within the sign-in link's line, so the bar is
+     as tall as without it. The chosen icon follows `data-theme`, set with the theme, rather than its radio, which is
+     checked only once the switch is parsed.
+   - Those of words (`.segmented-words`), whose chosen one follows its radio: a tree page's scale for its bars, and the
+     search page's filter by deprecation. */
 .segmented {
   display: none;
   margin: calc(-1 * var(--hairline)) 0;
