@@ -35,8 +35,6 @@ comments:
       finished_at: When it reached ready or failed; NULL while it runs.
       failed_stage: The stage it failed in; NULL unless it failed.
       reason: Why it failed, cut to MAX_REASON_CHARS; NULL unless it failed.
-      ready_generation: >-
-        The generation of the latest job that reached ready, this one or an earlier one; NULL if none has.
       reasoner: The reasoner the admin chose (browl.enums.Reasoner); 'none' skips the reasoning stage.
       upload_name: The uploaded file's name, as the admin's browser gave it; NULL if none.
       upload_syntax: The file's syntax, e.g. 'RDF/XML'.
@@ -66,12 +64,43 @@ comments:
       sha256: >-
         The SHA-256 of each file the job kept to download (P-61), in hex, as a JSON object keyed by the file's name in
         the generation's directory, a gzipped upload's decompressed content under its name without '.gz'; '{}' until
-        the upload is stored. A served load that lacks one, as one stored before they were recorded, gets it at
-        startup (DESIGN.md 2.4, Downloads).
+        the upload is stored.
       single_gzip_member: >-
         1 if the upload is gzipped as one gzip member with no padding after it, which HTTP clients decode whole, so its
         download may be sent as stored with Content-Encoding: gzip (P-61); else 0, as until it's recorded, with the
         upload's SHA-256.
+      stop_serving: >-
+        1 if the admin let the site stop serving the current ontology during this load, to make room (P-86): it's then
+        deleted as the loading stage starts; else 0.
+      last_generation: >-
+        The highest generation number a job has had; higher than generation while the latest job is a rebuild of the
+        served load after a later one failed.
+  - table: served
+    tableComment: >-
+      The load whose ontology the site serves (P-86; browl.jobs.ServedLoad), at most one row, kept apart from the
+      latest job's: it's replaced as a load becomes ready, and deleted as one that may stop the serving starts its
+      loading stage. No row if there's none to serve. Times are ISO 8601 with a time zone.
+    columnComments:
+      id: Always 1, so the table has at most one row.
+      generation: The load's generation number.
+      started_at: When its job started.
+      ready_at: When it was ready, or its rebuild after a restart was.
+      usable: >-
+        1 if its derived database is current; 0 from the start of its rebuild after a restart until that succeeds, when
+        the site can't serve it.
+      reasoner: The reasoner the admin chose, as in job.
+      upload_name: The uploaded file's name, as in job.
+      upload_syntax: The file's syntax, as in job.
+      upload_bytes: The file's size; NULL if it had none.
+      imports: The ontology's imports, as in job.
+      triples: How many triples the store's default graph holds, as in job.
+      prefixes: The prefixes the ontology file declares, as in job.
+      stage_seconds: How long each of its stages took, as in job.
+      declared_annotation_properties: The IRIs declared annotation properties, as in job.
+      sha256: >-
+        The SHA-256 of each file it kept to download, as in job. One that's lacking, as in a load stored before they
+        were recorded, is added at startup (DESIGN.md 2.4, Downloads).
+      single_gzip_member: Whether the upload is gzipped as one gzip member, as in job.
   - table: account
     tableComment: >-
       Users added in the UI (DESIGN.md 2.11), admins or not: a signed-in user whose verified email is here has its role,

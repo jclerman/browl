@@ -78,7 +78,7 @@ from browl.fuseki import (
     SelectResult,
 )
 from browl.imports import OWL_IMPORTS
-from browl.jobs import MIGRATIONS, STATE_DB, JobContext, StageFunction
+from browl.jobs import MIGRATIONS, STATE_DB, JobContext, JobState, ServedLoad, StageFunction
 from browl.jobtypes import ImportResult
 from browl.loading import dataset_name
 from browl.names import curie_prefixes, name_property_iris
@@ -283,6 +283,18 @@ def tokens_of(store: TokenStore, owner: str | None) -> list[ApiToken]:
 def service_tokens(store: TokenStore) -> list[ApiToken]:
     """Return the service tokens, whoever issued them, newest first."""
     return tokens_of(store, None)
+
+
+def served_load(generation: int = 1, usable: bool = True) -> ServedLoad:
+    """Return the record of a load that's served, started and ready long ago."""
+    then = datetime(2026, 1, 1, tzinfo=UTC)
+    return ServedLoad(generation, then, then, usable)
+
+
+def with_served(state: JobState, **changes: Any) -> JobState:
+    """Return the job state with fields of its served load's record changed."""
+    assert state.served is not None
+    return dataclasses.replace(state, served=dataclasses.replace(state.served, **changes))
 
 
 def state_at_version(data_dir: Path, version: int, script: str = "") -> Path:

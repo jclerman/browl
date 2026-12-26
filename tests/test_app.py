@@ -26,7 +26,7 @@ from browl.rdf import IRI
 from browl.render import RenderPool
 from browl.swagger_ui import SWAGGER_UI_URL
 from browl.usage_tables import UsageTables
-from tests.helpers import AUTH_ON, TestClient, derived_stage, make_app, make_settings
+from tests.helpers import AUTH_ON, TestClient, derived_stage, make_app, make_settings, served_load
 
 UNREACHABLE = "http://127.0.0.1:1"  # nothing listens on port 1, so connections are refused at once
 
@@ -272,7 +272,7 @@ def test_startup_opens_job_database(data_dir: Path) -> None:
 
 
 def test_usage_table_waits_for_running_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that startup starts no usage table build while a job or a rebuild runs, whose end starts it."""
+    """Check that startup starts no usage table build during a rebuild, whose end starts it, but does during a load."""
     started: list[int] = []
 
     class Tables(UsageTables):
@@ -282,13 +282,16 @@ def test_usage_table_waits_for_running_job(tmp_path: Path, monkeypatch: pytest.M
     tables = Tables(tmp_path, FusekiClient(httpx2.AsyncClient()), {})
 
     monkeypatch.setattr(browl.app.derived, "is_current", lambda *args: True)
-    running = JobState(generation=2, stage=JobStage.LOADING, started_at=datetime.now(UTC), ready_generation=1)
+    running = JobState(1, JobStage.PRE_CACHING, datetime.now(UTC), served=served_load(1, usable=False))
     asyncio.run(_start_usage_table(tables, running, make_settings(), {}))
     assert started == []
     now = datetime.now(UTC)
-    idle = JobState(generation=1, stage=JobStage.READY, started_at=now, finished_at=now, ready_generation=1)
+    idle = JobState(generation=1, stage=JobStage.READY, started_at=now, finished_at=now, served=served_load())
     asyncio.run(_start_usage_table(tables, idle, make_settings(), {}))
     assert started == [1]
+    loading = JobState(generation=2, stage=JobStage.LOADING, started_at=now, served=served_load())
+    asyncio.run(_start_usage_table(tables, loading, make_settings(), {}))
+    assert started == [1, 1]
 
 
 def test_usage_table_start_failure(

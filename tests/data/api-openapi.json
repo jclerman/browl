@@ -1717,7 +1717,7 @@
                 "type": "null"
               }
             ],
-            "description": "The SHA-256 of its plain form, in hex, as `shasum -a 256` gives it: of the file as `href` sends it, decompressed if `gzipped`, and after undoing any `Content-Encoding`. None if it isn't known: for a moment as another load starts, or while the server records an older load's hashes at startup, or if the file couldn't be read then.",
+            "description": "The SHA-256 of its plain form, in hex, as `shasum -a 256` gives it: of the file as `href` sends it, decompressed if `gzipped`, and after undoing any `Content-Encoding`. None if it isn't known: for a moment while the server records an older load's hashes at startup, or if the file couldn't be read then.",
             "title": "Sha256"
           },
           "size": {

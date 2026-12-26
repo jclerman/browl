@@ -16,6 +16,14 @@
       · {% if job.running %}running for{% elif outcome == "failed" %}failed after{% else %}took{% endif %} {{ elapsed }}</span>
   </p>
   {{ stepper(steps) }}
+  {# What the site serves, if it isn't this load. #}
+  {% if job.site != "available" %}
+  <p class="served-load">The site serves no ontology{% if job.running %} until this load is ready{% endif %}.</p>
+  {% elif job.served.generation != job.generation %}
+  <p class="served-load">The site{{ " still" if job.failed_stage is not none }} serves load {{ job.served.generation }}
+    {%- if job.served.upload_name is not none %} (<code>{{ job.served.upload_name }}</code>){% endif %}
+    {%- if job.running %} until this load {{ "starts storing its triples" if job.stop_serving else "is ready" }}{% endif %}.</p>
+  {% endif %}
   <div class="step-details">
     {% if activity is not none %}{{ activity_panel(activity, "step-panel-current") }}{% endif %}
     {% for step in steps if step.state == "failed" %}

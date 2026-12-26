@@ -56,7 +56,7 @@
       sending = false;
     }
 
-    const data = new FormData(form); // in the form's order: the reasoner before the file, as the server needs
+    const data = new FormData(form); // in the form's order: the file last, as the server needs
     const request = new XMLHttpRequest();
     request.open("POST", form.action);
     // The body's size is a little more than the file's, so this counts the file's share of what's been sent.

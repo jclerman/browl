@@ -261,7 +261,7 @@ def test_upload_despite_leftovers(
     finish(client, app)
     assert app.state.jobs.state.stage is JobStage.READY
     assert leftover.is_dir()
-    assert f"Couldn't remove all of {leftover}; the next upload tries again" in caplog.messages
+    assert f"Couldn't remove all of {leftover}; the next load tries again" in caplog.messages
     monkeypatch.setattr(browl.upload, "remove_entry", remove)
     post(client)
     finish(client, app)
@@ -360,27 +360,6 @@ def test_upload_large(client: TestClient, app: FastAPI, data_dir: Path, monkeypa
     assert post(client, content=content).status_code == 303
     finish(client, app)
     assert upload_path(data_dir, 1, ".ttl").read_bytes() == content
-
-
-def record_clears(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> list[tuple[bool, int, bool]]:
-    """Record each page cache clear: whether it's the app's, the job's generation, and whether its file was opened."""
-    cleared: list[tuple[bool, int, bool]] = []
-
-    def clear(cleared_app: FastAPI) -> None:
-        generation = app.state.jobs.state.generation
-        opened = upload_path(app.state.settings.data_dir, generation, ".ttl").exists()
-        cleared.append((cleared_app is app, generation, opened))
-
-    monkeypatch.setattr(browl.upload, "clear_page_cache", clear)
-    return cleared
-
-
-def test_upload_clears_page_cache(client: TestClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that an upload clears the page cache as soon as its job has started, before its file is stored."""
-    cleared = record_clears(app, monkeypatch)
-    post(client)
-    finish(client, app)
-    assert cleared == [(True, 1, False)]
 
 
 @pytest.mark.parametrize(
@@ -508,14 +487,11 @@ def test_refused_request(client: TestClient, app: FastAPI, headers: dict[str, st
         ),
     ],
 )
-def test_failed_after_claim(
-    client: TestClient, app: FastAPI, data_dir: Path, monkeypatch: pytest.MonkeyPatch, body: bytes, reason: str
-) -> None:
+def test_failed_after_claim(client: TestClient, app: FastAPI, data_dir: Path, body: bytes, reason: str) -> None:
     """Check that a form found invalid once its job is claimed fails the job in the uploading stage (A-6).
 
-    The page cache was still cleared, and the partial file is removed.
+    The partial file is removed.
     """
-    cleared = record_clears(app, monkeypatch)
     response = client.post(UPLOAD, content=FILE_START + body, headers={"Content-Type": FORM})
     assert response.status_code == 400
     assert escape(reason) in response.text
@@ -527,7 +503,6 @@ def test_failed_after_claim(
     assert (state.upload_name, state.upload_syntax) == ("o.ttl", "Turtle")
     assert state.upload_bytes == len(LONG)
     assert "received before the failure" in response.text
-    assert cleared == [(True, 1, False)]
 
 
 def with_name(member: bytes, name_bytes: int) -> bytes:

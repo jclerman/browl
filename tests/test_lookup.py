@@ -5,7 +5,6 @@ import html.parser
 import sqlite3
 import urllib.parse
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -22,7 +21,7 @@ from browl.pager import PageNotFoundError
 from browl.pages import MAX_NAME_CHARS, NO_LINK, OntologyLink, PageFrame
 from browl.static import STATIC_DIR
 from browl.usage_tab import UsageTab
-from tests.helpers import TestClient, app_request, derived_stage, iso, make_app, static_href
+from tests.helpers import TestClient, app_request, derived_stage, iso, make_app, served_load, static_href
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
@@ -997,7 +996,7 @@ def test_disambiguation_long_name(app: FastAPI) -> None:
 def test_frame_link_read_again_after_rebuild() -> None:
     """Check that a link that couldn't be read during a rebuild is read again once it ends, without waiting (#153)."""
     started = datetime.now(UTC)
-    job = JobState(1, JobStage.PRE_CACHING, started, ready_generation=1)
+    job = JobState(1, JobStage.PRE_CACHING, started, served=served_load(1, usable=False))
     reads: list[int] = []
 
     class Jobs:
@@ -1016,5 +1015,5 @@ def test_frame_link_read_again_after_rebuild() -> None:
     assert asyncio.run(frame.ontology_link(request)) == NO_LINK
     assert asyncio.run(frame.ontology_link(request)) == NO_LINK
     assert reads == [1]  # the failure is cached while the rebuild runs
-    job = replace(job, stage=JobStage.READY, finished_at=datetime.now(UTC))
+    job = job.ready(datetime.now(UTC))
     assert asyncio.run(frame.ontology_link(request)) == OntologyLink("Onto", "/onto")

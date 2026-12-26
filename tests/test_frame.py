@@ -22,7 +22,7 @@ import browl.pages
 import browl.static
 from browl.auth import SESSION_COOKIE
 from browl.derived import NotCurrentError
-from browl.enums import EntityType, JobStage
+from browl.enums import EntityType, JobStage, Reasoner
 from browl.jobs import JobContext
 from browl.pages import CONTENT_SECURITY_POLICY, MAX_NAME_CHARS, PROJECT_URL, SECURITY_HEADERS, TREES, templates
 from browl.static import IMMUTABLE, REVALIDATE, STATIC_DIR, VERSION_CHARS, VERSION_PARAM, file_version
@@ -45,6 +45,7 @@ from tests.helpers import (
     significant,
     static_href,
     stylesheet,
+    until_sync,
 )
 
 pytestmark = pytest.mark.usefixtures("data_dir")
@@ -238,7 +239,10 @@ def test_search_form_load(app: FastAPI) -> None:
 
 @pytest.mark.parametrize("loaded", [False, True])
 def test_frame_on_unavailable_pages(app: FastAPI, loaded: bool) -> None:
-    """Check that "not available" has the frame and policy, without the ontology; "loading" keeps the served one's."""
+    """Check that "not available" and "loading", the current ontology taken down, have the frame and policy.
+
+    Neither has the ontology's name.
+    """
 
     async def stall(context: JobContext) -> None:
         await asyncio.Event().wait()
@@ -247,14 +251,15 @@ def test_frame_on_unavailable_pages(app: FastAPI, loaded: bool) -> None:
         if loaded:
             run(client, app)
             app.state.jobs.register(JobStage.LOADING, stall)
-            client.call(app.state.jobs.start)
+            client.call(app.state.jobs.start, Reasoner.NONE, True)
+            until_sync(lambda: app.state.jobs.state.stage is JobStage.LOADING, "the ontology to be taken down")
         response = client.get("/onto")
         assert response.status_code == 503
         assert ("Retry-After" in response.headers) is loaded
         assert response.headers["Content-Security-Policy"] == CONTENT_SECURITY_POLICY
         page = Frame(response.text)
         assert page.nav[-len(TREE_LINKS) - 4 :] == [*SEARCH_LINKS, *TREE_LINKS, ADMIN_LINK, CREDIT]
-        assert ("The <Onto>" in page.nav_text) is loaded
+        assert "The <Onto>" not in page.nav_text
 
 
 @pytest.mark.parametrize("auth_disabled", [True, False])

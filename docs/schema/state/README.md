@@ -9,12 +9,13 @@ browl keeps this SQLite file, `DATA_DIR/state.sqlite3`, for the load job's state
 
 ## Tables
 
-| Name                      | Columns | Comment                                                                                                                                                                                                                                                              | Type  |
-| ------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| [job](job.md)             | 23      | The latest load job (browl.jobs.JobState), at most one row: each job replaces the previous one's. Times are ISO 8601 with a time zone.                                                                                                                               | table |
-| [sign_out](sign_out.md)   | 2       | When each account last signed out (DESIGN.md 2.11), whatever its role: a session for that email that started at or before then is refused, so signing out ends the account's sessions on every device.                                                               | table |
-| [account](account.md)     | 5       | Users added in the UI (DESIGN.md 2.11), admins or not: a signed-in user whose verified email is here has its role, unless it's in SEED_ADMINS, which makes it an admin's. It's managed on the users page.                                                            | table |
-| [api_token](api_token.md) | 8       | The JSON API's tokens (DESIGN.md 2.11, P-33, P-72, P-73), managed on the API tokens page: a request's token is valid while its row is here and its owner has a role, or it's a service token, which has no owner. Only each token's digest is kept, never the token. | table |
+| Name                      | Columns | Comment                                                                                                                                                                                                                                                                                                       | Type  |
+| ------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| [job](job.md)             | 24      | The latest load job (browl.jobs.JobState), at most one row: each job replaces the previous one's. Times are ISO 8601 with a time zone.                                                                                                                                                                        | table |
+| [sign_out](sign_out.md)   | 2       | When each account last signed out (DESIGN.md 2.11), whatever its role: a session for that email that started at or before then is refused, so signing out ends the account's sessions on every device.                                                                                                        | table |
+| [account](account.md)     | 5       | Users added in the UI (DESIGN.md 2.11), admins or not: a signed-in user whose verified email is here has its role, unless it's in SEED_ADMINS, which makes it an admin's. It's managed on the users page.                                                                                                     | table |
+| [api_token](api_token.md) | 8       | The JSON API's tokens (DESIGN.md 2.11, P-33, P-72, P-73), managed on the API tokens page: a request's token is valid while its row is here and its owner has a role, or it's a service token, which has no owner. Only each token's digest is kept, never the token.                                          | table |
+| [served](served.md)       | 16      | The load whose ontology the site serves (P-86; browl.jobs.ServedLoad), at most one row, kept apart from the latest job's: it's replaced as a load becomes ready, and deleted as one that may stop the serving starts its loading stage. No row if there's none to serve. Times are ISO 8601 with a time zone. | table |
 
 ## Relations
 
@@ -30,7 +31,6 @@ erDiagram
   TEXT finished_at
   TEXT failed_stage
   TEXT reason
-  INTEGER ready_generation
   TEXT reasoner
   TEXT upload_name
   TEXT upload_syntax
@@ -46,6 +46,8 @@ erDiagram
   TEXT declared_annotation_properties
   TEXT sha256
   INTEGER single_gzip_member
+  INTEGER stop_serving
+  INTEGER last_generation
 }
 "sign_out" {
   TEXT email PK
@@ -67,6 +69,24 @@ erDiagram
   TEXT label
   TEXT created_at
   TEXT last_used_at
+}
+"served" {
+  INTEGER id
+  INTEGER generation
+  TEXT started_at
+  TEXT ready_at
+  INTEGER usable
+  TEXT reasoner
+  TEXT upload_name
+  TEXT upload_syntax
+  INTEGER upload_bytes
+  TEXT imports
+  INTEGER triples
+  TEXT prefixes
+  TEXT stage_seconds
+  TEXT declared_annotation_properties
+  TEXT sha256
+  INTEGER single_gzip_member
 }
 ```
 

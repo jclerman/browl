@@ -10,12 +10,12 @@ import json
 import logging
 import sqlite3
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from contextlib import asynccontextmanager, closing, suppress
-from dataclasses import dataclass, field, replace
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
+from contextlib import asynccontextmanager, closing, contextmanager, suppress
+from dataclasses import dataclass, field, fields, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import IO, Self
+from typing import IO, Any, Self
 
 import httpx2
 
@@ -210,18 +210,43 @@ MIGRATIONS: list[str] = [
     CREATE UNIQUE INDEX api_token_owner_label ON api_token (owner, label);
     CREATE UNIQUE INDEX api_token_service_label ON api_token (label) WHERE owner IS NULL;
     """,
+    # Version 14 (P-86): the served load's record, apart from the latest job's, which a new job replaces; whether the
+    # admin let the job stop the serving of the load before it; and the highest generation used, as a rebuild of the
+    # served load may follow a failed newer one. Where the latest job wasn't the ready load's, that load's record is
+    # lost, so nothing is served, as the release before did after a failed load; an upload is needed.
+    """
+    CREATE TABLE served (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        generation INTEGER NOT NULL,
+        started_at TEXT NOT NULL,
+        ready_at TEXT NOT NULL,
+        usable INTEGER NOT NULL,
+        reasoner TEXT NOT NULL,
+        upload_name TEXT,
+        upload_syntax TEXT,
+        upload_bytes INTEGER,
+        imports TEXT NOT NULL,
+        triples INTEGER,
+        prefixes TEXT NOT NULL,
+        stage_seconds TEXT NOT NULL,
+        declared_annotation_properties TEXT,
+        sha256 TEXT NOT NULL,
+        single_gzip_member INTEGER NOT NULL
+    );
+    INSERT INTO served
+        SELECT
+            1, generation, started_at, coalesce(finished_at, started_at),
+            finished_at IS NOT NULL AND failed_stage IS NULL,
+            reasoner, upload_name, upload_syntax, upload_bytes, imports, triples, prefixes, stage_seconds,
+            declared_annotation_properties, sha256, single_gzip_member
+        FROM job WHERE generation = ready_generation;
+    ALTER TABLE job DROP COLUMN ready_generation;
+    ALTER TABLE job ADD COLUMN stop_serving INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE job ADD COLUMN last_generation INTEGER;
+    UPDATE job SET last_generation = generation;
+    """,
 ]
 """The persistent database's schema migrations: entry n migrates from version n to n + 1."""
-
-_COLUMNS = (
-    "generation, stage, started_at, finished_at, failed_stage, reason, ready_generation, reasoner,"
-    " upload_name, upload_syntax, upload_bytes, imports, triples, prefixes, stage_started_at, stage_seconds, detail,"
-    " fraction, detail_iri, declared_annotation_properties, sha256, single_gzip_member"
-)
-"""The job table's columns but its id, in `JobState`'s order."""
-
-_PLACEHOLDERS = ", ".join("?" for _ in _COLUMNS.split(","))
-"""A `?` for each of `_COLUMNS`."""
 
 
 def _imports_json(imports: tuple[ImportResult, ...]) -> str:
@@ -237,8 +262,44 @@ BACKGROUND_STAGES = (JobStage.IMPORTS, JobStage.REASONING, JobStage.LOADING, Job
 
 
 @dataclass(frozen=True)
+class ServedLoad:
+    """The record of the load whose ontology the site serves, kept apart from the latest job's (`JobState.served`).
+
+    Attributes not described here are the load's `JobState`'s.
+
+    Attributes:
+        generation: The load's generation number.
+        started_at: When its job started.
+        ready_at: When it was ready, or its rebuild after a restart was.
+        usable: Whether its derived database is current; False from the start of its rebuild (`JobRunner.rebuild`)
+            until that succeeds, when the site can't serve it.
+    """
+
+    generation: int
+    started_at: datetime
+    ready_at: datetime
+    usable: bool = True
+    reasoner: Reasoner = Reasoner.NONE
+    upload_name: str | None = None
+    upload_syntax: str | None = None
+    upload_bytes: int | None = None
+    imports: tuple[ImportResult, ...] = ()
+    triples: int | None = None
+    prefixes: Mapping[str, str] = field(default_factory=dict)
+    stage_seconds: Mapping[JobStage, float] = field(default_factory=dict)
+    declared_annotation_properties: frozenset[str] | None = None
+    sha256: Mapping[str, str] = field(default_factory=dict)
+    single_gzip_member: bool = False
+
+    @property
+    def version(self) -> tuple[int, datetime]:
+        """Return what tells what's served from what was before: it changes with each load, and with a rebuild."""
+        return self.generation, self.ready_at
+
+
+@dataclass(frozen=True)
 class JobState:
-    """The state of the latest load job, and the latest generation that was loaded.
+    """The state of the latest load job, and the load that's served.
 
     Attributes:
         generation: The latest job's generation number; None if no job has run.
@@ -247,7 +308,6 @@ class JobState:
         finished_at: When it finished, reaching ready or failing; None while it runs.
         failed_stage: The stage it failed in; None unless it failed.
         reason: Why it failed.
-        ready_generation: The generation of the latest job that reached ready; None if none has.
         reasoner: The reasoner chosen for the latest job.
         upload_name: The name of the file uploaded for it, as the admin's browser gave it; None if it had none.
         upload_syntax: The file's syntax, e.g. "RDF/XML".
@@ -264,9 +324,12 @@ class JobState:
         declared_annotation_properties: The IRIs the upload and its imports declare annotation properties, as
             uploaded, once the imports stage has listed them (`JobContext.declared_annotation_properties`).
         sha256: The SHA-256 of each file it kept to download, by name (`JobContext.sha256`); empty until recorded.
-            Startup records a served load's, if it was stored before they were (`_recover`).
         single_gzip_member: Whether the upload is gzipped as one member (`JobContext.single_gzip_member`); False until
             recorded, as with `sha256`.
+        stop_serving: Whether the admin let the site stop serving the current ontology during this load, to make room:
+            it's then retired as the loading stage starts (`JobRunner._run`).
+        last_generation: The highest generation a job has had; None in a state no job has started from.
+        served: The load that's served, whatever became of the latest job; None if none is.
     """
 
     generation: int | None = None
@@ -275,7 +338,6 @@ class JobState:
     finished_at: datetime | None = None
     failed_stage: JobStage | None = None
     reason: str | None = None
-    ready_generation: int | None = None
     reasoner: Reasoner = Reasoner.NONE
     upload_name: str | None = None
     upload_syntax: str | None = None
@@ -291,6 +353,28 @@ class JobState:
     declared_annotation_properties: frozenset[str] | None = None
     sha256: Mapping[str, str] = field(default_factory=dict)
     single_gzip_member: bool = False
+    stop_serving: bool = False
+    last_generation: int | None = None
+    served: ServedLoad | None = None
+
+    @property
+    def ready_generation(self) -> int | None:
+        """Return the served load's generation; None if none is served."""
+        return None if self.served is None else self.served.generation
+
+    @property
+    def next_generation(self) -> int:
+        """Return the next job's generation number, which no job has had."""
+        return max(self.generation or 0, self.last_generation or 0) + 1
+
+    @property
+    def kept_generations(self) -> frozenset[int]:
+        """Return the generations whose stores, files and derived data are needed: the served one, and a running job's.
+
+        Whatever else is on the volumes can be deleted, by whoever holds the job lock.
+        """
+        needed = {self.ready_generation, self.generation if self.running else None}
+        return frozenset(generation for generation in needed if generation is not None)
 
     @property
     def dropped_imports(self) -> list[ImportResult]:
@@ -304,17 +388,15 @@ class JobState:
 
     @property
     def site(self) -> SiteState:
-        """Return what the site serves."""
-        if self.running:
-            return SiteState.LOADING
-        if self.failed_stage is not None or self.ready_generation is None:
-            return SiteState.NOT_AVAILABLE
-        return SiteState.AVAILABLE
+        """Return what the site serves: the served load whenever it's usable, whatever the latest job does."""
+        if self.served is not None and self.served.usable:
+            return SiteState.AVAILABLE
+        return SiteState.LOADING if self.running else SiteState.NOT_AVAILABLE
 
     def failed(self, reason: str) -> Self:
         """Return this state with the running job failed in its current stage.
 
-        A rebuild's reason (`JobRunner.rebuild`, a job running under the ready generation) starts with `REBUILDING`,
+        A rebuild's reason (`JobRunner.rebuild`, a job running under the served generation) starts with `REBUILDING`,
         however it failed. A reason longer than `MAX_REASON_CHARS` is cut short.
         """
         if self.generation is not None and self.generation == self.ready_generation:
@@ -328,18 +410,98 @@ class JobState:
         """Return this state with the job moved on to a stage, recording how long the one it leaves took."""
         return replace(self._timed(now), stage=stage, stage_started_at=now)
 
+    def ready(self, now: datetime) -> Self:
+        """Return this state with the job ready, and its load served in place of any other."""
+        ended = replace(self.entering(JobStage.READY, now), finished_at=now, failed_stage=None, reason=None)
+        return replace(ended, served=ServedLoad(ready_at=now, **_shared(ended)))
+
+    def rebuilding(self, now: datetime) -> "JobState":
+        """Return the state of a job that rebuilds the served load's derived data, which can't be served meanwhile."""
+        assert self.served is not None
+        return JobState(
+            stage=JobStage.PRE_CACHING,
+            stage_started_at=now,
+            last_generation=self.next_generation - 1,
+            served=replace(self.served, usable=False),
+            **_shared(self.served),
+        )
+
     def _timed(self, now: datetime) -> Self:
         """Return this state with the current stage's time recorded, and its progress cleared.
 
-        A stage's time ends when the job did, if it has: a restart records ready a job that failed in pre-caching
-        (`_restart_state`). Ready's time isn't recorded: it has no work to time, and a rebuild after a restart
-        (`JobRunner.rebuild`) moves an ended job on from it, which mustn't count the time it sat ready.
+        A stage's time ends when the job did, if it has: a restart records ready a rebuild that failed after its file
+        was in place (`_restart_state`). Ready's time isn't recorded: it has no work to time.
         """
         seconds = dict(self.stage_seconds)
         if self.stage not in (None, JobStage.READY) and self.stage_started_at is not None:
             end = now if self.finished_at is None else min(now, self.finished_at)
             seconds[self.stage] = max(0.0, (end - self.stage_started_at).total_seconds())
         return replace(self, stage_seconds=seconds, detail=None, fraction=None, detail_iri=None)
+
+
+_SHARED = tuple({each.name for each in fields(ServedLoad)} & {each.name for each in fields(JobState)})
+"""The names of the fields a served load's record and its job's state share."""
+
+
+def _shared(record: JobState | ServedLoad) -> dict[str, Any]:
+    """Return the fields that a job's state and its served load's record share, to make one from the other."""
+    return {name: getattr(record, name) for name in _SHARED}
+
+
+_AS_IS: tuple[Callable[[Any], Any], Callable[[Any], Any]] = (lambda value: value, lambda value: value)
+_TIME = (datetime.isoformat, datetime.fromisoformat)
+_FLAG = (int, bool)
+_JSON = (json.dumps, json.loads)
+_CODECS: dict[str, tuple[Callable[[Any], Any], Callable[[Any], Any]]] = {
+    "stage": (str, JobStage),
+    "started_at": _TIME,
+    "finished_at": _TIME,
+    "failed_stage": (str, JobStage),
+    "reasoner": (str, Reasoner),
+    "imports": (_imports_json, _imports_from_json),
+    "prefixes": _JSON,
+    "stage_started_at": _TIME,
+    "stage_seconds": (json.dumps, lambda text: {JobStage(stage): time for stage, time in json.loads(text).items()}),
+    "declared_annotation_properties": (lambda iris: json.dumps(sorted(iris)), lambda text: frozenset(json.loads(text))),
+    "sha256": _JSON,
+    "single_gzip_member": _FLAG,
+    "stop_serving": _FLAG,
+    "ready_at": _TIME,
+    "usable": _FLAG,
+}
+"""How a field of `JobState` or `ServedLoad` is stored in the column of its name, and read back, unless it's None; as
+it is if it isn't here."""
+
+_JOB_COLUMNS = tuple(each.name for each in fields(JobState) if each.name != "served")
+"""The `job` table's columns but its id, `JobState`'s fields: the served load has a table of its own."""
+
+_SERVED_COLUMNS = tuple(each.name for each in fields(ServedLoad))
+"""The `served` table's columns but its id, `ServedLoad`'s fields."""
+
+
+def _read_row(connection: sqlite3.Connection, table: str, columns: Sequence[str]) -> dict[str, Any] | None:
+    """Return the fields a table's one row holds, by name; None if it has no row."""
+    row = connection.execute(f"SELECT {', '.join(columns)} FROM {table}").fetchone()
+    if row is None:
+        return None
+    return {
+        name: None if value is None else _CODECS.get(name, _AS_IS)[1](value)
+        for name, value in zip(columns, row, strict=True)
+    }
+
+
+def _write_row(
+    connection: sqlite3.Connection, table: str, columns: Sequence[str], record: JobState | ServedLoad
+) -> None:
+    """Store a record as a table's one row, replacing any."""
+    values = [getattr(record, name) for name in columns]
+    connection.execute(
+        f"INSERT OR REPLACE INTO {table} (id, {', '.join(columns)}) VALUES (1{', ?' * len(columns)})",
+        [
+            None if value is None else _CODECS.get(name, _AS_IS)[0](value)
+            for name, value in zip(columns, values, strict=True)
+        ],
+    )
 
 
 def _now() -> datetime:
@@ -372,6 +534,18 @@ class JobStore:
         # Autocommit: each statement is its own transaction, and scripts manage theirs.
         return closing(sqlite3.connect(self.path, isolation_level=None))
 
+    @contextmanager
+    def _transaction(self, begin: str) -> Iterator[sqlite3.Connection]:
+        """Yield a connection in a transaction, begun as given, so the job's row and the served load's agree."""
+        with self._connect() as connection:
+            connection.execute(begin)
+            try:
+                yield connection
+                connection.execute("COMMIT")
+            except BaseException:
+                connection.rollback()
+                raise
+
     def _migrate(self) -> None:
         with self._connect() as connection:
             connection.create_function("number_repeated", 1, number_repeated)  # for version 13
@@ -391,16 +565,16 @@ class JobStore:
 
     def read(self) -> JobState:
         """Return the stored job state; the empty state if no job has run."""
-        with self._connect() as connection:
+        with self._transaction("BEGIN") as connection:
             return self._read(connection)
 
     def write(self, state: JobState) -> None:
-        """Store the job state, replacing the previous one.
+        """Store the job state, the served load's record included, replacing the previous one, in one transaction.
 
         Raises:
             ValueError: The state has no job.
         """
-        with self._connect() as connection:
+        with self._transaction("BEGIN IMMEDIATE") as connection:
             self._write(connection, state)
 
     def claim(
@@ -409,122 +583,47 @@ class JobStore:
         reasoner: Reasoner = Reasoner.NONE,
         upload_name: str | None = None,
         upload_syntax: str | None = None,
+        stop_serving: bool = False,
     ) -> JobState:
         """Record the start of the next job, in the uploading stage, in one transaction, and return its state.
 
         The caller holds the job lock (`JobLock`), so a job still recorded as running belongs to a process that
-        stopped without recording its end; it's replaced.
+        stopped without recording its end; it's replaced. The load served stays so.
         """
-        with self._connect() as connection:
-            connection.execute("BEGIN IMMEDIATE")  # takes the write lock first, so no other writer comes between
-            try:
-                previous = self._read(connection)
-                if previous.running:
-                    logger.warning("Load job %d was left running by a process that stopped", previous.generation)
-                state = JobState(
-                    generation=(previous.generation or 0) + 1,
-                    stage=JobStage.UPLOADING,
-                    started_at=started_at,
-                    ready_generation=previous.ready_generation,
-                    reasoner=reasoner,
-                    upload_name=upload_name,
-                    upload_syntax=upload_syntax,
-                    stage_started_at=started_at,
-                )
-                self._write(connection, state)
-                connection.execute("COMMIT")
-            except BaseException:
-                connection.rollback()
-                raise
+        with self._transaction("BEGIN IMMEDIATE") as connection:  # the write lock first, so no other writer intervenes
+            previous = self._read(connection)
+            if previous.running:
+                logger.warning("Load job %d was left running by a process that stopped", previous.generation)
+            state = JobState(
+                generation=previous.next_generation,
+                stage=JobStage.UPLOADING,
+                started_at=started_at,
+                reasoner=reasoner,
+                upload_name=upload_name,
+                upload_syntax=upload_syntax,
+                stage_started_at=started_at,
+                stop_serving=stop_serving,
+                last_generation=previous.next_generation,
+                served=previous.served,
+            )
+            self._write(connection, state)
         return state
 
     @staticmethod
     def _read(connection: sqlite3.Connection) -> JobState:
-        row = connection.execute(f"SELECT {_COLUMNS} FROM job").fetchone()
-        if row is None:
-            return JobState()
-        (
-            generation,
-            stage,
-            started_at,
-            finished_at,
-            failed_stage,
-            reason,
-            ready_generation,
-            reasoner,
-            upload_name,
-            upload_syntax,
-            upload_bytes,
-            imports,
-            triples,
-            prefixes,
-            stage_started_at,
-            stage_seconds,
-            detail,
-            fraction,
-            detail_iri,
-            declared,
-            sha256,
-            single_gzip_member,
-        ) = row
-        return JobState(
-            generation=generation,
-            stage=JobStage(stage),
-            started_at=datetime.fromisoformat(started_at),
-            finished_at=None if finished_at is None else datetime.fromisoformat(finished_at),
-            failed_stage=None if failed_stage is None else JobStage(failed_stage),
-            reason=reason,
-            ready_generation=ready_generation,
-            reasoner=Reasoner(reasoner),
-            upload_name=upload_name,
-            upload_syntax=upload_syntax,
-            upload_bytes=upload_bytes,
-            imports=_imports_from_json(imports),
-            triples=triples,
-            prefixes=json.loads(prefixes),
-            stage_started_at=None if stage_started_at is None else datetime.fromisoformat(stage_started_at),
-            stage_seconds={JobStage(stage): seconds for stage, seconds in json.loads(stage_seconds).items()},
-            detail=detail,
-            fraction=fraction,
-            detail_iri=detail_iri,
-            declared_annotation_properties=None if declared is None else frozenset(json.loads(declared)),
-            sha256=json.loads(sha256),
-            single_gzip_member=bool(single_gzip_member),
-        )
+        job = _read_row(connection, "job", _JOB_COLUMNS)
+        served = _read_row(connection, "served", _SERVED_COLUMNS)
+        return JobState(**job or {}, served=None if served is None else ServedLoad(**served))
 
     @staticmethod
     def _write(connection: sqlite3.Connection, state: JobState) -> None:
         if state.generation is None or state.stage is None or state.started_at is None:
             raise ValueError("a stored job state needs a generation, stage and start time")
-        connection.execute(
-            f"INSERT OR REPLACE INTO job (id, {_COLUMNS}) VALUES (1, {_PLACEHOLDERS})",
-            (
-                state.generation,
-                state.stage,
-                state.started_at.isoformat(),
-                None if state.finished_at is None else state.finished_at.isoformat(),
-                state.failed_stage,
-                state.reason,
-                state.ready_generation,
-                state.reasoner,
-                state.upload_name,
-                state.upload_syntax,
-                state.upload_bytes,
-                _imports_json(state.imports),
-                state.triples,
-                json.dumps(state.prefixes),
-                None if state.stage_started_at is None else state.stage_started_at.isoformat(),
-                json.dumps(state.stage_seconds),
-                state.detail,
-                state.fraction,
-                state.detail_iri,
-                None
-                if state.declared_annotation_properties is None
-                else json.dumps(sorted(state.declared_annotation_properties)),
-                json.dumps(state.sha256),
-                state.single_gzip_member,
-            ),
-        )
+        _write_row(connection, "job", _JOB_COLUMNS, state)
+        if state.served is None:
+            connection.execute("DELETE FROM served")
+        else:
+            _write_row(connection, "served", _SERVED_COLUMNS, state.served)
 
 
 class JobLock:
@@ -633,12 +732,20 @@ StageFunction = Callable[[JobContext], Awaitable[None]]
 """A stage's work. It runs on the event loop, so it runs blocking work in a thread or subprocess."""
 
 ReadyFunction = Callable[[JobContext], Awaitable[None]]
-"""Work after a job is recorded ready, while the job lock is still held, e.g. deleting the previous generation's files.
-Its failure is logged; the job stays ready."""
+"""Work after a job is recorded ready, while the job lock is still held, e.g. starting the usage table's build. Its
+failure is logged; the job stays ready."""
 
-KeptHashes = Callable[[Path, JobState], JobState]
-"""Returns a load's job state with what it lacks of the SHA-256 of each file the load kept to download recorded
-(`JobContext.sha256`, and `JobContext.single_gzip_member` with the upload's), given `DATA_DIR` and the job state
+RemoveUnserved = Callable[[JobState, bool], Awaitable[None]]
+"""Deletes the stores, files and derived data of every generation but the job state's `kept_generations`, given whether
+requests in progress may still read one of them, which it then waits for (`browl.generations.Generations`).
+
+It's run under the job lock, after the job state is recorded, wherever a generation may have become unneeded: at
+startup; as a job starts, before its loading stage if it takes the served load down, once it's ready, and when it
+fails. So one interrupted part-way is completed by the next. A failure is logged."""
+
+KeptHashes = Callable[[Path, ServedLoad], ServedLoad]
+"""Returns the served load's record with what it lacks of the SHA-256 of each file the load kept to download recorded
+(`JobContext.sha256`, and `JobContext.single_gzip_member` with the upload's), given `DATA_DIR` and the record
 (`browl.download.kept_hashes`)."""
 
 
@@ -703,6 +810,9 @@ class JobRunner:
         state: The state read from the store.
         stages: Stage functions for the background stages; more can be registered later.
         on_ready: Run after each job is recorded ready, before the job lock is released.
+        on_switch: Called when this runner first sees that what's served has changed (`ServedLoad.version`), whichever
+            server worker changed it.
+        remove_unserved: Deletes what's no longer needed (`RemoveUnserved`); nothing is if not given.
     """
 
     def __init__(
@@ -713,9 +823,13 @@ class JobRunner:
         state: JobState,
         stages: Mapping[JobStage, StageFunction] | None = None,
         on_ready: ReadyFunction | None = None,
+        on_switch: Callable[[], None] | None = None,
+        remove_unserved: RemoveUnserved | None = None,
     ) -> None:
         """Make a runner with no job running."""
         self._on_ready = on_ready
+        self._on_switch = on_switch
+        self._remove_unserved = remove_unserved
         self._store = store
         self._lock = lock
         self._settings = settings
@@ -734,6 +848,7 @@ class JobRunner:
         self._progress_flush: asyncio.TimerHandle | None = None  # when it will be
         self._refreshing = asyncio.Lock()
         self._changes = 0
+        self._state = state
         self._set(state)
 
     @classmethod
@@ -743,11 +858,14 @@ class JobRunner:
         stages: Mapping[JobStage, StageFunction] | None = None,
         on_ready: ReadyFunction | None = None,
         kept_hashes: KeptHashes | None = None,
+        on_switch: Callable[[], None] | None = None,
+        remove_unserved: RemoveUnserved | None = None,
     ) -> Self:
         """Open the persistent database and job lock in `DATA_DIR`, mark failed an interrupted job, and return a runner.
 
         A job recorded as running is interrupted unless another process holds the job lock, as another server
         worker running it would. `kept_hashes` records the hashes of a load stored before they were (`_recover`).
+        What an interrupted job, or an interrupted removal, left behind is then deleted (`remove_unserved`).
 
         Raises:
             RuntimeError: The database's schema is newer than this version of browl knows.
@@ -755,7 +873,24 @@ class JobRunner:
         store = await asyncio.to_thread(JobStore, settings.data_dir / STATE_DB)
         lock = JobLock(settings.data_dir / JOB_LOCK)
         state = await asyncio.to_thread(_recover, store, lock, settings.data_dir, kept_hashes)
-        return cls(store, lock, settings, state, stages, on_ready)
+        runner = cls(store, lock, settings, state, stages, on_ready, on_switch, remove_unserved)
+        await runner._remove_leftovers()
+        return runner
+
+    async def _remove_leftovers(self) -> None:
+        """At startup, delete what no load needs, unless another process holds the job lock, or no job has ever run.
+
+        A job state that has never had a job may be a new one beside volumes kept from another, so they're left until
+        it has.
+        """
+        if not self._lock.acquire():
+            return
+        try:
+            self._set(await asyncio.to_thread(self._store.read))
+            if self._state.generation is not None and not self._state.running:
+                await self._clean_up()
+        finally:
+            self._lock.release()
 
     @property
     def state(self) -> JobState:
@@ -795,7 +930,11 @@ class JobRunner:
 
     @asynccontextmanager
     async def upload(
-        self, reasoner: Reasoner = Reasoner.NONE, name: str | None = None, syntax: str | None = None
+        self,
+        reasoner: Reasoner = Reasoner.NONE,
+        name: str | None = None,
+        syntax: str | None = None,
+        stop_serving: bool = False,
     ) -> AsyncIterator[JobContext]:
         """Start a job in the uploading stage; on leaving the block, run its other stages in the background.
 
@@ -807,13 +946,15 @@ class JobRunner:
         upload belongs inside the block (`time_limit`), so the reason names it; a cancellation from outside is
         recorded only as "cancelled".
 
+        The load served stays so until this one is ready; with `stop_serving`, only until its loading stage starts.
+
         Raises:
             JobRunningError: A job is already running, in this server worker or another.
         """
         if self._busy:
             raise JobRunningError(f"load job {self._state.generation} is running, in stage {self._state.stage}")
         self._busy = True  # set before any await, so a concurrent call is refused
-        await self._claim(functools.partial(self._claim_in_thread, _now(), reasoner, name, syntax))
+        await self._claim(functools.partial(self._claim_in_thread, _now(), reasoner, name, syntax, stop_serving))
         context = JobContext(
             self._state.generation or 0,
             self._settings,
@@ -824,6 +965,7 @@ class JobRunner:
         logger.info("Load job %d started", context.generation)
         self._progress_at = time.monotonic()
         try:
+            await self._clean_up()  # what an earlier removal failed to
             try:
                 yield context
             finally:
@@ -836,25 +978,25 @@ class JobRunner:
             raise
         self._task = asyncio.create_task(self._run(context), name=f"load job {context.generation}")
 
-    async def start(self, reasoner: Reasoner = Reasoner.NONE) -> JobContext:
+    async def start(self, reasoner: Reasoner = Reasoner.NONE, stop_serving: bool = False) -> JobContext:
         """Start a job with nothing to upload, running all its other stages in the background.
 
         Raises:
             JobRunningError: A job is already running, in this server worker or another.
         """
-        async with self.upload(reasoner) as context:
+        async with self.upload(reasoner, stop_serving=stop_serving) as context:
             return context
 
     async def rebuild(self, function: StageFunction, current: Callable[[int], bool]) -> bool:
-        """At startup, bring the latest job's derived data up to date, as DESIGN.md §2.4 (App restart) describes.
+        """At startup, bring the served load's derived data up to date, as DESIGN.md §2.4 (App restart) describes.
 
-        Only in the server worker that takes the job lock, which it holds as a job's runner does: a job that failed in
-        pre-caching but whose output is current is recorded ready, and the after-ready work runs (`_restart_state`);
-        the ready job whose output isn't current has its pre-caching stage re-run in the background, recorded as
-        running under its own generation, then ready or failed (`JobState.failed` marks the reason as the rebuild's).
+        Only in the server worker that takes the job lock, which it holds as a job's runner does. Whatever became of
+        the latest job, a served load whose output isn't current has its pre-caching stage re-run in the background,
+        recorded as a job running under its generation, then ready or failed (`JobState.failed` marks the reason as the
+        rebuild's); one whose rebuild failed but whose output is current is recorded usable (`_restart_state`).
 
         Args:
-            function: The pre-caching stage's work, run with a context made from the stored job state.
+            function: The pre-caching stage's work, run with a context made from the served load's record.
             current: Whether a generation's pre-caching output is current; called in a thread, under the job lock.
 
         Returns:
@@ -865,6 +1007,9 @@ class JobRunner:
         self._busy = True
         state = await self._claim(functools.partial(self._claim_rebuild, current))
         if state is None:
+            return False
+        if not state.running:  # recorded usable
+            self._unlock()
             return False
         assert state.generation is not None and state.started_at is not None  # a stored job has them
         context = JobContext(
@@ -880,12 +1025,6 @@ class JobRunner:
             started_at=state.started_at,
             on_progress=self._report,
         )
-        if not state.running:  # recorded ready
-            try:
-                await self._after_ready(context)
-            finally:
-                self._unlock()
-            return False
         logger.warning("Load job %d's derived data isn't current; %s", context.generation, REBUILDING)
         self._task = asyncio.create_task(
             self._run(context, {JobStage.PRE_CACHING: function}), name=f"rebuild of load job {context.generation}"
@@ -998,9 +1137,11 @@ class JobRunner:
             await asyncio.wait({self._progress_write})
 
     def _set(self, state: JobState) -> None:
-        self._state = state
+        before, self._state = self._state, state
         self._read_at = time.monotonic()
         self._changes += 1
+        if self._on_switch is not None and _version(before) != _version(state):
+            self._on_switch()
 
     async def _claim(self, claim_in_thread: Callable[[], JobState | None]) -> JobState | None:
         """Run a claim, which takes the job lock and records a job's start, in a thread that runs to its end.
@@ -1025,12 +1166,12 @@ class JobRunner:
         return state
 
     def _claim_in_thread(
-        self, started_at: datetime, reasoner: Reasoner, name: str | None, syntax: str | None
+        self, started_at: datetime, reasoner: Reasoner, name: str | None, syntax: str | None, stop_serving: bool
     ) -> JobState:
         if not self._lock.acquire():
             raise JobRunningError("a load job is running in another server worker")
         try:
-            return self._store.claim(started_at, reasoner, name, syntax)
+            return self._store.claim(started_at, reasoner, name, syntax, stop_serving)
         except BaseException:
             self._lock.release()
             raise
@@ -1043,10 +1184,13 @@ class JobRunner:
         self._set(state)
         self._record_end(self._state.failed(CANCELLED))
 
-    async def _record(self, state: JobState) -> None:
+    async def _record(self, state: JobState) -> bool:
+        """Store a state, then show it; return whether it retires a load, which requests in progress may still read."""
+        retired = self._state.ready_generation not in (None, state.ready_generation)
         await self._progress_written()
         await asyncio.to_thread(self._store.write, state)
         self._set(state)
+        return retired
 
     async def _fail(self, error: BaseException) -> None:
         if isinstance(error, asyncio.CancelledError):
@@ -1067,7 +1211,8 @@ class JobRunner:
     def _record_end(self, state: JobState) -> asyncio.Task[None]:
         """Show the job's end at once, so the site stops serving "loading", and store it in a task of its own.
 
-        Once it's stored, or couldn't be, the task frees the runner and releases the job lock.
+        Once it's stored, or couldn't be, the task deletes what the job left (`RemoveUnserved`), then frees the runner
+        and releases the job lock.
         """
         self._drop_progress()
         self._set(state)
@@ -1084,6 +1229,8 @@ class JobRunner:
             # Other workers keep reading it as running until the next job or a restart; this one serves its end.
             logger.exception("Couldn't record the end of load job %d", state.generation)
             self._unstored = state
+        try:
+            await self._clean_up()
         finally:
             self._unlock()
 
@@ -1114,22 +1261,26 @@ class JobRunner:
     async def _run(self, context: JobContext, stages: Mapping[JobStage, StageFunction] | None = None) -> None:
         """Run the job's background stages, from `stages` if given, else the registered functions, then record it ready.
 
-        `stages` gives a rebuild its only stage.
+        `stages` gives a rebuild its only stage. The load served until now is retired once this one is recorded ready,
+        in the same write; or, if the admin let it (`JobState.stop_serving`), as the loading stage starts, which writes
+        that nothing is served. Either way it's then deleted (`RemoveUnserved`).
         """
         order, functions = (BACKGROUND_STAGES, self._stages) if stages is None else (tuple(stages), stages)
         try:
             for stage in order:
-                await self._record(self._with_results(context).entering(stage, _now()))
+                state = self._with_results(context).entering(stage, _now())
+                if stage is JobStage.LOADING and state.stop_serving:
+                    state = replace(state, served=None)
+                if await self._record(state):
+                    context.report("Removing the ontology served until now")
+                    await self._clean_up(retired=True)
                 if function := functions.get(stage):
                     logger.info("Load job %d: %s", context.generation, stage)
                     try:
                         await function(context)
                     finally:
                         self._set(self._with_results(context))  # stored with the next stage, or the job's end
-            now = _now()
-            await self._record(
-                replace(self._state.entering(JobStage.READY, now), finished_at=now, ready_generation=context.generation)
-            )
+            retired = await self._record(self._state.ready(_now()))
         except asyncio.CancelledError as error:
             await self._fail(error)
             raise
@@ -1140,57 +1291,66 @@ class JobRunner:
             self._settle()
         logger.info("Load job %d is ready", context.generation)
         try:
-            await self._after_ready(context)
+            if self._on_ready is not None:
+                await _to_end(
+                    self._on_ready(context), f"Load job {context.generation} is ready, but its after-ready work"
+                )
+            await self._clean_up(retired=retired)
         finally:
             self._unlock()
 
-    async def _after_ready(self, context: JobContext) -> None:
-        """Run `on_ready`, logging its failure: the job stays ready.
+    async def _clean_up(self, retired: bool = False) -> None:
+        """Delete what the state, already recorded, no longer needs (`RemoveUnserved`); the caller holds the job lock.
 
-        A cancellation waits for it to finish, so it never runs once the job lock is released, when the next job may
-        be writing what it cleans up.
+        Args:
+            retired: Whether that includes a load served until just now.
         """
-        if self._on_ready is None:
-            return
-        task = asyncio.ensure_future(self._on_ready(context))
-        task.add_done_callback(functools.partial(_log_ready_failure, context.generation))
-        with suppress(Exception):  # the callback logs it
-            await wait_to_end(task)
+        if self._remove_unserved is not None:
+            await _to_end(self._remove_unserved(self._state, retired), "Deleting what no load needs")
 
 
-def _log_ready_failure(generation: int, task: asyncio.Future[None]) -> None:
-    if not task.cancelled() and (error := task.exception()) is not None:
-        logger.error("Load job %d is ready, but its after-ready work failed", generation, exc_info=error)
+async def _to_end(work: Awaitable[None], what: str) -> None:
+    """Await work done under the job lock, logging its failure, which fails nothing.
+
+    A cancellation waits for it to finish, so it never runs once the job lock is released, when the next job may be
+    writing what it cleans up.
+    """
+
+    def log_failure(task: asyncio.Future[None]) -> None:
+        if not task.cancelled() and (error := task.exception()) is not None:
+            logger.error("%s failed", what, exc_info=error)
+
+    task = asyncio.ensure_future(work)
+    task.add_done_callback(log_failure)
+    with suppress(Exception):  # the callback logs it
+        await wait_to_end(task)
+
+
+def _version(state: JobState) -> tuple[int, datetime] | None:
+    return None if state.served is None else state.served.version
 
 
 def _restart_state(state: JobState, current: Callable[[int], bool]) -> JobState | None:
-    """Return the state a restart records for the latest job (`JobRunner.rebuild`): ready, or rebuilding; or None."""
-    generation = state.generation
-    if generation is None or state.running:
+    """Return the state a restart records for the served load (`JobRunner.rebuild`): usable, or rebuilding; or None.
+
+    A load that failed isn't considered, even one whose output was complete: its data was deleted as it failed, or by
+    this start if it was interrupted.
+    """
+    served = state.served
+    if served is None or state.running:
         return None
-    failed_pre_caching = state.failed_stage == JobStage.PRE_CACHING
-    if not failed_pre_caching and (state.failed_stage is not None or generation != state.ready_generation):
-        return None  # it failed before pre-caching; the next upload builds a new generation
-    if current(generation):
-        if not failed_pre_caching:
-            return None  # ready, and current
-        logger.warning(
-            "Load job %d failed in pre-caching (%s), but its output is current: ready", generation, state.reason
-        )
+    if current(served.generation):
+        if served.usable:
+            return None
+        logger.warning("Load job %d's rebuild failed, but its output is current: ready", served.generation)
         now = _now()  # entering ready from now, so a later rebuild doesn't count the restart's downtime in it
-        return replace(
-            state.entering(JobStage.READY, now),
-            finished_at=now,
-            failed_stage=None,
-            reason=None,
-            ready_generation=generation,
-        )
-    if generation != state.ready_generation:
-        return None  # a load's own pre-caching failed; the next upload builds a new generation
+        if state.generation == served.generation:
+            return state.ready(now)
+        return replace(state, served=replace(served, usable=True, ready_at=now))
     if state.reason == REBUILD_INTERRUPTED_BY_RESTART:
-        logger.warning("Load job %d's rebuild was interrupted by a restart, so it isn't tried again", generation)
+        logger.warning("Load job %d's rebuild was interrupted by a restart, so it isn't tried again", served.generation)
         return None
-    return replace(state.entering(JobStage.PRE_CACHING, _now()), finished_at=None, failed_stage=None, reason=None)
+    return state.rebuilding(_now())
 
 
 def _recover(store: JobStore, lock: JobLock, data_dir: Path, kept_hashes: KeptHashes | None = None) -> JobState:
@@ -1212,39 +1372,30 @@ def _recover(store: JobStore, lock: JobLock, data_dir: Path, kept_hashes: KeptHa
             seconds = {stage: time for stage, time in state.stage_seconds.items() if stage != state.stage}
             state = replace(state, stage_seconds=seconds)
             store.write(state)
-        if kept_hashes is not None and _needs_hashes(state):
-            state = _record_hashes(store, state, data_dir, kept_hashes)
+        if kept_hashes is not None and state.served is not None:
+            state = _record_hashes(store, state, state.served, data_dir, kept_hashes)
         return state
     finally:
         lock.release()
 
 
-def _needs_hashes(state: JobState) -> bool:
-    """Return whether the latest job's files are served, or may be after a restart, so their hashes are needed.
-
-    They are if it's the ready generation's job, or if it failed in pre-caching, which `_restart_state` may record
-    ready. While another job is the latest, the ready generation's hashes can't be recorded: the state kept is the
-    latest job's alone.
-    """
-    if state.generation is None:
-        return False
-    return state.generation == state.ready_generation or state.failed_stage == JobStage.PRE_CACHING
-
-
-def _record_hashes(store: JobStore, state: JobState, data_dir: Path, kept_hashes: KeptHashes) -> JobState:
-    """Return the job state with the hashes it lacked of its load's files (`kept_hashes`), storing it if there are any.
+def _record_hashes(
+    store: JobStore, state: JobState, served: ServedLoad, data_dir: Path, kept_hashes: KeptHashes
+) -> JobState:
+    """Return the job state with the hashes its served load lacked of its files (`kept_hashes`), storing any added.
 
     A file whose hash is missing (one that couldn't be read) is tried again at the next start. A failure is logged and
     leaves the state as it was: the downloads lack those hashes, but the site starts.
     """
     try:
-        recorded = kept_hashes(data_dir, state)
-        if recorded == state:
+        recorded = kept_hashes(data_dir, served)
+        if recorded == served:
             return state
-        store.write(recorded)
+        state = replace(state, served=recorded)
+        store.write(state)
     except Exception:
-        logger.exception("Couldn't record the SHA-256 of load job %d's files", state.generation)
-        return state
-    added = ", ".join(sorted(recorded.sha256.keys() - state.sha256.keys()))
-    logger.info("Recorded the SHA-256 of load job %d's %s", state.generation, added)
-    return recorded
+        logger.exception("Couldn't record the SHA-256 of load job %d's files", served.generation)
+        return replace(state, served=served)
+    added = ", ".join(sorted(recorded.sha256.keys() - served.sha256.keys()))
+    logger.info("Recorded the SHA-256 of load job %d's %s", served.generation, added)
+    return state

@@ -1,4 +1,4 @@
-"""The loading stage (DESIGN.md §2.4): build a new TDB2 store with Jena's loader, then switch Fuseki to it.
+"""The loading stage (DESIGN.md §2.4): build a new TDB2 store with Jena's loader, and have Fuseki open it.
 
 Each job's store is the dataset `gen-N`, built at `{FUSEKI_BASE}/databases/gen-N`, where Fuseki's template puts a
 dataset registered by that name. The ontology goes in the store's default graph, each import in a named graph of its
@@ -7,7 +7,8 @@ container, against 2.5 minutes for `tdb2.xloader` (research/P-8).
 
 Before Fuseki opens the store, its triples are counted with `tdb2.tdbquery`; once Fuseki has opened it, they're counted
 again through Fuseki, and must match, which confirms that Fuseki serves the whole store. The counts are kept with the
-job, for the ontology's home page. Every other `gen-N` dataset is then removed, which deletes its store.
+job, for the ontology's home page. The store of the load served until now is deleted only once it's no longer served
+(`browl.generations`).
 
 The store survives restarts, and so does Fuseki's registration of it, so nothing is reloaded on restart.
 """
@@ -16,7 +17,7 @@ import asyncio
 import logging
 import re
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import replace
 from pathlib import Path
 
@@ -206,27 +207,49 @@ async def count_fuseki(sparql: FusekiClient, dataset: str) -> dict[str | None, i
     return _counts((await sparql.select(dataset, COUNT_TRIPLES, COUNT_TIMEOUT_S)).rows)
 
 
-async def remove_stale_stores(settings: Settings, admin: FusekiAdmin, name: str) -> None:
-    """Clear the way for a new dataset: delete stale store directories, and any dataset with the new one's name.
+async def remove_other_stores(settings: Settings, admin: FusekiAdmin, keep: Collection[int]) -> None:
+    """Delete every generation's store but those of `keep`, each on its own, so one failure doesn't keep the rest.
 
-    A stale store directory is one no registered dataset uses, left by a load that stopped. A dataset can have the
-    new one's name only if the job state started again from scratch while Fuseki's volume was kept; it was never
+    A store that a registered dataset uses is deleted through Fuseki, with the dataset; any other, as a load that
+    stopped leaves, directly. If Fuseki can't be asked which are registered, none is deleted: it may have them open.
+    A failure is logged; the next run tries again.
+    """
+    kept = {dataset_name(generation) for generation in keep}
+    databases = settings.fuseki_base / "databases"
+    paths = await asyncio.to_thread(lambda: list(databases.glob(f"{DATASET_PREFIX}*")))
+    others = [path for path in paths if _DATASET.fullmatch(path.name) and path.name not in kept]
+    if not others:
+        return
+    try:
+        registered = set(await admin.datasets())
+    except FusekiAdminError:
+        logger.exception("Couldn't list Fuseki's datasets, so %d stores no load needs are kept for now", len(others))
+        return
+    for path in others:
+        logger.info("Deleting the store %s", path)
+        if path.name in registered:
+            try:
+                await admin.remove(path.name)
+            except FusekiAdminError:
+                logger.exception("Couldn't remove the dataset %s", path.name)
+                continue
+        await asyncio.to_thread(shutil.rmtree, path, ignore_errors=True)
+
+
+async def _clear_way(admin: FusekiAdmin, name: str, store: Path) -> None:
+    """Remove any dataset with the new one's name, and whatever is where its store goes.
+
+    There can be one only if the job state started again from scratch while Fuseki's volume was kept; it was never
     served by this job state's generations.
     """
-    databases = settings.fuseki_base / "databases"
-    registered = set(await admin.datasets())
-    if name in registered:
+    if name in await admin.datasets():
         logger.warning("Removing the dataset %s, registered before this load of it", name)
         await admin.remove(name)
-        registered.remove(name)
-    for path in await asyncio.to_thread(lambda: list(databases.glob(f"{DATASET_PREFIX}*"))):
-        if _DATASET.fullmatch(path.name) and path.name not in registered:
-            logger.info("Deleting the stale store %s", path)
-            await asyncio.to_thread(shutil.rmtree, path, ignore_errors=True)
+    await asyncio.to_thread(shutil.rmtree, store, ignore_errors=True)
 
 
 async def loading_stage(context: JobContext, http: httpx2.AsyncClient) -> None:
-    """Load the ontology and its fetched imports into a new TDB2 store, and switch Fuseki to it.
+    """Load the ontology and its fetched imports into a new TDB2 store, and have Fuseki open it.
 
     Sets the context's `triples`, and each loaded import's, and its `prefixes` (`read_upload_prefixes`), so the job
     state stores them before pre-caching starts. Reports the loader's progress (`LoaderProgress`), of the file's
@@ -250,7 +273,7 @@ async def loading_stage(context: JobContext, http: httpx2.AsyncClient) -> None:
         await asyncio.to_thread(check_job_file, settings.data_dir, file)
     registering = False
     try:
-        await remove_stale_stores(settings, admin, name)  # this also deletes any store left at `store`
+        await _clear_way(admin, name, store)
         await asyncio.to_thread(store.parent.mkdir, parents=True, exist_ok=True)
         files = len(context.import_files)
         progress = LoaderProgress("Ontology" if files else None, context.triple_counts.get(ontology), context.report)
@@ -279,7 +302,6 @@ async def loading_stage(context: JobContext, http: httpx2.AsyncClient) -> None:
         replace(result, triples=served.get(result.iri, 0)) if result.iri in context.import_files else result
         for result in context.imports
     ]
-    await _remove_others(admin, name)
     context.prefixes = await asyncio.to_thread(read_upload_prefixes, settings.data_dir, context.generation)
 
 
@@ -316,24 +338,6 @@ async def _discard(admin: FusekiAdmin, name: str, store: Path, registering: bool
         except FusekiAdminError:
             logger.exception("Couldn't remove the dataset %s after a failed load", name)
     await asyncio.to_thread(shutil.rmtree, store, ignore_errors=True)
-
-
-async def _remove_others(admin: FusekiAdmin, name: str) -> None:
-    """Remove every other generation's dataset, each on its own, so one failure doesn't keep the rest.
-
-    The new store is served by now: an old one left behind only takes space, and the next load removes it.
-    """
-    try:
-        others = [other for other in await admin.datasets() if _DATASET.fullmatch(other) and other != name]
-    except FusekiAdminError:
-        logger.exception("Couldn't list the previous datasets")
-        return
-    for other in others:
-        logger.info("Removing the previous dataset %s", other)
-        try:
-            await admin.remove(other)
-        except FusekiAdminError:
-            logger.exception("Couldn't remove the previous dataset %s", other)
 
 
 def _describe(counts: dict[str | None, int]) -> str:

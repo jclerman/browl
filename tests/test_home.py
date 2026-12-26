@@ -7,6 +7,7 @@ import re
 import sqlite3
 import urllib.parse
 from collections.abc import Callable, Iterator, Mapping
+from datetime import UTC, datetime
 from typing import TypedDict, Unpack
 
 import httpx2
@@ -31,6 +32,7 @@ from tests.helpers import (
     literals,
     make_app,
     no_value_annotations,
+    with_served,
 )
 
 pytestmark = pytest.mark.usefixtures("data_dir")
@@ -139,17 +141,16 @@ def panel_of(text: str, name: str) -> str:
 
 
 class _StateChanges(TypedDict, total=False):
-    """The `JobState` fields that `with_state` changes."""
+    """The fields of the served load's record that `with_state` changes."""
 
-    generation: int
     triples: int
     imports: tuple[ImportResult, ...]
 
 
 def with_state(client: TestClient, monkeypatch: pytest.MonkeyPatch, **changes: Unpack[_StateChanges]) -> None:
-    """Make the app's job state the current one with these changes, e.g. the imports the loading stage would record."""
+    """Give the app's job state a served load with these changes, e.g. the imports the loading stage would record."""
     state: JobState = client.call(client.app.state.jobs.current)
-    changed = dataclasses.replace(state, **changes)
+    changed = with_served(state, **changes)
 
     async def current() -> JobState:
         return changed
@@ -307,13 +308,17 @@ def test_one_dropped_import(annotations: list[str], client: TestClient, monkeypa
 
 
 def test_newer_job(annotations: list[str], client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that a newer job's triples and imports aren't shown as the ready generation's."""
+    """Check that while a newer job runs, the served load's triples and imports are shown, not the job's."""
     state: JobState = client.call(client.app.state.jobs.current)
-    assert state.generation is not None
-    with_state(client, monkeypatch, generation=state.generation + 1, triples=500, imports=IMPORTS)
+    newer = JobState(2, JobStage.LOADING, datetime.now(UTC), triples=77, imports=IMPORTS)
+    changed = with_served(dataclasses.replace(newer, served=state.served), triples=500)
+
+    async def current() -> JobState:
+        return changed
+
+    monkeypatch.setattr(client.app.state.jobs, "current", current)
     text = client.get("/onto").text
-    assert "Triples" not in text
-    assert "imports-heading" not in text
+    assert "<dd>500 in the ontology</dd>" in text
     assert "import-warning" not in text
 
 

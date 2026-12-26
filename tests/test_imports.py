@@ -46,7 +46,7 @@ from browl.rdf import OWL, RDF
 from browl.robot import reasoning_stage
 from browl.settings import Settings
 from tests.conftest import find_robot_jar
-from tests.helpers import StaticServer, TestClient, make_app, make_settings, turtle
+from tests.helpers import StaticServer, TestClient, make_app, make_settings, served_load, turtle
 
 pytestmark = pytest.mark.anyio
 
@@ -1147,7 +1147,7 @@ def test_status_shows_dropped_imports(data_dir: Path) -> None:
         stage=JobStage.READY,
         started_at=datetime.now(UTC),
         finished_at=datetime.now(UTC),
-        ready_generation=1,
+        served=served_load(),
         imports=(ImportResult(f"{EX}a", triples=5), ImportResult("file:///x", f"{EX}a", "only http and https")),
         triples=1234,
     )

@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {# The upload form (A-2, A-3) and the load job's status (A-5, A-6), which htmx polls while a job runs; without JS
    (U-17), the page refreshes itself instead, by a GET, so a refused upload's POST isn't re-sent. While a job runs,
-   the form is disabled, as the server would refuse it. The reasoner field comes before the file: the server reads the
-   form as it streams in, and needs the choice when the file starts. With JS, `static/upload.js` sends the form from
+   the form is disabled, as the server would refuse it. The other fields come before the file: the server reads the
+   form as it streams in, and needs the choices when the file starts. With JS, `static/upload.js` sends the form from
    the page, showing how much of the file has been sent below it (P-31). #}
 {% block head %}{% if job.running %}<noscript><meta http-equiv="refresh" content="{{ poll_s }}; url={{ url_for('upload_page').path }}"></noscript>{% endif %}
   <script src="{{ static_url('job-status.js') }}" defer></script>
@@ -25,11 +25,17 @@
       <label><input type="radio" name="reasoner" value="{{ reasoner }}"{% if loop.first %} checked{% endif %}> {{ label }}</label>
       {% endfor %}
     </fieldset>
+    <p class="note">Uploading replaces the current ontology once the new one is ready. Until then, or if the load
+      fails, the site keeps serving the current one.</p>
+    <p><label><input type="checkbox" name="stop_serving" value="true" aria-describedby="stop-serving-note"> Stop
+      serving the current ontology during the load</label></p>
+    <p id="stop-serving-note" class="note">For when there isn't room for both: the current ontology is deleted before
+      the new one's triples are stored. The site then shows a "loading" page until the new one is ready; if the load
+      fails after that, the site serves no ontology until another is loaded.</p>
     <p>
       <label for="ontology">Ontology file (RDF/XML, Turtle or OWL Functional Syntax, optionally gzipped)</label>
       <input type="file" id="ontology" name="ontology" accept="{{ accept }}" required>
     </p>
-    <p class="note">Uploading replaces the current ontology; the site shows a "loading" page until the new one is ready.</p>
     <p><button type="submit" class="button primary">Upload</button></p>
   </fieldset>
   <div class="upload-progress" hidden>

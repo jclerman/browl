@@ -37,6 +37,7 @@ from tests.helpers import (
     no_axioms,
     no_value_annotations,
     sent_query,
+    with_served,
 )
 
 pytestmark = pytest.mark.usefixtures("data_dir")
@@ -411,8 +412,8 @@ def record_fetches(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, tuple[str
 def test_one_generation(no_annotations: None, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that the panel reads the generation the page found its entity in, though a newer one is ready since."""
     state = ready_state(client)
-    assert state.generation is not None and state.ready_generation is not None
-    newer = dataclasses.replace(state, generation=state.generation + 1, ready_generation=state.ready_generation + 1)
+    assert state.served is not None
+    newer = dataclasses.replace(state, served=dataclasses.replace(state.served, generation=state.served.generation + 1))
     found = False
     find = browl.lookup._find
     current = client.app.state.jobs.current
@@ -430,7 +431,7 @@ def test_one_generation(no_annotations: None, client: TestClient, monkeypatch: p
     fetches = record_fetches(monkeypatch)
     page = client.get("/_browl/hash", params=PANEL)
     assert page.status_code == 200
-    assert [dataset for dataset, _ in fetches] == [dataset_name(state.ready_generation)]
+    assert [dataset for dataset, _ in fetches] == [dataset_name(state.served.generation)]
 
 
 @pytest.mark.parametrize(
@@ -439,7 +440,7 @@ def test_one_generation(no_annotations: None, client: TestClient, monkeypatch: p
         ((), False, ()),
         ((ImportResult("http://example.org/dropped", reason="not allowed"),), False, ()),
         ((ImportResult("http://example.org/loaded", triples=3),), False, UNION_GRAPHS),
-        ((), True, UNION_GRAPHS),  # a newer job's imports aren't the ready generation's
+        ((ImportResult("http://example.org/loaded", triples=3),), True, UNION_GRAPHS),
     ],
     ids=["no-imports", "dropped-import", "loaded-import", "newer-job"],
 )
@@ -451,10 +452,10 @@ def test_default_graphs(
     newer_job: bool,
     graphs: tuple[str, ...],
 ) -> None:
-    """Check that the panel's queries see the imports when the ready generation has any, or may have."""
+    """Check that the panel's queries see the imports when the served load has any, whatever a newer job's are."""
     state = ready_state(client)
     assert state.generation is not None
-    changed = dataclasses.replace(state, imports=imports, generation=state.generation + newer_job)
+    changed = with_served(dataclasses.replace(state, generation=state.generation + newer_job), imports=imports)
 
     async def state_now() -> JobState:
         return changed

@@ -368,8 +368,3 @@ class _Build:
             self._manager.__exit__(None, None, None)
         else:
             self._manager.__exit__(type(error), error, error.__traceback__)
-
-
-async def remove_previous(context: JobContext) -> None:
-    """Delete every derived database but the ready generation's (`JobRunner`'s `on_ready`, under the job lock)."""
-    await asyncio.to_thread(derived.remove_others, context.settings.data_dir, context.generation)

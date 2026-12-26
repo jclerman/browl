@@ -1,5 +1,6 @@
 """Tests for the page cache (DESIGN.md §2.10): its key, what it keeps and doesn't, eviction, and clearing."""
 
+import asyncio
 import dataclasses
 import re
 from collections.abc import AsyncIterator, Callable, Iterator
@@ -16,9 +17,10 @@ import browl.usage_tab
 from browl.auth import SESSION_COOKIE
 from browl.axioms import Fragment
 from browl.caches import CacheInfo
-from browl.enums import AnnotationsLeftOut, EntityType, Role
+from browl.enums import AnnotationsLeftOut, EntityType, JobStage, Role
 from browl.fuseki import FusekiClient, SparqlError
-from browl.jobs import JobState
+from browl.jobs import JobContext, JobState
+from browl.jobtypes import StageError
 from browl.lookup import POLL_ID
 from browl.overview import Overview
 from browl.page_cache import MAX_CACHED_PAGE_BYTES, CachedPage, cached_page, page_size
@@ -171,13 +173,40 @@ def test_times(client: TestClient) -> None:
 
 
 def test_generation(client: TestClient, app: FastAPI, overviews: list[str]) -> None:
-    """Check that a page of a new generation is rendered afresh, though no load cleared the cache."""
+    """Check that a page of a new generation is rendered afresh, the cache cleared as it's first served.
+
+    While it loads, pages come from the cache.
+    """
     old = client.get(ENTITY)
+    cached: list[bytes] = []
+
+    async def in_progress(context: JobContext) -> None:
+        cached.append((await asyncio.to_thread(client.get, ENTITY)).content)
+
+    app.state.jobs.register(JobStage.LOADING, in_progress)
     run(client, app, title="Another title")
+    assert cached == [old.content]
+    assert info(client) == CacheInfo(hits=0, misses=0, maxsize=10, currsize=0)
     new = client.get(ENTITY)
     assert len(overviews) == 2
     assert b"Another title" in new.content and b"Another title" not in old.content
-    assert info(client).currsize == 2
+    assert info(client).currsize == 1
+
+
+def test_failed_load_keeps_cache(client: TestClient, app: FastAPI, overviews: list[str]) -> None:
+    """Check that a load that fails leaves the pages cached, as they still show what's served."""
+    client.get(ENTITY)
+
+    async def fail(context: JobContext) -> None:
+        raise StageError("boom")
+
+    app.state.jobs.register(JobStage.LOADING, fail)
+    client.call(app.state.jobs.start)
+    client.call(app.state.jobs.wait)
+    assert app.state.jobs.state.failed_stage is JobStage.LOADING
+    assert client.get(ENTITY).status_code == 200
+    assert len(overviews) == 1
+    assert info(client).hits == 1
 
 
 def test_off(data_dir: Path) -> None:
@@ -381,7 +410,7 @@ def test_not_cached_gated(data_dir: Path) -> None:
 
 
 def test_latest_generation(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that the home page is cached apart for the latest job, as it leaves out a newer job's counts."""
+    """Check that a newer job makes no difference to the cached home page, which shows only the served load."""
     client.get("/onto")
     jobs = client.app.state.jobs
     state: JobState = client.call(jobs.current)
@@ -393,7 +422,7 @@ def test_latest_generation(client: TestClient, monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setattr(jobs, "current", current)
     client.get("/onto")
-    assert info(client) == CacheInfo(hits=0, misses=2, maxsize=10, currsize=2)
+    assert info(client) == CacheInfo(hits=1, misses=1, maxsize=10, currsize=1)
 
 
 def test_root_path(app: FastAPI) -> None:

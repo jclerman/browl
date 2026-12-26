@@ -39,13 +39,14 @@ from browl.jobs import (
     JobRunningError,
     JobState,
     JobStore,
+    ServedLoad,
     StageFunction,
     time_limit,
 )
 from browl.jobtypes import ImportResult, StageError
 from browl.outbox import outbox_dir
 from browl.progress_text import format_duration
-from tests.helpers import make_settings, state_at_version, until
+from tests.helpers import make_settings, served_load, state_at_version, until
 
 pytestmark = pytest.mark.anyio
 
@@ -74,14 +75,14 @@ def schema_version(path: Path) -> int:
 def test_store_migrates_new_database(data_dir: Path) -> None:
     """Check that a new database is created at the latest schema version, with no job."""
     store = JobStore(data_dir / "sub" / STATE_DB)
-    assert schema_version(store.path) == len(browl.jobs.MIGRATIONS) == 13
+    assert schema_version(store.path) == len(browl.jobs.MIGRATIONS) == 14
     assert store.read() == JobState()
 
 
 def test_store_migrates_forward(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that reopening a database runs only the migrations past its version, keeping its data."""
     path = data_dir / STATE_DB
-    state = JobState(generation=1, stage=JobStage.READY, started_at=STARTED, finished_at=STARTED, ready_generation=1)
+    state = JobState(generation=1, stage=JobStage.READY, started_at=STARTED).ready(STARTED)
     JobStore(path).write(state)
     monkeypatch.setattr(browl.jobs, "MIGRATIONS", [*browl.jobs.MIGRATIONS, "CREATE TABLE later (x TEXT);"])
     store = JobStore(path)
@@ -124,11 +125,12 @@ def test_store_refuses_state_without_job(data_dir: Path) -> None:
     [
         (JobState(), SiteState.NOT_AVAILABLE),
         (JobState(generation=1, stage=JobStage.LOADING, started_at=STARTED), SiteState.LOADING),
-        (JobState(generation=2, stage=JobStage.IMPORTS, started_at=STARTED, ready_generation=1), SiteState.LOADING),
+        (JobState(generation=2, stage=JobStage.IMPORTS, started_at=STARTED, served=served_load()), SiteState.AVAILABLE),
         (
-            JobState(generation=1, stage=JobStage.READY, started_at=STARTED, finished_at=STARTED, ready_generation=1),
-            SiteState.AVAILABLE,
+            JobState(generation=1, stage=JobStage.PRE_CACHING, started_at=STARTED, served=served_load(usable=False)),
+            SiteState.LOADING,
         ),
+        (JobState(generation=1, stage=JobStage.READY, started_at=STARTED).ready(STARTED), SiteState.AVAILABLE),
         (
             JobState(
                 generation=2,
@@ -137,15 +139,20 @@ def test_store_refuses_state_without_job(data_dir: Path) -> None:
                 finished_at=STARTED,
                 failed_stage=JobStage.LOADING,
                 reason="boom",
-                ready_generation=1,
+                served=served_load(),
             ),
+            SiteState.AVAILABLE,
+        ),
+        (JobState(1, JobStage.LOADING, STARTED, STARTED, JobStage.LOADING, "boom"), SiteState.NOT_AVAILABLE),
+        (
+            JobState(2, JobStage.LOADING, STARTED, STARTED, JobStage.LOADING, "x", served=served_load(usable=False)),
             SiteState.NOT_AVAILABLE,
         ),
     ],
-    ids=["never-loaded", "first-load", "reload", "ready", "failed"],
+    ids=["never-loaded", "first-load", "reload", "rebuild", "ready", "failed", "first-failed", "failed-unusable"],
 )
 def test_site(state: JobState, site: SiteState) -> None:
-    """Check what the site serves in each job state."""
+    """Check what the site serves in each job state: a usable served load whenever there is one."""
     assert state.site == site
 
 
@@ -611,7 +618,7 @@ async def time_limit_reached() -> None:
     ],
 )
 async def test_stage_failure(data_dir: Path, error: Exception | Callable[[], Awaitable[None]], reason: str) -> None:
-    """Check that a failing stage records the stage and reason, keeping the previous ready generation."""
+    """Check that a failing stage records the stage and reason, leaving the previous load served."""
     fail = False
 
     async def reasoning(context: JobContext) -> None:
@@ -628,7 +635,7 @@ async def test_stage_failure(data_dir: Path, error: Exception | Callable[[], Awa
     assert (state.generation, state.failed_stage, state.reason) == (2, JobStage.REASONING, reason)
     assert state.ready_generation == 1
     assert state.finished_at is not None
-    assert state.site == SiteState.NOT_AVAILABLE
+    assert state.site == SiteState.AVAILABLE
     assert (await open_runner(data_dir)).state == state
 
 
@@ -700,7 +707,6 @@ async def test_restart_fails_running_job(
             generation=3,
             stage=stage,
             started_at=STARTED,
-            ready_generation=2,
             stage_started_at=STARTED,
             stage_seconds=seconds,
         )
@@ -1067,8 +1073,6 @@ READY = JobState(
     generation=3,
     stage=JobStage.READY,
     started_at=STARTED,
-    finished_at=STARTED + timedelta(minutes=1),
-    ready_generation=3,
     reasoner=Reasoner.ELK,
     upload_name="o.ttl",
     upload_syntax="Turtle",
@@ -1079,7 +1083,7 @@ READY = JobState(
     declared_annotation_properties=frozenset({"http://example.org/note"}),
     sha256={"ontology.ttl": "0" * 64},
     single_gzip_member=True,
-)
+).ready(STARTED + timedelta(minutes=1))
 """A job that reached ready, whose pre-caching a restart may re-run."""
 
 
@@ -1177,15 +1181,14 @@ async def test_rebuild(data_dir: Path) -> None:
     "state",
     [
         pytest.param(None, id="no job"),
-        pytest.param(replace(READY, stage=JobStage.LOADING, finished_at=None), id="running"),
+        pytest.param(replace(READY, generation=4, stage=JobStage.LOADING, finished_at=None), id="running"),
         pytest.param(
-            replace(READY, generation=4, stage=JobStage.REASONING, failed_stage=JobStage.REASONING, reason="x"),
-            id="latest job failed",
+            JobState(4, JobStage.REASONING, STARTED, STARTED, JobStage.REASONING, "x"), id="failed, none served"
         ),
     ],
 )
 async def test_rebuild_not_needed(data_dir: Path, state: JobState | None) -> None:
-    """Check that nothing is rebuilt without a ready job that is the latest, or when its output is current."""
+    """Check that nothing is rebuilt with no load served, while a job runs, or when the served output is current."""
     if state is not None:
         JobStore(data_dir / STATE_DB).write(state)
     checked: list[int] = []
@@ -1315,7 +1318,7 @@ async def test_rebuild_claim_cancelled(data_dir: Path, monkeypatch: pytest.Monke
 
 async def test_restart_fails_running_rebuild(data_dir: Path) -> None:
     """Check that a rebuild left running by a previous process is recorded as a rebuild interrupted by a restart."""
-    JobStore(data_dir / STATE_DB).write(replace(READY, stage=JobStage.PRE_CACHING, finished_at=None))
+    JobStore(data_dir / STATE_DB).write(READY.rebuilding(STARTED))
     state = (await open_runner(data_dir)).state
     assert (state.failed_stage, state.reason, state.site) == (
         JobStage.PRE_CACHING,
@@ -1331,15 +1334,19 @@ async def test_restart_fails_running_rebuild(data_dir: Path) -> None:
 )
 def test_failed_reason(ready_generation: int | None, reason: str) -> None:
     """Check that a rebuild's failure, and only a rebuild's, says it was the rebuild, however it failed."""
-    running = replace(READY, stage=JobStage.PRE_CACHING, finished_at=None, ready_generation=ready_generation)
+    served = None if ready_generation is None else served_load(ready_generation)
+    running = replace(READY, stage=JobStage.PRE_CACHING, finished_at=None, served=served)
     assert running.failed(STOPPED_UNRECORDED).reason == reason
 
 
-FAILED_REBUILD = replace(READY, stage=JobStage.PRE_CACHING, failed_stage=JobStage.PRE_CACHING)
+FAILED_REBUILD = replace(READY.rebuilding(STARTED), failed_stage=JobStage.PRE_CACHING, finished_at=STARTED)
 """A rebuild of `READY` that failed; its reason is to be set."""
 
-FAILED_LOAD = replace(FAILED_REBUILD, generation=4, reason=INTERRUPTED_BY_SHUTDOWN)
+FAILED_LOAD = JobState(4, JobStage.PRE_CACHING, STARTED, STARTED, JobStage.PRE_CACHING, "x", served=READY.served)
 """The job after `READY`, which failed in its pre-caching stage."""
+
+FAILED_UNUSABLE = replace(FAILED_LOAD, served=FAILED_REBUILD.served)
+"""The same after a rebuild of `READY` that failed, so there's nothing to serve."""
 
 
 @pytest.mark.parametrize(
@@ -1350,30 +1357,23 @@ FAILED_LOAD = replace(FAILED_REBUILD, generation=4, reason=INTERRUPTED_BY_SHUTDO
         ),
         pytest.param(replace(FAILED_REBUILD, reason=REBUILD_INTERRUPTED_BY_RESTART), id="rebuild, restart"),
         pytest.param(replace(FAILED_REBUILD, reason=f"{REBUILDING}: internal error: OSError"), id="rebuild, error"),
-        pytest.param(FAILED_LOAD, id="load"),
     ],
 )
 async def test_restart_failed_but_current(data_dir: Path, state: JobState) -> None:
-    """Check that a job that failed in pre-caching, but whose output is current, is recorded ready at the next start.
+    """Check that a rebuild that failed, but whose output is current, is recorded ready at the next start.
 
     So a failure after the output was swapped in, e.g. a shutdown during the build's end, doesn't leave the site "not
-    available". The after-ready work runs, under the job lock, and nothing is rebuilt.
+    available". Nothing is rebuilt.
     """
     JobStore(data_dir / STATE_DB).write(state)
     assert state.generation is not None
-    ran: list[int] = []
-
-    async def on_ready(context: JobContext) -> None:
-        assert not JobLock(data_dir / JOB_LOCK).acquire()
-        ran.append(context.generation)
 
     async def pre_caching(context: JobContext) -> None:
         raise AssertionError("not rebuilt")
 
-    runner = await JobRunner.open(make_settings(), on_ready=on_ready)
+    runner = await open_runner(data_dir)
     assert runner.state.site == SiteState.NOT_AVAILABLE
     assert not await runner.rebuild(pre_caching, lambda generation: generation == state.generation)
-    assert ran == [state.generation]
     for stored in runner.state, JobStore(data_dir / STATE_DB).read():
         assert (stored.stage, stored.failed_stage, stored.reason, stored.ready_generation, stored.site) == (
             JobStage.READY,
@@ -1384,6 +1384,42 @@ async def test_restart_failed_but_current(data_dir: Path, state: JobState) -> No
         )
         assert (stored.generation, stored.started_at) == (state.generation, state.started_at)
     assert (await run_job(runner)).ready_generation == state.generation + 1  # the lock was released
+
+
+async def test_restart_current_after_failed_load(data_dir: Path) -> None:
+    """Check that a load whose rebuild failed is served again once it's current; a later load's failure is kept."""
+    JobStore(data_dir / STATE_DB).write(FAILED_UNUSABLE)
+    runner = await open_runner(data_dir)
+    assert runner.state.site == SiteState.NOT_AVAILABLE
+    assert not await runner.rebuild(lambda context: asyncio.sleep(0), lambda generation: generation == 3)
+    state = runner.state
+    assert (state.site, state.ready_generation) == (SiteState.AVAILABLE, 3)
+    assert (state.generation, state.failed_stage, state.reason) == (4, JobStage.PRE_CACHING, "x")
+    assert JobStore(data_dir / STATE_DB).read() == state
+
+
+@pytest.mark.parametrize("state", [FAILED_LOAD, FAILED_UNUSABLE], ids=["served", "rebuild failed before"])
+async def test_restart_rebuilds_after_failed_load(data_dir: Path, state: JobState) -> None:
+    """Check that a served load that isn't current is rebuilt though a later load failed, and its number isn't reused.
+
+    The rebuild has the served load's record, not the failed one's, and takes the failed job's place as the latest.
+    """
+    JobStore(data_dir / STATE_DB).write(state)
+    contexts: list[JobContext] = []
+
+    async def pre_caching(context: JobContext) -> None:
+        contexts.append(context)
+
+    runner = await open_runner(data_dir)
+    assert await runner.rebuild(pre_caching, not_current)
+    assert runner.state.site == SiteState.LOADING
+    await runner.wait()
+    [context] = contexts
+    assert (context.generation, context.imports, context.prefixes) == (3, list(READY.imports), READY.prefixes)
+    rebuilt = runner.state
+    assert (rebuilt.generation, rebuilt.stage, rebuilt.site) == (3, JobStage.READY, SiteState.AVAILABLE)
+    assert (rebuilt.upload_name, rebuilt.triples, rebuilt.sha256) == ("o.ttl", 5, READY.sha256)
+    assert (await run_job(runner)).ready_generation == 5  # load 4 failed
 
 
 STAGE_SECONDS = {JobStage.UPLOADING: 8.0, JobStage.IMPORTS: 27.0, JobStage.LOADING: 78.0, JobStage.PRE_CACHING: 450.0}
@@ -1397,21 +1433,26 @@ STAGE_SECONDS = {JobStage.UPLOADING: 8.0, JobStage.IMPORTS: 27.0, JobStage.LOADI
             replace(
                 READY,
                 started_at=datetime.now(UTC) - timedelta(minutes=40),
-                finished_at=datetime.now(UTC) - timedelta(minutes=30),
-                stage_started_at=datetime.now(UTC) - timedelta(minutes=30),
                 stage_seconds=STAGE_SECONDS,
-            ),
+            ).ready(datetime.now(UTC) - timedelta(minutes=30)),
             id="ready 30 min ago",
         ),
         pytest.param(
-            replace(FAILED_LOAD, stage_started_at=STARTED, stage_seconds=STAGE_SECONDS), id="failed after swap-in"
+            replace(
+                READY,
+                stage_seconds=STAGE_SECONDS,
+            )
+            .ready(STARTED)
+            .rebuilding(STARTED)
+            .failed("x"),
+            id="rebuild failed after swap-in",
         ),
     ],
 )
 async def test_rebuild_times(data_dir: Path, state: JobState) -> None:
     """Check that a rebuild's stage times, and so the job's, leave out the time the job sat ready.
 
-    Also for a load that failed in pre-caching after its output was swapped in, which a start records ready
+    Also for a rebuild that failed after its output was swapped in, which a start records ready
     (`_restart_state`), and a later start's rebuild re-runs.
     """
     JobStore(data_dir / STATE_DB).write(state)
@@ -1429,20 +1470,13 @@ async def test_rebuild_times(data_dir: Path, state: JobState) -> None:
     assert job_elapsed(rebuilt, datetime.now(UTC)) == format_duration(sum(rebuilt.stage_seconds.values()))
 
 
-@pytest.mark.parametrize(
-    "state",
-    [
-        pytest.param(replace(READY, stage=JobStage.PRE_CACHING, finished_at=None), id="rebuild left running"),
-        pytest.param(FAILED_LOAD, id="load failed in pre-caching"),
-    ],
-)
-async def test_restart_not_rebuilt(data_dir: Path, state: JobState) -> None:
-    """Check that a restart doesn't rebuild a rebuild that a restart interrupted, nor a load whose pre-caching failed.
+async def test_restart_not_rebuilt(data_dir: Path) -> None:
+    """Check that a restart doesn't rebuild again a rebuild that a restart interrupted.
 
-    The first may have crashed the app, which would crash it again on every start. Either way the site stays "not
-    available", saying why, until an upload replaces the ontology.
+    It may have crashed the app, which would crash it again on every start. The site stays "not available", saying why,
+    until an upload replaces the ontology.
     """
-    JobStore(data_dir / STATE_DB).write(state)
+    JobStore(data_dir / STATE_DB).write(READY.rebuilding(STARTED))
 
     async def pre_caching(context: JobContext) -> None:
         raise AssertionError("not rebuilt")
@@ -1450,8 +1484,7 @@ async def test_restart_not_rebuilt(data_dir: Path, state: JobState) -> None:
     runner = await open_runner(data_dir)
     failed = runner.state
     assert (failed.failed_stage, failed.site) == (JobStage.PRE_CACHING, SiteState.NOT_AVAILABLE)
-    if state.running:
-        assert failed.reason == REBUILD_INTERRUPTED_BY_RESTART
+    assert failed.reason == REBUILD_INTERRUPTED_BY_RESTART
     for _ in range(2):  # nor at the start after
         assert not await runner.rebuild(pre_caching, not_current)
         assert runner.state == JobStore(data_dir / STATE_DB).read() == failed
@@ -1656,41 +1689,48 @@ def test_state_entering_and_failed() -> None:
     }  # ready's time isn't recorded, so Publish shows none
 
 
+def without_hashes(state: JobState) -> JobState:
+    """Return the state with no hashes recorded of the served load's files."""
+    return replace(state, served=None if state.served is None else replace(state.served, sha256={}))
+
+
+def served_hashes(state: JobState) -> Mapping[str, str]:
+    """Return the hashes of the served load's files; none if none is served."""
+    return {} if state.served is None else state.served.sha256
+
+
 @pytest.mark.parametrize(
     ("state", "hashed"),
     [
         pytest.param(READY, True, id="ready"),
-        pytest.param(FAILED_LOAD, True, id="failed in pre-caching"),
-        pytest.param(
-            replace(FAILED_LOAD, stage=JobStage.LOADING, failed_stage=JobStage.LOADING), False, id="failed before"
-        ),
-        pytest.param(replace(READY, generation=4, stage=JobStage.LOADING, finished_at=None), False, id="interrupted"),
+        pytest.param(FAILED_LOAD, True, id="later load failed"),
+        pytest.param(replace(READY, generation=4, stage=JobStage.LOADING, finished_at=None), True, id="interrupted"),
+        pytest.param(replace(FAILED_LOAD, served=None), False, id="none served"),
         pytest.param(JobState(), False, id="no job"),
     ],
 )
 async def test_restart_records_hashes_of_served_load(data_dir: Path, state: JobState, hashed: bool) -> None:
-    """Check that a restart records hashes for a load stored before they were, if its files are or may be served.
+    """Check that a restart records the served load's hashes, if it was stored before they were, whatever came after.
 
-    Not for a later job that failed before pre-caching, whose state is the only one kept, so they'd be its own, not
-    the served load's. A load whose files are gone gets none.
+    A load whose files are gone gets none.
     """
     store = JobStore(data_dir / STATE_DB)
     if state.generation is not None:
-        store.write(replace(state, sha256={}))
+        store.write(without_hashes(state))
     found: dict[str, str] = {}
     hashed_for: list[int | None] = []
 
-    def kept_hashes(directory: Path, kept: JobState) -> JobState:
+    def kept_hashes(directory: Path, kept: ServedLoad) -> ServedLoad:
         assert directory == data_dir
         hashed_for.append(kept.generation)
         return replace(kept, sha256={**kept.sha256, **found})
 
     runner = await JobRunner.open(make_settings(), kept_hashes=kept_hashes)
-    assert runner.state.sha256 == {}  # its files are gone
+    assert served_hashes(runner.state) == {}  # its files are gone
     found["ontology.ttl"] = "1" * 64
     runner = await JobRunner.open(make_settings(), kept_hashes=kept_hashes)
-    assert hashed_for == ([state.generation] * 2 if hashed else [])
-    assert runner.state.sha256 == store.read().sha256 == (found if hashed else {})
+    assert hashed_for == ([3] * 2 if hashed else [])
+    assert served_hashes(runner.state) == served_hashes(store.read()) == (found if hashed else {})
 
 
 async def test_restart_hash_failure(data_dir: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -1699,13 +1739,13 @@ async def test_restart_hash_failure(data_dir: Path, caplog: pytest.LogCaptureFix
     As with a jobs volume whose directory can't be listed.
     """
     store = JobStore(data_dir / STATE_DB)
-    store.write(replace(READY, sha256={}))
+    store.write(without_hashes(READY))
 
-    def kept_hashes(directory: Path, kept: JobState) -> JobState:
+    def kept_hashes(directory: Path, kept: ServedLoad) -> ServedLoad:
         raise PermissionError(errno.EACCES, "Permission denied", str(directory))
 
     with caplog.at_level(logging.ERROR, logger="browl.jobs"):
         runner = await JobRunner.open(make_settings(), kept_hashes=kept_hashes)
     assert runner.state == store.read()
-    assert runner.state.sha256 == {}
+    assert served_hashes(runner.state) == {}
     assert caplog.messages == [f"Couldn't record the SHA-256 of load job {READY.generation}'s files"]

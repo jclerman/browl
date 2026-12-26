@@ -365,7 +365,6 @@ async def _page(
         usages_state = table_state(request, state)
     key = (
         state.ready_generation,
-        state.generation,  # the home page leaves out the latest job's counts if it isn't the ready generation's
         at,
         hash_path,
         noindex,

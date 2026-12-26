@@ -12,6 +12,7 @@ from browl.job_view import Activity, StepState, job_elapsed, job_steps, running_
 from browl.jobs import JobState
 from browl.pages import templates
 from browl.precache.usage_table import Progress
+from tests.helpers import served_load
 
 NOW = datetime.now(UTC)
 
@@ -31,7 +32,9 @@ def test_no_reasoner_failed() -> None:
 
 def test_rebuild_running() -> None:
     """Check that a rebuild, running in pre-caching under its ready generation, shows that stage as current."""
-    steps = job_steps(JobState(1, JobStage.PRE_CACHING, NOW, ready_generation=1, reasoner=Reasoner.ELK))
+    steps = job_steps(
+        JobState(1, JobStage.PRE_CACHING, NOW, served=served_load(1, usable=False), reasoner=Reasoner.ELK)
+    )
     assert [step.state for step in steps] == [StepState.DONE] * 4 + [StepState.CURRENT, StepState.PENDING]
 
 
@@ -65,7 +68,7 @@ def test_running_activity() -> None:
     assert running_activity(state, job_steps(state, NOW)) == Activity(
         "Storing Triples", "4 s", "Added 5 triples", 100.0
     )
-    ended = JobState(1, JobStage.READY, NOW, NOW, ready_generation=1)
+    ended = JobState(1, JobStage.READY, NOW, NOW, served=served_load())
     assert running_activity(ended, job_steps(ended, NOW)) is None
 
 
@@ -96,7 +99,7 @@ def test_rebuild_times() -> None:
     """Check that a rebuild after a restart counts neither the time the job sat ready nor the stage it redoes twice."""
     done = NOW - timedelta(minutes=30)
     seconds = {JobStage.UPLOADING: 8.0, JobStage.IMPORTS: 27.0, JobStage.LOADING: 78.0, JobStage.PRE_CACHING: 450.0}
-    ready = JobState(1, JobStage.READY, done - timedelta(seconds=563), done, ready_generation=1, stage_seconds=seconds)
+    ready = JobState(1, JobStage.READY, done - timedelta(seconds=563), done, stage_seconds=seconds)
     ready = replace(ready, stage_started_at=done)
     rebuilding = replace(ready.entering(JobStage.PRE_CACHING, NOW), finished_at=None)
     assert JobStage.READY not in rebuilding.stage_seconds  # not the 30 min it sat ready

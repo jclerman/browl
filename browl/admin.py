@@ -138,9 +138,11 @@ async def upload_page(request: Request) -> HTMLResponse:
 async def upload(request: Request) -> Response:
     """Start a load job that replaces the ontology with the uploaded file, streamed to the jobs volume (A-2, A-4).
 
-    The body is a multipart form: a `reasoner` field (`none`, `elk` or `hermit`), then an `ontology` file (`.ttl`,
-    `.rdf`, `.owl` as RDF/XML, or `.ofn`, each optionally gzipped, e.g. `.ttl.gz`). It's read as it streams in, so
-    FastAPI can't describe it.
+    The body is a multipart form: a `reasoner` field (`none`, `elk` or `hermit`), optionally a `stop_serving` field,
+    then an `ontology` file (`.ttl`, `.rdf`, `.owl` as RDF/XML, or `.ofn`, each optionally gzipped, e.g. `.ttl.gz`).
+    The current ontology is served until the new one is ready, and still is if the load fails; with `stop_serving` as
+    `true`, it's deleted once the new one's triples are about to be stored, to save space. The form is read as it
+    streams in, so FastAPI can't describe it.
 
     On success, redirects to the upload page, which shows the job's progress; a refused upload gets the page with the
     reason: 400 if the request was invalid, 403 if it came from another site's page, 409 if a job was already running,

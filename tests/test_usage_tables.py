@@ -53,7 +53,16 @@ from browl.usages import (
     read_table_subjects,
     read_usages,
 )
-from tests.helpers import WAIT_S, LocalRenderer, app_request, loaded, make_settings, ontology_ntriples, until
+from tests.helpers import (
+    WAIT_S,
+    LocalRenderer,
+    app_request,
+    loaded,
+    make_settings,
+    ontology_ntriples,
+    served_load,
+    until,
+)
 from tests.helpers import connect as connect_derived
 
 pytestmark = pytest.mark.anyio
@@ -183,7 +192,7 @@ async def tab_page(
         settings=settings,
         renderer=LocalRenderer(),
     )
-    jobs = JobState(generation=store.generation, ready_generation=store.generation)
+    jobs = JobState(generation=store.generation, served=served_load(store.generation))
     return await read_usage_tab(request, jobs, iri, page, page_size, per_subject, only)
 
 
@@ -660,10 +669,10 @@ async def test_newer_cancels_older(tables: UsageTables, tmp_path: Path) -> None:
 
 
 async def test_restart_builds_again(tables: UsageTables, tmp_path: Path, settings: Settings) -> None:
-    """Check that a build interrupted by a restart leaves files that the next start deletes, building it again."""
+    """Check that a build interrupted by a restart leaves files that the next start replaces, building it again."""
     derived_file(tmp_path, 3)
     (tmp_path / "usages").mkdir()
-    for name in ("3.sqlite3.tmp", "3.sqlite3.scratch.tmp", "2.sqlite3"):
+    for name in ("3.sqlite3.tmp", "3.sqlite3.scratch.tmp"):
         (tmp_path / "usages" / name).write_text("left")
     GATES[3] = asyncio.Event()
     GATES[3].set()
@@ -743,15 +752,18 @@ async def test_remaining(tables: UsageTables, tmp_path: Path) -> None:
 
 
 def test_remove_others(tmp_path: Path) -> None:
-    """Check that every table but one generation's is deleted, with every temporary file, and nothing else."""
+    """Check that every table but the kept generations' is deleted, with their builds' temporary files, and no other."""
     directory = tmp_path / "usages"
     directory.mkdir()
-    names = ["1.sqlite3", "2.sqlite3", "3.sqlite3.tmp", "2.sqlite3.scratch.tmp", "build.lock", "notes.txt", "x.sqlite3"]
+    names = ["1.sqlite3", "2.sqlite3", "3.sqlite3.tmp", "build.lock", "notes.txt", "x.sqlite3"]
+    building = ["4.sqlite3.tmp", "4.sqlite3.scratch.tmp"]
+    names += [*building, "3.sqlite3.scratch.tmp"]
     for name in names:
         (directory / name).write_text("")
-    remove_others(tmp_path, 2)
-    assert sorted(path.name for path in directory.iterdir()) == ["2.sqlite3", "build.lock", "notes.txt", "x.sqlite3"]
-    remove_others(tmp_path / "missing", 1)
+    remove_others(tmp_path, {2, 4})
+    kept = ["2.sqlite3", *building, "build.lock", "notes.txt", "x.sqlite3"]
+    assert sorted(path.name for path in directory.iterdir()) == sorted(kept)
+    remove_others(tmp_path / "missing", {1})
 
 
 def test_build_file_failure(tmp_path: Path) -> None:
@@ -1179,30 +1191,26 @@ async def test_cancel_cancellable(tables: UsageTables, tmp_path: Path, monkeypat
     await asyncio.wait({build})
 
 
-@pytest.mark.parametrize("blocking", ["remove_others", "is_current"])
-async def test_cancel_waits_for_thread(
-    blocking: str, tables: UsageTables, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_cancel_waits_for_thread(tables: UsageTables, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that a build cancelled during a call in a thread, under its lock, releases the lock once that ends (#216).
 
-    Otherwise the call runs on after the lock is released: `remove_others`, which deletes every other generation's
-    files, then deletes those of the newer build that cancelled it.
+    Otherwise the call runs on after the lock is released, beside the newer build that cancelled it.
     """
     for generation in (1, 2):
         derived_file(tmp_path, generation)
         GATES[generation] = asyncio.Event()
     entered, release, ended = threading.Event(), threading.Event(), threading.Event()
-    function = getattr(browl.usage_tables, blocking)
+    function = browl.usage_tables.is_current
     calls: list[int] = []
-    build_call = 1 if blocking == "remove_others" else 2  # not `start`'s check of `is_current`, outside the lock
+    build_call = 2  # not `start`'s check of `is_current`, outside the lock
 
-    def slow(data_dir: Path, generation: int, *args: str) -> object:
+    def slow(data_dir: Path, generation: int, key: str) -> bool:
         calls.append(generation)
         if generation != 1 or calls.count(1) != build_call:
-            return function(data_dir, generation, *args)
+            return function(data_dir, generation, key)
         entered.set()
         release.wait(WAIT_S)
-        result = function(data_dir, generation, *args)
+        result = function(data_dir, generation, key)
         ended.set()
         return result
 
@@ -1213,7 +1221,7 @@ async def test_cancel_waits_for_thread(
         released_early.append(entered.is_set() and not ended.is_set())
         unlock(self)
 
-    monkeypatch.setattr(browl.usage_tables, blocking, slow)
+    monkeypatch.setattr(browl.usage_tables, "is_current", slow)
     monkeypatch.setattr(browl.usage_tables.JobLock, "release", checked_release)
     await tables.start(1, ())
     await until(entered.is_set, "the build's call in a thread to start")  # so the build is awaiting it
@@ -1265,7 +1273,7 @@ def test_remove_others_leaves_what_it_cant_delete(
         unlink(path, missing_ok=missing_ok)
 
     monkeypatch.setattr(Path, "unlink", guarded)
-    remove_others(tmp_path, 3)
+    remove_others(tmp_path, {3})
     assert sorted(path.name for path in directory.iterdir()) == ["1.sqlite3", "3.sqlite3", "x.tmp"]
     assert "Couldn't delete" in caplog.text and "not allowed" in caplog.text and "x.tmp" not in caplog.text
 

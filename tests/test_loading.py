@@ -21,7 +21,7 @@ from browl.enums import JobStage, SiteState
 from browl.fuseki import UNION_GRAPHS, FusekiAdmin, FusekiAdminError, FusekiClient, SparqlError, dataset_graphs
 from browl.jobs import JobContext
 from browl.jobtypes import ImportResult, StageError
-from browl.loading import LoaderProgress, count_store, dataset_name, loading_stage, store_path
+from browl.loading import LoaderProgress, count_store, dataset_name, loading_stage, remove_other_stores, store_path
 from browl.precache.keys import build_keys
 from browl.precache.stage import HOOKS
 from browl.process import Completed
@@ -91,7 +91,8 @@ async def browl_datasets(http: httpx2.AsyncClient) -> list[str]:
 async def test_load_and_replace(settings: Settings, http: httpx2.AsyncClient, gzipped: bool) -> None:
     """Check a first load and its replacement, and the graphs: the ontology's, and each import's, gzipped or not.
 
-    `UNION_GRAPHS` merges them as a set; the replacement removes the previous dataset and its store.
+    `UNION_GRAPHS` merges them as a set. The replacement leaves the previous dataset, which `remove_other_stores` then
+    removes with its store.
     """
     ontology = f"@prefix ex: <{EX}> .\n<{EX}a> <{EX}p> <{EX}b> .\n<{EX}b> <{EX}p> <{EX}c> .\n"
     imported = f"<{EX}a> <{EX}p> <{EX}b> .\n<{EX}x> <{EX}p> <{EX}y> .\n"  # one triple the ontology also states
@@ -116,7 +117,7 @@ async def test_load_and_replace(settings: Settings, http: httpx2.AsyncClient, gz
         ImportResult(f"{EX}imported", triples=2),
         ImportResult("file:///x", reason="only http and https imports are fetched"),
     ]
-    assert await browl_datasets(http) == [dataset_name(old)]
+    assert dataset_name(old) in await browl_datasets(http)
     assert await count(http, dataset_name(old)) == 2
     assert await count(http, dataset_name(old), dataset_graphs(True)) == 3
     assert dataset_graphs(False) == ()
@@ -125,6 +126,8 @@ async def test_load_and_replace(settings: Settings, http: httpx2.AsyncClient, gz
     second = job(settings, new, f"<{EX}z> <{EX}p> <{EX}z> .\n")
     await loading_stage(second, http)
     assert second.triples == 1
+    assert await count(http, dataset_name(old)) == 2  # still served
+    await remove_other_stores(settings, FusekiAdmin(http), {new})
     assert await browl_datasets(http) == [dataset_name(new)]
     assert not store_path(settings, old).exists()
     assert await count(http, dataset_name(new)) == 1
@@ -233,23 +236,24 @@ async def test_old_dataset_kept_on_failure(
 
     await loading_stage(job(settings, kept, f"<{EX}a> <{EX}p> <{EX}b> .\n"), http)
     monkeypatch.setattr(FusekiAdmin, "remove", remove_but_kept)
-    await loading_stage(job(settings, replaced, f"<{EX}a> <{EX}p> <{EX}b> .\n"), http)
-    assert await browl_datasets(http) == [dataset_name(kept), dataset_name(replaced)]
-    context = job(settings, latest, f"<{EX}a> <{EX}p> <{EX}b> .\n")
-    await loading_stage(context, http)
-    assert context.triples == 1
+    for generation in (replaced, latest):
+        await loading_stage(job(settings, generation, f"<{EX}a> <{EX}p> <{EX}b> .\n"), http)
+    await remove_other_stores(settings, FusekiAdmin(http), {latest})
     assert await browl_datasets(http) == [dataset_name(kept), dataset_name(latest)]
+    assert store_path(settings, kept).is_dir()  # Fuseki still has it open
     monkeypatch.undo()
-    await FusekiAdmin(http).remove(dataset_name(kept))
+    await remove_other_stores(settings, FusekiAdmin(http), {latest})  # the next run
+    assert await browl_datasets(http) == [dataset_name(latest)]
 
 
 async def test_stale_store_removed(settings: Settings, http: httpx2.AsyncClient) -> None:
-    """Check that a store left by a load that stopped, which no dataset uses, is deleted by the next load."""
+    """Check that a store left by a load that stopped, which no dataset uses, is deleted, and a load's own is kept."""
     stale = store_path(settings, fresh_generation())
     stale.mkdir(parents=True)
     (stale / "junk").write_text("x")
     generation = fresh_generation()
     await loading_stage(job(settings, generation, f"<{EX}a> <{EX}p> <{EX}b> .\n"), http)
+    await remove_other_stores(settings, FusekiAdmin(http), {generation})
     assert not stale.exists()
     assert store_path(settings, generation).is_dir()
 
@@ -261,7 +265,7 @@ async def test_same_name_replaced(settings: Settings, http: httpx2.AsyncClient, 
     again = settings.model_copy(update={"data_dir": tmp_path / "reset"})
     context = job(again, generation, f"<{EX}a> <{EX}p> <{EX}b> .\n<{EX}c> <{EX}p> <{EX}d> .\n")
     await loading_stage(context, http)
-    assert await browl_datasets(http) == [dataset_name(generation)]
+    assert dataset_name(generation) in await browl_datasets(http)
     assert await count(http, dataset_name(generation)) == 2
 
 
@@ -587,6 +591,59 @@ def test_app_failed_load(
         assert client.get("/anything").status_code == 503
 
 
+def test_app_replaces_ontology(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, fuseki_url: str, fuseki_base: Path
+) -> None:
+    """Check that an ontology is served from its store while another loads, after that fails, and until one is ready.
+
+    A failed load leaves nothing behind. With `stop_serving`, the store of the one served is gone before the new one's
+    triples are counted.
+    """
+    overrides = {"FUSEKI_URL": fuseki_url, "FUSEKI_BASE": str(fuseki_base), "JENA_HOME": str(settings.jena_home)}
+    app = make_app(real_stages=True, settings=overrides)
+    seen: list[tuple[bool, list[str]]] = []
+
+    def upload(client: TestClient, name: str, **fields: str) -> None:
+        comment = f"<{EX}{name}> <http://www.w3.org/2000/01/rdf-schema#comment> 'about {name}' ."
+        content = turtle(f"{EX}{name}", extra=comment)
+        files = {"ontology": ("o.ttl", content.encode())}
+        response = client.post("/_browl/admin/upload", data={"reasoner": "none", **fields}, files=files)
+        assert response.status_code == 200
+        client.call(app.state.jobs.wait)
+
+    async def datasets() -> list[str]:
+        async with httpx2.AsyncClient(base_url=fuseki_url) as http:
+            return await browl_datasets(http)
+
+    with TestClient(app) as client:
+
+        def first_served() -> bool:
+            response = client.get("/first")
+            assert (response.status_code == 200) is ("about first" in response.text)  # read from its store
+            return response.status_code == 200
+
+        async def look(settings: Settings, store: Path) -> dict[str | None, int]:
+            seen.append((await asyncio.to_thread(first_served), await datasets()))
+            return await count_store(settings, store) if len(seen) > 1 else {None: 99}
+
+        upload(client, "first")
+        assert first_served()
+        monkeypatch.setattr(browl.loading, "count_store", look)
+        upload(client, "second")
+        assert app.state.jobs.state.failed_stage == JobStage.LOADING
+        assert client.call(datasets) == ["gen-1"]
+        assert not store_path(settings, 2).exists()
+        assert first_served()
+        upload(client, "third")
+        assert app.state.jobs.state.ready_generation == 3
+        assert client.call(datasets) == ["gen-3"]
+        assert not first_served()
+        upload(client, "fourth", stop_serving="true")
+        assert app.state.jobs.state.ready_generation == 4
+        assert client.call(datasets) == ["gen-4"]
+    assert seen == [(True, ["gen-1"]), (True, ["gen-1"]), (False, [])]
+
+
 def test_app_refuses_invalid_iris(settings: Settings, fuseki_url: str, fuseki_base: Path) -> None:
     """Check that an upload with `|` and `^` in IRIs, which Jena loads with a warning, fails early, naming them (#267).
 
@@ -595,10 +652,6 @@ def test_app_refuses_invalid_iris(settings: Settings, fuseki_url: str, fuseki_ba
     """
     overrides = {"FUSEKI_URL": fuseki_url, "FUSEKI_BASE": str(fuseki_base), "JENA_HOME": str(settings.jena_home)}
     app = make_app(real_stages=True, settings=overrides)
-    # The job is generation 1, as its data directory is new; Fuseki's base is shared, so another test may have built
-    # that store already, but this job mustn't touch it.
-    store = store_path(settings, 1)
-    before = store.stat().st_mtime_ns if store.exists() else None
     with TestClient(app) as client:
         ontology = turtle(f"{EX}o", extra=f"<{EX}a|b> <{EX}p> <{EX}c^d> .")
         files = {"ontology": ("o.ttl", ontology.encode())}
@@ -612,7 +665,7 @@ def test_app_refuses_invalid_iris(settings: Settings, fuseki_url: str, fuseki_ba
             " the IRIs, and upload it again."
         )
         assert state.generation == 1
-        assert (store.stat().st_mtime_ns if store.exists() else None) == before
+        assert not store_path(settings, 1).exists()
         assert "upload it again" in client.get("/_browl/admin/status").text
 
 

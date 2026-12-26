@@ -44,12 +44,12 @@ from browl.compressed import (
     open_file,
     plain_path,
 )
-from browl.derived import Meta, NotCurrentError, read_meta
+from browl.derived import Meta, NotCurrentError, read_meta, served_load
 from browl.documented import Documented
 from browl.durable import replace_durably
 from browl.enums import FileSyntax, Reasoner
 from browl.imports import CONVERTED, SYNTAX_NAMES
-from browl.jobs import JobState
+from browl.jobs import ServedLoad
 from browl.jobtypes import StageError
 from browl.pages import href, read_derived
 from browl.process import free_bytes, run_process
@@ -216,8 +216,7 @@ class Download:
         size: Its size in bytes as stored: gzipped if `gzipped`.
         sha256: The SHA-256 of its plain form, in hex, as `shasum -a 256` gives it: of the file as `href` sends it,
             decompressed if `gzipped`, and after undoing any `Content-Encoding`. None if it isn't known: for a moment
-            as another load starts, or while the server records an older load's hashes at startup, or if the file
-            couldn't be read then.
+            while the server records an older load's hashes at startup, or if the file couldn't be read then.
         gzip_sha256: The SHA-256 of its gzipped form, at `gzip_href`, if `gzipped`: of the file as uploaded. None for a
             plain file, whose gzipped form is compressed by the server, or as for `sha256`.
     """
@@ -293,8 +292,8 @@ def served_version(meta: Meta) -> DownloadVersion:
     return DownloadVersion.REASONED if meta.reasoner is not Reasoner.NONE else DownloadVersion.UPLOADED
 
 
-def find_file(data_dir: Path, meta: Meta, version: DownloadVersion, state: JobState) -> OntologyFile:
-    """Return a version's file of the ready generation's load, with what the load recorded of it, given the job state.
+def find_file(data_dir: Path, meta: Meta, version: DownloadVersion, served: ServedLoad) -> OntologyFile:
+    """Return a version's file of the ready generation's load, with what the load recorded of it.
 
     Like the stages, it refuses a symlink, or a file off the jobs volume (`browl.upload.check_job_file`), as defense in
     depth: only the app writes the jobs' directories. It reads the file system, so run it in a thread.
@@ -305,32 +304,26 @@ def find_file(data_dir: Path, meta: Meta, version: DownloadVersion, state: JobSt
     if version is DownloadVersion.SERVED:
         version = served_version(meta)
     upload = None if version is DownloadVersion.REASONED else _find_upload(data_dir, meta.generation)
-    return _file(data_dir, meta, version, upload, _recorded(state, meta))
+    return _file(data_dir, meta, version, upload, served)
 
 
-def find_downloads(data_dir: Path, meta: Meta, state: JobState) -> list[OntologyFile]:
-    """Return the versions the home page offers, given the job state: the ontology as served first, then the others.
+def find_downloads(data_dir: Path, meta: Meta, load: ServedLoad) -> list[OntologyFile]:
+    """Return the versions the home page offers, given the load's record: the ontology as served first, then the others.
 
     It reads the file system, so run it in a thread.
     """
     served = served_version(meta)
     upload = _find_upload(data_dir, meta.generation)
-    recorded = _recorded(state, meta)
     found = []
     others = [version for version in DownloadVersion if version not in {DownloadVersion.SERVED, served}]  # in order
     for version in (served, *others):
         with contextlib.suppress(DownloadNotFoundError):
-            found.append(_file(data_dir, meta, version, upload, recorded))
+            found.append(_file(data_dir, meta, version, upload, load))
     return found
 
 
-def _recorded(state: JobState, meta: Meta) -> JobState | None:
-    """Return the job state if it's the ready generation's load's, whose hashes it records; else None."""
-    return state if state.generation == meta.generation else None
-
-
-def kept_hashes(data_dir: Path, state: JobState) -> JobState:
-    """Return the job state with the SHA-256 of each file its load kept to download that it lacks, as the load records.
+def kept_hashes(data_dir: Path, load: ServedLoad) -> ServedLoad:
+    """Return the load's record with the SHA-256 of each file it kept to download that the record lacks.
 
     At startup (`browl.jobs._recover`), for a load stored before they were recorded (`JobContext.sha256`), or whose
     file couldn't be read when it was: the upload, and a gzipped one's decompressed content under its name without
@@ -338,18 +331,17 @@ def kept_hashes(data_dir: Path, state: JobState) -> JobState:
     Functional Syntax upload's Turtle; and the reasoned ontology if a reasoner ran. A file that's gone, or isn't a
     regular file on the jobs volume, or can't be read, is left out. It reads the files whole, so run it in a thread.
     """
-    assert state.generation is not None  # a job's (`browl.jobs._needs_hashes`)
-    directory = data_dir / UPLOADS_DIR / str(state.generation)
+    directory = data_dir / UPLOADS_DIR / str(load.generation)
     paths = []
-    if (upload := _find_upload(data_dir, state.generation)) is not None:
+    if (upload := _find_upload(data_dir, load.generation)) is not None:
         path, syntax, _ = upload
         paths.append(path)
         if syntax is FileSyntax.OFN:
             paths.append(directory / CONVERTED)
-    if state.reasoner is not Reasoner.NONE:
+    if load.reasoner is not Reasoner.NONE:
         paths.append(directory / REASONED)
-    hashes = dict(state.sha256)
-    single_gzip_member = state.single_gzip_member
+    hashes = dict(load.sha256)
+    single_gzip_member = load.single_gzip_member
     for path in paths:
         if {path.name, plain_path(path).name} <= hashes.keys():
             continue
@@ -365,7 +357,7 @@ def kept_hashes(data_dir: Path, state: JobState) -> JobState:
                 logger.warning("Not hashing %s: %s", path, error)
         except (OSError, GunzipError):
             logger.warning("Couldn't hash %s", path, exc_info=True)
-    return replace(state, sha256=hashes, single_gzip_member=single_gzip_member)
+    return replace(load, sha256=hashes, single_gzip_member=single_gzip_member)
 
 
 def _gzip_hashes(path: Path) -> tuple[str, str, bool]:
@@ -391,9 +383,9 @@ def _file(
     meta: Meta,
     version: DownloadVersion,
     upload: tuple[Path, FileSyntax, bool] | None,
-    recorded: JobState | None,
+    load: ServedLoad,
 ) -> OntologyFile:
-    """Return a version's file, not `served`'s, given the load's upload (`_find_upload`) and its job state, if recorded.
+    """Return a version's file, not `served`'s, given the load's upload (`_find_upload`) and its record.
 
     Raises:
         DownloadNotFoundError: The version doesn't exist for this load, or its file is gone.
@@ -402,17 +394,17 @@ def _file(
     if version is DownloadVersion.REASONED:
         if meta.reasoner is Reasoner.NONE:
             raise DownloadNotFoundError("This load ran no reasoner, so there's no reasoned ontology.")
-        return _checked(data_dir, meta, version, directory / REASONED, FileSyntax.TURTLE, False, recorded)
+        return _checked(data_dir, meta, version, directory / REASONED, FileSyntax.TURTLE, False, load)
     if upload is None:
         raise DownloadNotFoundError(_gone(version))
     path, syntax, gzipped = upload
     if version is DownloadVersion.UPLOADED:
-        return _checked(data_dir, meta, version, path, syntax, gzipped, recorded)
+        return _checked(data_dir, meta, version, path, syntax, gzipped, load)
     if syntax is not FileSyntax.OFN:
         raise DownloadNotFoundError(
             f"Only an OWL Functional Syntax upload is converted to Turtle, and this one is {syntax}."
         )
-    return _checked(data_dir, meta, version, directory / CONVERTED, FileSyntax.TURTLE, False, recorded)
+    return _checked(data_dir, meta, version, directory / CONVERTED, FileSyntax.TURTLE, False, load)
 
 
 def _find_upload(data_dir: Path, generation: int) -> tuple[Path, FileSyntax, bool] | None:
@@ -445,7 +437,7 @@ def _checked(
     path: Path,
     syntax: FileSyntax,
     gzipped: bool,
-    recorded: JobState | None,
+    load: ServedLoad,
 ) -> OntologyFile:
     """Return a file to download, once it's found to be a regular file on the jobs volume, with what its load recorded.
 
@@ -458,7 +450,6 @@ def _checked(
         if path.is_symlink():
             logger.warning("Not serving %s, which isn't a regular file on the jobs volume", path)
         raise DownloadNotFoundError(_gone(version)) from None
-    hashes = recorded.sha256 if recorded is not None else {}
     return OntologyFile(
         version,
         path,
@@ -466,20 +457,20 @@ def _checked(
         gzipped,
         stat,
         download_name(meta.ontology_iri, syntax, version),
-        sha256=hashes.get(plain_path(path).name),
-        gzip_sha256=hashes.get(path.name) if gzipped else None,
-        single_gzip_member=gzipped and recorded is not None and recorded.single_gzip_member,
+        sha256=load.sha256.get(plain_path(path).name),
+        gzip_sha256=load.sha256.get(path.name) if gzipped else None,
+        single_gzip_member=gzipped and load.single_gzip_member,
     )
 
 
-async def read_downloads(request: Request, meta: Meta, state: JobState) -> tuple[Download, ...]:
-    """Return the versions the home page offers (`find_downloads`), with their links and hashes, given the job state.
+async def read_downloads(request: Request, meta: Meta, load: ServedLoad) -> tuple[Download, ...]:
+    """Return the versions the home page offers (`find_downloads`), with links and hashes, given the load's record.
 
     The ontology as served links to the `served` routes, which keep their URL from load to load; the others link to
     their version's.
     """
     settings: Settings = request.app.state.settings
-    found = await anyio.to_thread.run_sync(find_downloads, settings.data_dir, meta, state)
+    found = await anyio.to_thread.run_sync(find_downloads, settings.data_dir, meta, load)
     served = served_version(meta)
     downloads = []
     for file in found:
@@ -705,11 +696,12 @@ async def _find(request: Request, name: str, format_: RdfFormat | None = None) -
     state = await request.app.state.jobs.current()
     meta = await read_derived(request, read_meta, state)
     settings: Settings = request.app.state.settings
+    load = served_load(state)
     try:
-        file = await anyio.to_thread.run_sync(find_file, settings.data_dir, meta, version, state)
+        file = await anyio.to_thread.run_sync(find_file, settings.data_dir, meta, version, load)
         if format_ is not None and file.syntax is FileSyntax.OFN:
             turtle = DownloadVersion.UPLOADED_TURTLE
-            file = await anyio.to_thread.run_sync(find_file, settings.data_dir, meta, turtle, state)
+            file = await anyio.to_thread.run_sync(find_file, settings.data_dir, meta, turtle, load)
     except DownloadNotFoundError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from None
     if format_ is None or FORMAT_SPECS[format_].syntax is file.syntax:
@@ -721,9 +713,9 @@ def _headers(meta: Meta, sha256: str | None, suffix: str = "", *, weak: bool = F
     """Return a response's validators and caching, given the hash its bytes are, or are made from, with a `suffix`.
 
     Raises:
-        NotCurrentError: There's no hash (`OntologyFile.sha256`): for a moment when another job has started since the
-            request passed the site's gate, or while another server worker records a load's hashes at startup; or if a
-            file couldn't be read then, which each start retries. The app then serves "loading".
+        NotCurrentError: There's no hash (`OntologyFile.sha256`): for a moment while another server worker records a
+            load's hashes at startup; or if a file couldn't be read then, which each start retries. The app
+            then serves "loading".
     """
     if sha256 is None:
         raise NotCurrentError("the job state has no hash of the ready generation's file")
