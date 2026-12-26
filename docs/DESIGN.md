@@ -4271,9 +4271,7 @@ flowchart LR
         P32["P-32 Reasoner progress"]
         P36["P-36 Cancel a load"]
         P50["P-50 Load step history"]
-        P86["P-86 Serve while loading"]
     end
-    P86 --> P36
     S5b["S-5b OLS4 comparison"]
 ```
 
@@ -4390,7 +4388,7 @@ go into this document.
 | P-55 | Automated accessibility scan: axe-core's WCAG 2.1 A and AA rules on every page and interactive state, in both themes, in the browser tests and so in CI, with a reviewed list of exceptions (empty); fixes what it found: the hierarchy column's resize handle without `aria-valuenow` at the default width, autocomplete options that held links, and the "loading" page's timed refresh, now only without JS (it polls its progress instead) | U-17 | P-34 | Done | [#279](https://github.com/jclerman/browl/issues/279) |
 | P-64 | The sandbox writes only to an outbox: the jobs volume read-only in the sandbox but for `outbox/`, a subpath mount a one-shot `jobs-init` service creates; the app moves each output into the job's directory with `rename()` and checks it there (a regular file with one link), opening job files with `O_NOFOLLOW`; Docker Engine 26 and Compose 2.26 or later (2.4, "The sandbox"; found by P-61's review) | A-3, A-4 | P-30 | Done | [#296](https://github.com/jclerman/browl/issues/296) |
 | P-80 | `browl backup` and `browl restore`: archive a deployment's `data`, `fuseki` and `jobs` volumes to a folder, with the services stopped meanwhile, and replace the volumes from one, after checking it and asking; `make backup` and `make restore` (2.12) | O-9 | P-3 | Done | [#370](https://github.com/jclerman/browl/issues/370) |
-| P-86 | Keep serving the current ontology while a new one loads, and after a load that fails: the served load's record apart from the latest job's; a load's store, files and derived data deleted once it isn't served and requests in progress have ended; an option on the upload form to stop serving the current one during the load, when there isn't room for both; new conversions refused during a load (2.4, 2.10, 2.13) | U-16 | P-5, P-9, P-61 | In progress | [#387](https://github.com/jclerman/browl/issues/387) |
+| P-86 | Keep serving the current ontology while a new one loads, and after a load that fails: the served load's record apart from the latest job's; a load's store, files and derived data deleted once it isn't served and requests in progress have ended; an option on the upload form to stop serving the current one during the load, when there isn't room for both; new conversions refused during a load (2.4, 2.10, 2.13) | U-16 | P-5, P-9, P-61 | Done | [#387](https://github.com/jclerman/browl/issues/387) |
 | P-26 | Update README: remove Owlready2 and Fuseki (now the OWLAPI via JPype); replace "cached once built" with the bounded cache | | | Done | [#7](https://github.com/jclerman/browl/pull/7) |
 
 ### Later
