@@ -54,6 +54,7 @@ from browl.rdf import IRI, RDFS
 from browl.settings import Settings
 from tests.conftest import DATA
 from tests.helpers import (
+    CANNED_ANSWERS,
     DC_TITLE,
     DCTERMS_TITLE,
     END,
@@ -83,7 +84,9 @@ from tests.helpers import (
     job,
     make_app,
     make_settings,
+    named,
     new_dataset,
+    query_name,
     sent_query,
     until_sync,
     values_of,
@@ -173,6 +176,43 @@ async def test_stage_builds_database(settings: Settings) -> None:
     assert graphs == [()]  # the ontology's IRIs come from its own graph
 
 
+@pytest.mark.parametrize(
+    ("imports", "scan"),
+    [([], "predicates"), ([ImportResult(f"{EX}i", triples=3)], "graphs-predicates")],
+    ids=["alone", "imports"],
+)
+async def test_queries_named(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, imports: list[ImportResult], scan: str
+) -> None:
+    """Check the names of the queries a whole pre-caching run sends, in order, so none has another's (#384)."""
+    # An undeclared property is used, so the run asks for its structural evidence.
+    properties = f"?property\t?{END_VARIABLE}\n<{EX}used>\t\n\ttrue\n"
+    monkeypatch.setitem(CANNED_ANSWERS, frozenset({"property", END_VARIABLE}), properties)
+    queries: list[str] = []
+    async with fuseki(queries=queries) as http:
+        await pre_caching_stage(job(settings, 7, imports), http)
+    assert [query_name(query) for query in queries] == [
+        "ontology-header",
+        "entity-list.rq",
+        "property-facts",
+        "sub-properties",
+        scan,
+        "structural-evidence",
+        "deprecated.rq",
+        "name-values",
+        "member-types.rq",
+        "naming-properties",
+        "annotation-values",
+        "super-properties",
+        "hierarchy-edges",
+        "owner-map.rq",
+        "axiom-triples.rq",
+        "axiom-not-triples.rq",
+        "axiom-adjustments.rq",
+        "axiom-property-axioms.rq",
+    ]
+
+
 async def test_stage_reports_progress(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that the stage reports reading the header, then each hook's number, name, time so far and phase.
 
@@ -183,7 +223,7 @@ async def test_stage_reports_progress(settings: Settings, monkeypatch: pytest.Mo
 
     @hook()
     async def fill(context: PreCacheContext) -> None:
-        async with context.bulk_select("SELECT ?entity ?type WHERE { ?entity a ?type }") as stream:
+        async with context.bulk_select(named("SELECT ?entity ?type WHERE { ?entity a ?type }")) as stream:
             await asyncio.sleep(0)  # as if no row had arrived yet
             async for _ in stream:
                 await asyncio.sleep(0)  # a turn of the event loop per row
@@ -223,10 +263,10 @@ async def test_stage_reports_latest_stream(settings: Settings, monkeypatch: pyte
 
     @hook()
     async def fill(context: PreCacheContext) -> None:
-        async with context.bulk_select(query) as outer:
+        async with context.bulk_select(named(query)) as outer:
             async for _ in outer:
                 await asyncio.sleep(0)
-                async with context.bulk_select(query) as inner:
+                async with context.bulk_select(named(query)) as inner:
                     await asyncio.sleep(0)
                     async for _ in inner:
                         await asyncio.sleep(0)
@@ -268,7 +308,7 @@ async def test_stage_hook_query_fails(settings: Settings) -> None:
 
     @hook()
     async def entities(context: PreCacheContext) -> None:
-        async with context.bulk_select("SELECT ?s WHERE { ?s ?p ?o }") as stream:
+        async with context.bulk_select(named("SELECT ?s WHERE { ?s ?p ?o }")) as stream:
             [row async for row in stream]
 
     async with fuseki(ONTOLOGY_RESULT, f"?s\t?{END_VARIABLE}\n<{EX}a>\t\n") as http:
@@ -631,17 +671,17 @@ async def test_stage_on_real_fuseki(settings: Settings, loaded: tuple[httpx2.Asy
             "grouped": "SELECT ?p (COUNT(*) AS ?n) WHERE { ?s ?p ?o } GROUP BY ?p",
         }
         for name, query in queries.items():
-            async with context.bulk_select(query) as stream:
+            async with context.bulk_select(named(query)) as stream:
                 rows = [row async for batch in batched(stream) for row in batch]
             counts[name] = len(rows)
             if name == "ordered":
                 assert stream.variables == ("o", "s")
-        async with context.bulk_select("SELECT ?s WHERE { ?s ?p ?o }", imports=False) as stream:
+        async with context.bulk_select(named("SELECT ?s WHERE { ?s ?p ?o }"), imports=False) as stream:
             counts["own"] = len([row async for row in stream])
         # Named by `FROM` here, so the protocol parameters the bulk queries are sent with are checked against it.
         union_from = " ".join(f"FROM <{graph}>" for graph in UNION_GRAPHS)
         total = f"SELECT (COUNT(*) AS ?n) {union_from} WHERE {{ ?s ?p ?o }}"
-        counts["expected"] = count_of(await context.sparql.select(context.dataset, total))
+        counts["expected"] = count_of(await context.sparql.select(context.dataset, named(total)))
 
     context = job(settings, generation, [ImportResult(f"{EX}imported", triples=20_000)])
     await pre_caching_stage(context, http, hooks=[count])

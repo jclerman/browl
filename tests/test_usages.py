@@ -15,8 +15,7 @@ from browl import axioms, owlapi
 from browl import usages as usages_module
 from browl.derived import NotCurrentError, entities_with_iri
 from browl.enums import UsageRootKind, UsageSource
-from browl.fuseki import UNION_GRAPHS, FusekiClient, SparqlError
-from browl.precache.core import PREFIXES
+from browl.fuseki import PREFIXES, UNION_GRAPHS, FusekiClient, SparqlError
 from browl.rdf import IRI, RDF, RDFS, BlankNode, Literal, RDFSyntaxError, Term, ntriples_iris
 from browl.settings import Settings
 from browl.usage_tab import sorted_usages
@@ -31,7 +30,7 @@ from browl.usages import (
     read_usages,
     read_values,
 )
-from tests.helpers import connect, fresh_generation, fuseki, loaded, make_settings, ontology_ntriples
+from tests.helpers import connect, fresh_generation, fuseki, loaded, make_settings, named, ontology_ntriples
 
 pytestmark = pytest.mark.anyio
 
@@ -215,7 +214,7 @@ async def usage_triples(store: UsageStore, iri: str, usage: Usage) -> bytes:
                 where = f"{node} owl:annotatedSource ?s ; owl:annotatedProperty ?p ; owl:annotatedTarget ?t"
                 queries.append(f"CONSTRUCT {{ ?s ?p ?t }} WHERE {{ {where} }}")
     for query in queries:
-        triples += await sparql.construct(dataset, PREFIXES + query)
+        triples += await sparql.construct(dataset, named(query, PREFIXES))
     return await with_types(store, triples)
 
 
@@ -243,7 +242,7 @@ async def with_types(store: UsageStore, triples: bytes) -> bytes:
     values = " ".join(f"<{each}>" for each in sorted(ntriples_iris(triples)))
     where = f"VALUES ?iri {{ {values} }} VALUES ?type {{ {DECLARATION_TYPES} }} ?iri a ?type"
     return triples + await store.sparql.construct(
-        store.dataset, f"{PREFIXES}CONSTRUCT {{ ?iri a ?type }} WHERE {{ {where} }}"
+        store.dataset, named(f"CONSTRUCT {{ ?iri a ?type }} WHERE {{ {where} }}", PREFIXES)
     )
 
 
@@ -255,9 +254,10 @@ async def test_usages_match_owlapi(store: UsageStore, ntriples: bytes, settings:
     with closing(connect(settings, store.generation)) as connection:
         iris = sorted({iri for (iri,) in connection.execute("SELECT iri FROM entity")})
     described = {
-        iri: await with_types(store, await store.sparql.construct(store.dataset, f"DESCRIBE <{iri}>")) for iri in iris
+        iri: await with_types(store, await store.sparql.construct(store.dataset, named(f"DESCRIBE <{iri}>")))
+        for iri in iris
     }
-    subjects = await store.sparql.construct(store.dataset, "DESCRIBE ?s WHERE { ?s ?p ?o FILTER isIRI(?s) }")
+    subjects = await store.sparql.construct(store.dataset, named("DESCRIBE ?s WHERE { ?s ?p ?o FILTER isIRI(?s) }"))
     expected = owlapi_usages(ntriples, described, subjects)
     for iri in iris:
         usages = await read_usages(store, iri)

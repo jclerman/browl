@@ -354,7 +354,7 @@ its base, running as the tests' user. Run outside Compose, the app writes to `/d
 | Configuration | pydantic-settings | Defaults in code; environment variables override. _(Q13)_ |
 | Ontology store | Apache Jena Fuseki with TDB2, in its own container | Queried with SPARQL over HTTP. Jena 6 needs Java 21. _(S-4)_ |
 | SPARQL client | HTTPX2 (async) | Pydantic's maintained continuation of HTTPX, which Starlette's test client also prefers. Plain SPARQL protocol; results read as TSV, fragments as N-Triples. |
-| Parsing results and RDF text | browl's own strict parsers (`browl.rdf`); rdflib in tests only | SPARQL TSV results and N-Triples are parsed as they stream, every cell and line checked, so error text Fuseki appends can't pass (2.14); fragments are pruned with the same N-Triples parser (2.8). rdflib's TSV parser doesn't stream and is slow, and its N-Triples parser accepts comments. pyoxigraph was tried for TSV and not adopted (#265; below the table). Two regex scans stay: `browl.imports`'s `_NT_IMPORT` matches only the lines a byte search finds in ROBOT's multi-GB output, cheaper than any full parse; `browl.prefixes`'s `_TURTLE_DIRECTIVE` reads directives from a file's truncated head, which a full parser rejects. The load-time IRI check (2.4, "IRIs") parses only the lines a byte search flags, with `browl.rdf`'s N-Triples patterns. Queries are filled from `.rq` templates (`browl.fuseki.filled_query`), their dataset sent as protocol parameters (2.4), so browl never edits query text otherwise; rdflib can't reliably turn algebra back into query text, and checks the templates in tests. |
+| Parsing results and RDF text | browl's own strict parsers (`browl.rdf`); rdflib in tests only | SPARQL TSV results and N-Triples are parsed as they stream, every cell and line checked, so error text Fuseki appends can't pass (2.14); fragments are pruned with the same N-Triples parser (2.8). rdflib's TSV parser doesn't stream and is slow, and its N-Triples parser accepts comments. pyoxigraph was tried for TSV and not adopted (#265; below the table). Two regex scans stay: `browl.imports`'s `_NT_IMPORT` matches only the lines a byte search finds in ROBOT's multi-GB output, cheaper than any full parse; `browl.prefixes`'s `_TURTLE_DIRECTIVE` reads directives from a file's truncated head, which a full parser rejects. The load-time IRI check (2.4, "IRIs") parses only the lines a byte search flags, with `browl.rdf`'s N-Triples patterns. Queries are filled from templates (`browl.fuseki.NamedQuery.filled`), most of them `.rq` files, and sent after a comment with their name and the prologue, their dataset as protocol parameters (2.4). Otherwise browl only adds a `LIMIT` or wraps a bulk query whole (2.14), so it never edits query text; rdflib can't reliably turn algebra back into query text, and checks the templates in tests. |
 | Content negotiation | python-mimeparse (`best_match`), the Falcon project's; MIT | Chooses an entity URL's RDF format or page from `Accept` (2.3), rather than a parser of browl's own. It compares media types as given ([python-mimeparse#55](https://github.com/falconry/python-mimeparse/issues/55)), so browl lowercases the header, and raises on a comma in a quoted parameter (#58), which gets the page. _(P-65)_ |
 | Manchester rendering | browl's own, in Python, from a typed tree of the axioms the OWLAPI parses (`browl.owl`) | The OWLAPI, from the classes bundled in `robot.jar`, parses per-page fragments; see [2.8](#28-entity-pages). _(post-log; P-15b)_ |
 | Python ↔ Java bridge | JPype | One JVM per process, started at app startup. _(post-log)_ |
@@ -1039,6 +1039,23 @@ queries; the kernel evicted the store's cached pages instead, and the bulk queri
 the bulk queries alone take Fuseki's anonymous memory, which the kernel can't evict, to 1.2–1.3 GiB at the default heap,
 so don't set the limit below the heap plus 0.5 GiB. Below 1,792 MiB the JVM picks SerialGC instead of G1, which made no
 difference here. A 768 MB heap passed the bulk queries but saved nothing.
+
+**Logs** ([#384](https://github.com/jclerman/browl/issues/384)). Docker doesn't limit a container's log by default, and
+Fuseki logs every query's full text: a small server serving RadLex to crawlers got 2.2 GB of it a day, until its disk
+was full. So:
+
+- **Every Compose service's log is capped**, from one YAML anchor, by default at 5 files of 50 MB
+  (`BROWL_LOG_MAX_FILES`, `BROWL_LOG_MAX_FILE_SIZE`; 2.12). The `json-file` driver is named, since Docker refuses these
+  options with some others, such as `journald`, which a host may have as its default. On Kubernetes the kubelet rotates
+  the logs.
+- **Every query has a name.** `FusekiClient` sends only a `NamedQuery`, never a plain string, and starts each with a
+  comment before the prologue: `# entity-axioms.rq <IRI>`, the IRI only if the query is about one entity. A query in a
+  file has the file's name (`sparql_file`). The name and IRI are checked, so neither can end the comment and add to the
+  query.
+- **Fuseki logs the name, not the text** (`docker/fuseki/log4j2.properties`): the comment, then the result's line, with
+  its duration. `FUSEKI_LOG_QUERIES=full` logs everything, as Jena does by default. Warnings, errors, the startup and
+  other requests, such as an update, which browl never sends, are logged whole either way, and an unknown value means
+  `names`, so a typo doesn't lose the log.
 
 ### 2.5 Derived data (pre-caching)
 
@@ -3819,8 +3836,9 @@ builds each service from source instead, under Compose's own image names (`browl
 workflow's Bake builds do. Either way the app's `.env` is the project directory's, or the file `BROWL_ENV_FILE` names.
 In a clone, `--env-file` doesn't stop Compose reading that `.env` to interpolate the included file: the named file's
 values win, and `.env` fills in the rest. Compose reads a few variables of its own from `.env`, not browl settings:
-`BROWL_PORT`, the app's host port; `FUSEKI_HEAP` and `FUSEKI_MEM_LIMIT` (2.4); and `SANDBOX_MEM_LIMIT`, the sandbox's
-memory limit, none by default, which must hold `REASONER_MAX_HEAP` plus about 0.5 GiB. Upgrading a stack from before
+`BROWL_PORT`, the app's host port; `FUSEKI_HEAP` and `FUSEKI_MEM_LIMIT` (2.4); `BROWL_LOG_MAX_FILE_SIZE`,
+`BROWL_LOG_MAX_FILES` and `FUSEKI_LOG_QUERIES` (2.4, Logs); and `SANDBOX_MEM_LIMIT`, the sandbox's memory limit, none
+by default, which must hold `REASONER_MAX_HEAP` plus about 0.5 GiB. Upgrading a stack from before
 P-30 leaves its earlier uploads on the `data` volume, hidden under the `jobs` mount; with the stack stopped (`docker
 compose stop`, as removing the mount point breaks a running app's mount), remove them with `docker run --rm -v
 browl_data:/old browl-app rm -rf /old/uploads` (for the Compose project `browl`).

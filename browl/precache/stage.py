@@ -19,7 +19,7 @@ import httpx2
 
 from browl import derived
 from browl.derived import Meta
-from browl.fuseki import BulkSelectStream, FusekiClient, SparqlError, ping
+from browl.fuseki import BulkSelectStream, FusekiClient, NamedQuery, SparqlError, ping
 from browl.jobs import PROGRESS_S, JobContext
 from browl.jobtypes import StageError
 from browl.loading import dataset_name, read_upload_prefixes
@@ -227,13 +227,13 @@ class _CountingClient(FusekiClient):
 
     @asynccontextmanager
     async def bulk_select(
-        self, dataset: str, query: str, prologue: str = "", *, default_graphs: tuple[IRI, ...] = ()
+        self, dataset: str, query: NamedQuery, *, default_graphs: tuple[IRI, ...] = ()
     ) -> AsyncIterator[BulkSelectStream]:
         """Run a bulk SELECT query, counting its rows (`FusekiClient.bulk_select`)."""
         self.streams += 1
         self.received = 0
         try:
-            async with super().bulk_select(dataset, query, prologue, default_graphs=default_graphs) as stream:
+            async with super().bulk_select(dataset, query, default_graphs=default_graphs) as stream:
                 yield _CountedStream(stream, self)
         finally:
             self.streams -= 1

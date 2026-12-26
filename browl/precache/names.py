@@ -7,18 +7,22 @@ import functools
 import sqlite3
 from collections.abc import Sequence
 
+from browl.fuseki import NamedQuery
 from browl.names import BLANK, LAST_CHAR, curie_prefixes, name_property_iris, normalize, rank_tables
 from browl.precache.core import PreCacheContext, batched, hook
 from browl.rdf import Literal, Term
 
-NAME_VALUES = """SELECT ?entity ?name ?property ?value
-WHERE {{
-  VALUES ?name {{ {properties} }}
+NAME_VALUES = NamedQuery(
+    "name-values",
+    """SELECT ?entity ?name ?property ?value
+WHERE {
+  VALUES ?name { $properties }
   ?property rdfs:subPropertyOf* ?name .
   ?entity ?property ?value .
   FILTER (isIRI(?entity) && isLiteral(?value))
-}}"""
-"""Every value of each name property (`{properties}`: their IRIs, in `<>`) and of its sub-properties, transitively
+}""",
+)
+"""Every value of each name property (`$properties`: their IRIs, in `<>`) and of its sub-properties, transitively
 (rdfs5, rdfs7), through a property path rather than an RDFS-inferring dataset (DESIGN.md §2.5). The path's zero-length
 step gives the name property itself, and it reaches each property once, however the sub-properties cycle."""
 
@@ -47,7 +51,8 @@ async def names(context: PreCacheContext) -> None:
     properties = name_property_iris(settings)
     await context.db.run(_create_staging)
     if properties:
-        query = NAME_VALUES.format(properties=" ".join(f"<{iri}>" for iri in properties))
+        listed = " ".join(f"<{iri}>" for iri in properties)
+        query = NAME_VALUES.filled({"$properties": listed})
         async with context.bulk_select(query) as stream:
             columns = tuple(stream.variables.index(name) for name in ("entity", "name", "property", "value"))
             async for batch in batched(stream):

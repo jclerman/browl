@@ -17,7 +17,6 @@ from browl.annotation_properties import (
     candidates,
 )
 from browl.precache import entities
-from browl.precache.core import PREFIXES
 from browl.rdf import OWL, RDFS, XSD
 from browl.settings import Settings
 from tests.helpers import connect, loaded, make_settings
@@ -183,8 +182,8 @@ def test_structural() -> None:
     """Check which properties the entities hook's query finds structural evidence for, on rdflib."""
     graph = Graph().parse(data=ONTOLOGY, format="turtle")
     properties = {str(term) for triple in graph for term in triple if str(term).startswith(EX)}
-    query = entities.STRUCTURAL.replace("$properties", " ".join(f"<{iri}>" for iri in sorted(properties)))
-    found = {str(row[Variable("property")]) for row in graph.query(PREFIXES + query).bindings}
+    query = entities.STRUCTURAL.filled({"$properties": " ".join(f"<{iri}>" for iri in sorted(properties))})
+    found = {str(row[Variable("property")]) for row in graph.query(query.sent).bindings}
     assert found == STRUCTURAL | {f"{EX}op", f"{EX}dp"}  # declared, so never asked about
 
 

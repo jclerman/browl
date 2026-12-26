@@ -1,6 +1,6 @@
 # Every declared class, property, named individual and datatype, with its type, from the ontology and its imports (the
 # entities pre-caching hook, browl.precache.entities). The merge of their graphs is a set, so each (entity, type) comes
-# once. The prologue (browl.precache.core.PREFIXES) is added when it's run.
+# once. The prologue (browl.fuseki.PREFIXES) is added when it's run.
 SELECT ?entity ?type
 WHERE {
   VALUES ?type {

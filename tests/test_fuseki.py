@@ -3,6 +3,7 @@
 import asyncio
 import urllib.parse
 from collections.abc import AsyncIterator, Callable, Coroutine
+from contextlib import AbstractAsyncContextManager
 from typing import Any
 
 import httpx2
@@ -16,13 +17,14 @@ from browl.fuseki import (
     TSV,
     UNION_GRAPHS,
     FusekiClient,
+    NamedQuery,
     ResultTooLargeError,
     SelectResult,
     SparqlError,
     SparqlTimeoutError,
 )
-from browl.rdf import IRI, RDF_LANG_STRING, XSD, Literal
-from tests.helpers import fuseki_dataset, sent_query
+from browl.rdf import IRI, RDF_LANG_STRING, XSD, Literal, RDFSyntaxError
+from tests.helpers import fuseki_dataset, named, sent_query
 
 pytestmark = pytest.mark.anyio
 
@@ -73,12 +75,96 @@ async def test_select_request() -> None:
         requests.append(request)
         return httpx2.Response(200, headers={"Content-Type": TSV}, content=b"?s\n")
 
-    await stub(handler).select("gen-3", "SELECT ?s WHERE { ?s ?p ?o }")
+    await stub(handler).select("gen-3", named("SELECT ?s WHERE { ?s ?p ?o }"))
     [request] = requests
     assert request.method == "POST"
     assert str(request.url) == "http://fuseki:3030/gen-3/sparql"
     assert request.headers["Accept"] == TSV
-    assert urllib.parse.parse_qs(request.content.decode()) == {"query": ["SELECT ?s WHERE { ?s ?p ?o }"]}
+    assert urllib.parse.parse_qs(request.content.decode()) == {"query": ["# test\n\nSELECT ?s WHERE { ?s ?p ?o }"]}
+
+
+METHODS = pytest.mark.parametrize(
+    ("method", "arguments", "raw"),
+    [
+        ("select", (), False),
+        ("select_stream", (), False),
+        ("bulk_select", (), False),
+        ("construct", (), True),
+        ("construct_stream", (), True),
+        ("construct_as", ("text/turtle",), True),
+    ],
+)
+"""Each method that sends a query, its further arguments, and whether it sends the query raw, not as a form."""
+
+
+async def send(client: FusekiClient, method: str, query: object, *arguments: str) -> None:
+    """Send a query with a method of the client, reading none of a stream."""
+    call = getattr(client, method)("ds", query, *arguments)
+    if isinstance(call, AbstractAsyncContextManager):
+        async with call:
+            pass
+    else:
+        await call
+
+
+@METHODS
+@pytest.mark.parametrize(
+    ("entity", "comment"), [(None, "# q-1.rq\n"), (IRI("http://example.org/é"), "# q-1.rq <http://example.org/é>\n")]
+)
+async def test_name_sent(method: str, arguments: tuple[str, ...], raw: bool, entity: IRI | None, comment: str) -> None:
+    """Check that the bytes each method sends start with the query's name, and its entity, before the prologue."""
+    bodies: list[bytes] = []
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        bodies.append(request.content)
+        content = f"?{END_VARIABLE}\ntrue\n" if request.headers["Accept"] == TSV else ""
+        return httpx2.Response(200, headers={"Content-Type": request.headers["Accept"]}, content=content)
+
+    await send(stub(handler), method, NamedQuery("q-1.rq", "QUERY", "PREFIX : <x:>", entity), *arguments)
+    [body] = bodies
+    start = f"{comment}PREFIX : <x:>\n"
+    assert body.startswith(start.encode() if raw else f"query={urllib.parse.quote_plus(start)}".encode())
+
+
+@METHODS
+async def test_plain_string_refused(method: str, arguments: tuple[str, ...], raw: bool) -> None:
+    """Check that no method sends a query that's a plain string, which has no name."""
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        raise AssertionError("a query was sent")
+
+    with pytest.raises(TypeError, match="must be a NamedQuery, which has a name, not a str"):
+        await send(stub(handler), method, "# q.rq\nSELECT * { ?s ?p ?o }", *arguments)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        *("", "a\nDROP ALL #", "a\r", "a\n", "a b", "a <x:y>", "a\\u000A", "a\u2028", "A", "../a.rq", "a.rq.rq", "é"),
+        "a_b",  # Fuseki's log would hold the query's text: its pattern (docker/fuseki/log4j2.properties) has no "_"
+    ],
+)
+def test_query_name_checked(name: str) -> None:
+    """Check that a name that could end its comment, or be read as more than a name, is refused."""
+    with pytest.raises(ValueError, match="not a query name"):
+        NamedQuery(name, "SELECT")
+
+
+@pytest.mark.parametrize("iri", ["x:a\n", "x:a\nDROP ALL #", "x:a\rb", "x:a> b", "x:a b", "x:\\u000A", "a", ""])
+def test_query_entity_checked(iri: str) -> None:
+    """Check that an entity that isn't an IRI, so could end the comment, is refused, even one made unchecked."""
+    for make in (
+        lambda: NamedQuery("q", "SELECT", entity=IRI.trusted(iri)),
+        lambda: NamedQuery("q", "SELECT * { $entity ?p ?o }").for_entity(iri),
+    ):
+        with pytest.raises(RDFSyntaxError, match="not a valid IRI"):
+            make()
+
+
+def test_for_entity() -> None:
+    """Check that a query about an entity has its IRI in its text and its comment, which `limited` keeps."""
+    query = NamedQuery("q", "SELECT * { $entity ?p ?o }\n", prologue="").for_entity("http://example.org/a").limited(5)
+    assert query.sent == f"# q {A}\n\nSELECT * {{ {A} ?p ?o }}\nLIMIT 5\n"
 
 
 @pytest.mark.parametrize("graphs", [(), UNION_GRAPHS], ids=["none", "union"])
@@ -96,9 +182,9 @@ async def test_default_graphs(method: str, graphs: tuple[IRI, ...]) -> None:
         return httpx2.Response(200, headers={"Content-Type": content_type}, content=body)
 
     query = "SELECT ?s WHERE { ?s ?p ?o }" if method == "select" else "CONSTRUCT WHERE { ?s ?p ?o }"
-    await getattr(stub(handler), method)("ds", query, default_graphs=graphs)
+    await getattr(stub(handler), method)("ds", named(query), default_graphs=graphs)
     [request] = requests
-    assert sent_query(request) == (query, graphs)
+    assert sent_query(request) == (f"# test\n\n{query}", graphs)
     assert (request.headers["Content-Type"] == SPARQL_QUERY) is (method == "construct")
     if method == "construct" and not graphs:
         assert str(request.url) == "http://fuseki:3030/ds/sparql"  # no bare "?"
@@ -116,26 +202,26 @@ async def test_default_graphs_type(method: str, graphs: object) -> None:
         raise AssertionError("a query was sent")
 
     with pytest.raises(TypeError, match="tuple of IRIs"):
-        await getattr(stub(handler), method)("ds", "SELECT ?s WHERE { ?s ?p ?o }", default_graphs=graphs)
+        await getattr(stub(handler), method)("ds", named("SELECT ?s WHERE { ?s ?p ?o }"), default_graphs=graphs)
 
 
 async def test_select() -> None:
     """Check that a SELECT result's header and rows are parsed, with CRLF line ends and unbound values."""
-    result = await answer(f'?s\t?label\r\n{A}\t"x"@en\r\n{A}\t\r\n').select("ds", "SELECT")
+    result = await answer(f'?s\t?label\r\n{A}\t"x"@en\r\n{A}\t\r\n').select("ds", named("SELECT"))
     a = IRI("http://example.org/a")
     assert result == SelectResult(("s", "label"), [(a, Literal("x", RDF_LANG_STRING, "en")), (a, None)])
 
 
 async def test_select_no_rows() -> None:
     """Check that a result with only its header has no rows."""
-    assert await answer("?s\n").select("ds", "SELECT") == SelectResult(("s",), [])
+    assert await answer("?s\n").select("ds", named("SELECT")) == SelectResult(("s",), [])
 
 
 async def test_select_chunks_split_lines_and_characters() -> None:
     """Check that rows split across chunks, even inside a UTF-8 character, are put back together."""
     body = '?s\n"café \u2028"\n'.encode()
     split = body.index(b"\xc3") + 1  # inside é
-    result = await answer([body[:5], body[5:split], body[split:]]).select("ds", "SELECT")
+    result = await answer([body[:5], body[5:split], body[split:]]).select("ds", named("SELECT"))
     assert result.rows == [(Literal("café \u2028"),)]
 
 
@@ -145,7 +231,7 @@ async def test_long_line_in_many_chunks() -> None:
     body = f'?s\r\n"{value}"\r\n'.encode()
     chunks = [body[start : min(start + 1000, len(body) - 1)] for start in range(0, len(body) - 1, 1000)]
     chunks.append(body[-1:])  # the LF of the last CRLF
-    assert await answer(chunks).select("ds", "SELECT") == SelectResult(("s",), [(Literal(value),)])
+    assert await answer(chunks).select("ds", named("SELECT")) == SelectResult(("s",), [(Literal(value),)])
 
 
 @pytest.mark.parametrize("chunk_size", [10, 10_000], ids=["many-chunks", "one-chunk"])
@@ -155,13 +241,13 @@ async def test_line_too_long(chunk_size: int, monkeypatch: pytest.MonkeyPatch) -
     body = f'?s\n"{"x" * 1999}"\n'.encode()
     chunks = [body[start : start + chunk_size] for start in range(0, len(body), chunk_size)]
     with pytest.raises(SparqlError, match="line longer than 1000 characters"):
-        await answer(chunks).select("ds", "SELECT")
-    assert await answer(f'?s\n"{"x" * 998}"\n').select("ds", "SELECT")  # exactly at the limit
+        await answer(chunks).select("ds", named("SELECT"))
+    assert await answer(f'?s\n"{"x" * 998}"\n').select("ds", named("SELECT"))  # exactly at the limit
 
 
 async def test_select_stream() -> None:
     """Check that a streamed SELECT result gives its variables, then its rows as they arrive."""
-    async with answer([b"?s\n", f"{A}\n".encode(), f"{A}\n".encode()]).select_stream("ds", "SELECT") as stream:
+    async with answer([b"?s\n", f"{A}\n".encode(), f"{A}\n".encode()]).select_stream("ds", named("SELECT")) as stream:
         assert stream.variables == ("s",)
         assert [row async for row in stream] == [(IRI("http://example.org/a"),)] * 2
 
@@ -171,36 +257,36 @@ async def test_select_size_limit() -> None:
     chunks = [b"?s\n", f"{A}\n".encode(), f"{A}\n".encode()]
     size = sum(map(len, chunks))
     rows = [(IRI("http://example.org/a"),)] * 2
-    assert (await answer(chunks).select("ds", "SELECT", max_chars=size)).rows == rows
-    assert (await answer(chunks).select("ds", "SELECT")).rows == rows
+    assert (await answer(chunks).select("ds", named("SELECT"), max_chars=size)).rows == rows
+    assert (await answer(chunks).select("ds", named("SELECT"))).rows == rows
     with pytest.raises(ResultTooLargeError, match=f"longer than {size - 1} characters"):
-        await answer(chunks).select("ds", "SELECT", max_chars=size - 1)
+        await answer(chunks).select("ds", named("SELECT"), max_chars=size - 1)
 
 
 async def test_construct() -> None:
     """Check that a DESCRIBE or CONSTRUCT result comes back as checked N-Triples."""
     body = f"{TRIPLE}\n{TRIPLE}"
-    assert await answer(body, NTRIPLES).construct("ds", "DESCRIBE") == f"{TRIPLE}\n{TRIPLE}\n".encode()
+    assert await answer(body, NTRIPLES).construct("ds", named("DESCRIBE")) == f"{TRIPLE}\n{TRIPLE}\n".encode()
 
 
 async def test_construct_size_limit() -> None:
     """Check that a DESCRIBE or CONSTRUCT result larger than the limit fails, and one just within it doesn't."""
     body = f"{TRIPLE}\n{TRIPLE}\n"
     size = len(body.encode())
-    assert await answer(body, NTRIPLES).construct("ds", "DESCRIBE", max_bytes=size) == body.encode()
+    assert await answer(body, NTRIPLES).construct("ds", named("DESCRIBE"), max_bytes=size) == body.encode()
     with pytest.raises(ResultTooLargeError, match=f"larger than {size - 1} bytes"):
-        await answer(body, NTRIPLES).construct("ds", "DESCRIBE", max_bytes=size - 1)
+        await answer(body, NTRIPLES).construct("ds", named("DESCRIBE"), max_bytes=size - 1)
 
 
 async def test_construct_empty() -> None:
     """Check that an empty DESCRIBE or CONSTRUCT result is empty N-Triples."""
-    assert await answer("", NTRIPLES).construct("ds", "DESCRIBE") == b""
+    assert await answer("", NTRIPLES).construct("ds", named("DESCRIBE")) == b""
 
 
 async def test_construct_stream() -> None:
     """Check that a streamed DESCRIBE or CONSTRUCT result gives its lines as they arrive."""
     async with answer([f"{TRIPLE}\n{TRIPLE[:10]}".encode(), f"{TRIPLE[10:]}\n".encode()], NTRIPLES).construct_stream(
-        "ds", "CONSTRUCT"
+        "ds", named("CONSTRUCT")
     ) as lines:
         assert [line async for line in lines] == [TRIPLE, TRIPLE]
 
@@ -219,7 +305,7 @@ async def test_construct_stream() -> None:
 async def test_select_truncated(body: str) -> None:
     """Check that a 200 result cut short, with Fuseki's error text appended, fails instead of looking short."""
     with pytest.raises(SparqlError, match=r"(malformed|empty) SELECT result"):
-        await answer(body).select("ds", "SELECT")
+        await answer(body).select("ds", named("SELECT"))
 
 
 @pytest.mark.parametrize(
@@ -231,7 +317,7 @@ async def test_select_stream_truncated(body: str | list[bytes]) -> None:
     """Check that a streamed result fails at the appended error text, after the rows before it, in any chunk."""
     rows = []
     with pytest.raises(SparqlError, match="malformed SELECT result"):
-        async with answer(body).select_stream("ds", "SELECT") as stream:
+        async with answer(body).select_stream("ds", named("SELECT")) as stream:
             async for row in stream:
                 rows.append(row)
     assert rows == [(IRI("http://example.org/a"),)]
@@ -240,7 +326,7 @@ async def test_select_stream_truncated(body: str | list[bytes]) -> None:
 async def test_select_stream_later_chunks() -> None:
     """Check that each chunk's rows parse, as the first's do, such as an IRI with two '#'s, which Jena returns."""
     chunks = [f"?s\n{A}\n".encode(), b"<http://example.org/a#b#c>\n", f"{A}\n".encode()]
-    async with answer(chunks).select_stream("ds", "SELECT") as stream:
+    async with answer(chunks).select_stream("ds", named("SELECT")) as stream:
         rows = [row async for row in stream]
     assert rows == [(IRI("http://example.org/a"),), (IRI("http://example.org/a#b#c"),), (IRI("http://example.org/a"),)]
 
@@ -253,7 +339,7 @@ async def test_select_stream_later_chunks() -> None:
 async def test_construct_truncated(body: str) -> None:
     """Check that an N-Triples result with error text appended, or cut short, fails."""
     with pytest.raises(SparqlError, match="malformed N-Triples result"):
-        await answer(body, NTRIPLES).construct("ds", "DESCRIBE")
+        await answer(body, NTRIPLES).construct("ds", named("DESCRIBE"))
 
 
 QUERY_KINDS = pytest.mark.parametrize(
@@ -270,7 +356,7 @@ async def test_body_ends_early(method: str, content_type: str, body: str) -> Non
     error = httpx2.RemoteProtocolError("peer closed connection without sending complete message body")
     client = answer(body, content_type, error=error)
     with pytest.raises(SparqlError, match="the result broke off") as raised:
-        await getattr(client, method)("ds", "QUERY")
+        await getattr(client, method)("ds", named("QUERY"))
     assert raised.value.__cause__ is error
 
 
@@ -283,24 +369,24 @@ async def test_construct_as_request() -> None:
         return httpx2.Response(200, headers={"Content-Type": "text/turtle"}, content=b"")
 
     query = 'CONSTRUCT {\n<http://example.org/é> <http://example.org/p> "a b&c=d" .\n}\nWHERE {}\n'
-    await stub(handler).construct_as("gen-3", query, "text/turtle")
+    await stub(handler).construct_as("gen-3", named(query), "text/turtle")
     [request] = requests
     assert request.method == "POST"
     assert str(request.url) == "http://fuseki:3030/gen-3/sparql"
     assert request.headers["Accept"] == "text/turtle"
     assert request.headers["Content-Type"] == SPARQL_QUERY
-    assert request.content == query.encode()
+    assert request.content == f"# test\n\n{query}".encode()
 
 
 async def test_construct_as() -> None:
     """Check that a CONSTRUCT's result in a media type is returned as Fuseki sends it, and one in another type fails."""
     turtle = f"PREFIX ex: <http://example.org/>\n{TRIPLE}\n"
-    assert await answer(turtle, "text/turtle").construct_as("ds", "QUERY", "text/turtle") == turtle.encode()
+    assert await answer(turtle, "text/turtle").construct_as("ds", named("QUERY"), "text/turtle") == turtle.encode()
     with pytest.raises(SparqlError, match="not text/turtle"):
-        await answer(turtle, NTRIPLES).construct_as("ds", "QUERY", "text/turtle")
+        await answer(turtle, NTRIPLES).construct_as("ds", named("QUERY"), "text/turtle")
     error = httpx2.RemoteProtocolError("peer closed connection without sending complete message body")
     with pytest.raises(SparqlError, match="the result broke off"):
-        await answer(turtle, "text/turtle", error=error).construct_as("ds", "QUERY", "text/turtle")
+        await answer(turtle, "text/turtle", error=error).construct_as("ds", named("QUERY"), "text/turtle")
 
 
 @pytest.mark.parametrize("dataset", ["../$/compact/ds#", "$/datasets", "ds/sparql?x=", "", "ds\n"])
@@ -311,13 +397,13 @@ async def test_dataset_name_checked(dataset: str) -> None:
         raise AssertionError(f"sent {request.url}")
 
     with pytest.raises(ValueError, match="not a dataset name"):
-        await stub(handler).select(dataset, "SELECT")
+        await stub(handler).select(dataset, named("SELECT"))
 
 
 async def test_not_utf8() -> None:
     """Check that a body that isn't UTF-8 fails."""
     with pytest.raises(SparqlError, match="isn't UTF-8"):
-        await answer(b"?s\n\xff\n").select("ds", "SELECT")
+        await answer(b"?s\n\xff\n").select("ds", named("SELECT"))
 
 
 @pytest.mark.parametrize(
@@ -327,7 +413,7 @@ async def test_not_utf8() -> None:
 async def test_status(status: int, body: str) -> None:
     """Check that any status other than 2xx fails, with Fuseki's error text in the message."""
     with pytest.raises(SparqlError, match=f"Fuseki answered {status}") as raised:
-        await answer(body, "text/plain", status).select("ds", "SELECT")
+        await answer(body, "text/plain", status).select("ds", named("SELECT"))
     assert body in str(raised.value)
 
 
@@ -338,34 +424,34 @@ async def test_no_content_type() -> None:
         return httpx2.Response(204)
 
     with pytest.raises(SparqlError, match="no content type"):
-        await stub(handler).select("ds", "SELECT")
+        await stub(handler).select("ds", named("SELECT"))
 
 
 async def test_error_body_broken() -> None:
     """Check that an error status still fails clearly when its body can't be read."""
     client = answer("partial", "text/plain", 500, error=httpx2.RemoteProtocolError("closed"))
     with pytest.raises(SparqlError, match="Fuseki answered 500: \\(error body not read"):
-        await client.select("ds", "SELECT")
+        await client.select("ds", named("SELECT"))
 
 
 async def test_error_body_shortened() -> None:
     """Check that a long error body is shortened in the message."""
     with pytest.raises(SparqlError) as raised:
-        await answer("x" * 10_000, "text/plain", 500).select("ds", "SELECT")
+        await answer("x" * 10_000, "text/plain", 500).select("ds", named("SELECT"))
     assert len(str(raised.value)) < 1100
 
 
 async def test_wrong_content_type() -> None:
     """Check that a result in another format than the one asked for fails."""
     with pytest.raises(SparqlError, match="Fuseki sent text/html, not text/tab-separated-values"):
-        await answer("<html></html>", "text/html").select("ds", "SELECT")
+        await answer("<html></html>", "text/html").select("ds", named("SELECT"))
 
 
 async def test_unreachable() -> None:
     """Check that a connection failure is a SparqlError."""
     client = FusekiClient(httpx2.AsyncClient(base_url="http://127.0.0.1:1"))
     with pytest.raises(SparqlError, match="couldn't reach Fuseki"):
-        await client.select("ds", "SELECT")
+        await client.select("ds", named("SELECT"))
 
 
 async def test_connect_timeout() -> None:
@@ -375,13 +461,13 @@ async def test_connect_timeout() -> None:
         raise httpx2.ConnectTimeout("timed out")
 
     with pytest.raises(SparqlTimeoutError, match="didn't answer in time"):
-        await stub(handler).select("ds", "SELECT")
+        await stub(handler).select("ds", named("SELECT"))
 
 
 async def test_read_timeout_while_streaming() -> None:
     """Check that an httpx2 read timeout mid-result is a SparqlTimeoutError."""
     with pytest.raises(SparqlTimeoutError, match="stopped sending"):
-        await answer("?s\n", error=httpx2.ReadTimeout("timed out")).select("ds", "SELECT")
+        await answer("?s\n", error=httpx2.ReadTimeout("timed out")).select("ds", named("SELECT"))
 
 
 @QUERY_KINDS
@@ -397,12 +483,12 @@ async def test_whole_query_time_limit(method: str, content_type: str, body: str)
         return httpx2.Response(200, headers={"Content-Type": content_type}, content=trickle())
 
     with pytest.raises(SparqlTimeoutError, match=r"longer than 0\.05 s"):
-        await getattr(stub(handler), method)("ds", "QUERY", timeout_s=0.05)
+        await getattr(stub(handler), method)("ds", named("QUERY"), timeout_s=0.05)
 
 
 async def bulk_rows(client: FusekiClient, variables: tuple[str, ...] = ("s",)) -> list[tuple[object, ...]]:
     """Run a bulk query, returning its rows, after checking its variables."""
-    async with client.bulk_select("ds", "SELECT ?s WHERE { ?s ?p ?o }") as stream:
+    async with client.bulk_select("ds", named("SELECT ?s WHERE { ?s ?p ?o }")) as stream:
         assert stream.variables == variables
         return [row async for row in stream]
 
@@ -417,7 +503,7 @@ async def test_bulk_select_request() -> None:
 
     client = stub(handler)
     async with client.bulk_select(
-        "ds", "SELECT ?s { ?s ?p ?o }", "PREFIX : <x:>", default_graphs=(IRI("x:g"), IRI("x:h"))
+        "ds", named("SELECT ?s { ?s ?p ?o }", "PREFIX : <x:>"), default_graphs=(IRI("x:g"), IRI("x:h"))
     ) as stream:
         assert [row async for row in stream] == []
     [form] = forms
@@ -425,7 +511,7 @@ async def test_bulk_select_request() -> None:
     assert form["default-graph-uri"] == ["x:g", "x:h"]
     assert form["query"] == [
         (
-            f"PREFIX : <x:>\nSELECT *\nWHERE {{\n{{\nSELECT ?s {{ ?s ?p ?o }}\n}}\nUNION\n"
+            f"# test\nPREFIX : <x:>\nSELECT *\nWHERE {{\n{{\nSELECT ?s {{ ?s ?p ?o }}\n}}\nUNION\n"
             f"{{ BIND(true AS ?{END_VARIABLE}) }}\n}}\n"
         )
     ]
@@ -476,7 +562,7 @@ async def test_bulk_select_iri_named_as_marker() -> None:
     """Check that a bulk query may name an ontology's IRI that contains the marker's name (#374)."""
     iri = f"http://example.org/?{END_VARIABLE}"
     client = answer(f"?s\t?{END_VARIABLE}\n<{iri}>\t\n\ttrue\n")
-    async with client.bulk_select("ds", f"SELECT ?s WHERE {{ VALUES ?s {{ <{iri}> }} }}") as stream:
+    async with client.bulk_select("ds", named(f"SELECT ?s WHERE {{ VALUES ?s {{ <{iri}> }} }}")) as stream:
         assert [row async for row in stream] == [(IRI(iri),)]
 
 
@@ -498,7 +584,7 @@ async def test_truncated_on_real_fuseki(fuseki_url: str, method: str) -> None:
         async with httpx2.AsyncClient(base_url=fuseki_url, params={"timeout": "1"}) as http:
             rows = 0
             with pytest.raises(SparqlError, match="malformed SELECT result") as raised:
-                async with getattr(FusekiClient(http), method)(dataset, ENDLESS) as stream:
+                async with getattr(FusekiClient(http), method)(dataset, named(ENDLESS)) as stream:
                     async for _ in stream:
                         rows += 1
     assert rows > 0, raised.value

@@ -5,6 +5,7 @@ nested annotations; the caps that leave them out with a note. The Usage tab's ar
 """
 
 import asyncio
+import dataclasses
 import logging
 import re
 from collections.abc import Callable, Iterator
@@ -28,7 +29,7 @@ from browl.annotations import (
 )
 from browl.axioms import fetch_fragment, pruned_annotations
 from browl.enums import AnnotationsLeftOut, EntityKind, EntityType, JobStage
-from browl.fuseki import CONSTRUCT_MAX_BYTES, FusekiClient, filled_query
+from browl.fuseki import CONSTRUCT_MAX_BYTES, FusekiClient, NamedQuery
 from browl.links import EntityLink
 from browl.nesting import annotation_sources
 from browl.pages import templates
@@ -335,9 +336,14 @@ async def test_panels_own_annotations(fuseki_url: str, dataset: str, monkeypatch
     assert b'"a source"' not in fragment.ntriples and b'"en fran' not in fragment.ntriples
 
 
-def fragment_query(template: str) -> str:
+def fragment_query(template: NamedQuery) -> str:
     """Return a fragment query (`browl.axioms`) for `NS`A, as `fetch_fragment` sends it."""
-    return filled_query(template, {"$entity": f"<{NS}A>"})
+    return template.for_entity(f"{NS}A").sent
+
+
+def nonsense(query: NamedQuery) -> NamedQuery:
+    """Return a query made invalid, so it fails."""
+    return dataclasses.replace(query, text=f"{query.text} nonsense")
 
 
 type Answer = str | httpx2.Response
@@ -650,7 +656,7 @@ def test_values_left_out(
     if left_out == "too_many":
         monkeypatch.setattr(browl.annotations, "MAX_AXIOM_ANNOTATIONS", 0)
     else:
-        monkeypatch.setattr(browl.annotations, "_VALUE_ANNOTATIONS", browl.annotations._VALUE_ANNOTATIONS + " nonsense")
+        monkeypatch.setattr(browl.annotations, "_VALUE_ANNOTATIONS", nonsense(browl.annotations._VALUE_ANNOTATIONS))
     [kidney] = overviews(dataset, fuseki_url, monkeypatch, "Kidney")
     annotations = panel(kidney, "annotations")
     assert f"<dd>{value('filters blood')}</dd>" in annotations
@@ -673,7 +679,7 @@ def test_axioms_left_out(dataset: str, fuseki_url: str, monkeypatch: pytest.Monk
     if left_out == "too_many":
         monkeypatch.setattr(axioms, "MAX_FRAGMENT_ANNOTATIONS", 0)
     else:
-        monkeypatch.setattr(axioms, "_AXIOM_ANNOTATIONS", axioms._AXIOM_ANNOTATIONS + " nonsense")
+        monkeypatch.setattr(axioms, "_AXIOM_ANNOTATIONS", nonsense(axioms._AXIOM_ANNOTATIONS))
     [kidney] = overviews(dataset, fuseki_url, monkeypatch, "Kidney")
     axioms_panel = panel(kidney, "axioms")
     assert link("bladder") in axioms_panel and "Disjoint With" in axioms_panel

@@ -26,7 +26,7 @@ RUN useradd --uid 10001 --user-group --create-home fuseki \
     && mkdir -p /fuseki /opt/fuseki/no-ui \
     && chown fuseki:fuseki /fuseki
 COPY --from=downloads /fuseki-server.jar /opt/fuseki/
-COPY shiro.ini jetty.xml /opt/fuseki/
+COPY shiro.ini jetty.xml log4j2.properties /opt/fuseki/
 
 # FUSEKI_BASE holds the registered datasets' configuration and, under databases/, their TDB2 stores.
 # The heap is set by browl/deploy/docker-compose.yml, through JDK_JAVA_OPTIONS (which the java launcher reads itself).
@@ -37,8 +37,10 @@ EXPOSE 3030
 # directory (--base) leaves the UI out. On running out of heap, Fuseki exits so the container restarts, instead of
 # carrying on unable to answer queries. jetty.xml sets the address and port, and pools the output buffer as Jena does
 # since 6.3.0 (GH-4084, S-6); it stays only for the address and port (#319). arq:httpServiceAllowed=false turns off
-# SPARQL SERVICE, so no query can make Fuseki send requests elsewhere; browl's queries don't use it.
-CMD ["java", "-XX:+ExitOnOutOfMemoryError", "-cp", "/opt/fuseki/fuseki-server.jar", \
+# SPARQL SERVICE, so no query can make Fuseki send requests elsewhere; browl's queries don't use it. log4j2.properties
+# logs queries by name (FUSEKI_LOG_QUERIES); it's set here, as a deployment's JDK_JAVA_OPTIONS replaces the image's.
+CMD ["java", "-XX:+ExitOnOutOfMemoryError", "-Dlog4j2.configurationFile=/opt/fuseki/log4j2.properties", \
+     "-cp", "/opt/fuseki/fuseki-server.jar", \
      "org.apache.jena.fuseki.main.cmds.FusekiServerUICmd", \
      "--jetty=/opt/fuseki/jetty.xml", "--base=/opt/fuseki/no-ui", "--shiro=/opt/fuseki/shiro.ini", \
      "--set=arq:httpServiceAllowed=false"]

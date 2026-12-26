@@ -1,7 +1,7 @@
 # Every named individual's types that are declared classes, asserted or, where a reasoner ran, inferred, from the
 # ontology and its imports (the members pre-caching hook, browl.precache.members). It starts from the individuals, so
 # an ontology with few is quick whatever its size. No DISTINCT, which can slow Fuseki: the hook drops repeats.
-# The prologue (browl.precache.core.PREFIXES) is added when it's run.
+# The prologue (browl.fuseki.PREFIXES) is added when it's run.
 SELECT ?individual ?class
 WHERE {
   ?individual rdf:type owl:NamedIndividual .

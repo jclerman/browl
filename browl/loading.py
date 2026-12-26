@@ -27,6 +27,7 @@ from browl.fuseki import FusekiAdmin, FusekiAdminError, FusekiClient, SparqlErro
 from browl.imports import CONVERTED
 from browl.jobs import JobContext
 from browl.jobtypes import StageError
+from browl.precache.core import sparql_file
 from browl.prefixes import read_prefixes
 from browl.process import Completed, run_process
 from browl.progress_text import count_of
@@ -48,7 +49,7 @@ LOAD_TIMEOUT_S = 4 * 3600.0
 COUNT_TIMEOUT_S = 1800.0
 """Time limit for counting the triples through Fuseki."""
 
-COUNT_TRIPLES = (Path(__file__).parent / "sparql" / "count-triples.rq").read_text(encoding="utf-8")
+COUNT_TRIPLES = sparql_file("count-triples.rq")
 """The query that counts each graph's triples, in one pass over the store."""
 
 # `tdb2.tdbloader`'s output: a line, then the messages in it.
@@ -193,7 +194,7 @@ async def count_store(settings: Settings, store: Path) -> dict[str | None, int]:
     Raises:
         StageError: The query failed.
     """
-    return _counts(await _query_store(settings, store, COUNT_TRIPLES))
+    return _counts(await _query_store(settings, store, COUNT_TRIPLES.text))
 
 
 async def count_fuseki(sparql: FusekiClient, dataset: str) -> dict[str | None, int]:

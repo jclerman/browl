@@ -12,6 +12,7 @@ import numpy.typing as npt
 from pyroaring import BitMap
 
 from browl.enums import EntityType
+from browl.fuseki import NamedQuery
 from browl.jobtypes import StageError
 from browl.precache.components import Edges, strongly_connected, weakly_connected
 from browl.precache.core import PreCacheContext, batched, hook, logged_iri
@@ -20,12 +21,15 @@ from browl.rdf import OWL, RDFS, Term
 logger = logging.getLogger(__name__)
 
 
-EDGES = """SELECT ?child ?relation ?parent
+EDGES = NamedQuery(
+    "hierarchy-edges",
+    """SELECT ?child ?relation ?parent
 WHERE {
   VALUES ?relation { rdfs:subClassOf rdfs:subPropertyOf owl:equivalentClass }
   ?child ?relation ?parent .
   FILTER (isIRI(?child) && isIRI(?parent) && ?child != ?parent)
-}"""
+}""",
+)
 """Every direct subclass, sub-property and class equivalence between two IRIs. The dataset doesn't infer RDFS, so these
 are the asserted triples, or the reasoned ones if a reasoner ran."""
 

@@ -18,10 +18,11 @@ from rdflib.query import ResultRow
 from rdflib.term import Variable
 
 import browl
-from browl import annotations, axioms, fuseki, hierarchy_column, usage_tab, usages
+from browl import annotations, axioms, hierarchy_column, usage_tab, usages
+from browl.fuseki import NamedQuery
 from browl.precache import usage_table
-from browl.precache.core import PREFIXES
-from tests.helpers import algebra_nodes, dataset_clause
+from browl.precache.core import sparql_file
+from tests.helpers import algebra_nodes, dataset_clause, named
 
 SPARQL_DIR = Path(browl.__file__).parent / "sparql"
 FILES = sorted(SPARQL_DIR.glob("*.rq"))
@@ -202,23 +203,23 @@ TEMPLATES = {
         {usage_tab._NO_ANNOTATED: f"VALUES (?subject ?predicate ?object ?digest) {{ ({E} {E} {E} UNDEF) }}"},
     ),
     "usage_tab._TYPES": (usage_tab._TYPES, {usage_tab._NO_IRIS: f"VALUES ?iri {{ {E} }}"}),
-    "usage_table._COUNT": (PREFIXES + usage_table._COUNT, {usage_table._NO_TYPES: usage_table._not_in([])}),
-    "usage_table._SCAN": (  # a bulk query, which is a subquery, so its prologue is sent apart (`bulk_select`)
-        PREFIXES + usage_table._SCAN,
+    "usage_table._COUNT": (usage_table._COUNT, {usage_table._NO_TYPES: usage_table._not_in([])}),
+    "usage_table._SCAN": (
+        usage_table._SCAN,
         {usage_table._NO_TYPES: usage_table._not_in(["http://example.org/T"])},
     ),
 }
-"""The templates `browl.fuseki.filled_query` fills, by where they're defined, each with what fills it."""
+"""The templates `NamedQuery.filled` fills, by where they're defined, each with what fills it."""
 
 
 @pytest.mark.parametrize(("template", "parts"), TEMPLATES.values(), ids=TEMPLATES)
-def test_filled_templates(template: str, parts: dict[str, str]) -> None:
+def test_filled_templates(template: NamedQuery, parts: dict[str, str]) -> None:
     """Check that each template, filled, is valid SPARQL with no dataset clause and no placeholder left.
 
     The dataset is sent as protocol parameters, so a query's text mustn't name one (DESIGN.md §2.4). A placeholder is
     a variable, which mustn't be left in the query, or an empty `VALUES` block or `NOT IN` list.
     """
-    filled = fuseki.filled_query(template, parts)
+    filled = template.filled(parts).sent
     algebra = prepareQuery(filled).algebra
     assert dataset_clause(filled) == []
     variables: set[Variable] = set()
@@ -232,6 +233,14 @@ def test_filled_templates(template: str, parts: dict[str, str]) -> None:
     assert not variables & placeholders
     assert all(node.res for node in algebra_nodes(filled, "values"))
     assert all(node.other for node in algebra_nodes(filled, "RelationalExpression") if node.op == "NOT IN")
+
+
+def test_files_named() -> None:
+    """Check that a query read from a file is sent with the file's name, before its prologue."""
+    for path in FILES:
+        query = sparql_file(path.name)
+        assert query.sent.startswith(f"# {path.name}\nPREFIX ")
+        assert query.sent.endswith(path.read_text())
 
 
 UNFILLED = {
@@ -251,17 +260,17 @@ UNFILLED = {
 
 def test_templates_listed() -> None:
     """Check that every file is a template of `TEMPLATES` or listed as sent unfilled, and not both."""
-    filled = {path.name for path in FILES for template, _ in TEMPLATES.values() if template.endswith(path.read_text())}
+    filled = {template.name for template, _ in TEMPLATES.values()}
     assert filled | UNFILLED == {path.name for path in FILES}
     assert not filled & UNFILLED
 
 
-def test_filled_query() -> None:
-    """Check that `filled_query` replaces every copy of a placeholder, and fails on one the query hasn't."""
-    filled = fuseki.filled_query("SELECT * { $entity ?p $entity }", ENTITY)
-    assert filled == f"SELECT * {{ {E} ?p {E} }}"
+def test_filled() -> None:
+    """Check that `filled` replaces every copy of a placeholder, and fails on one the query hasn't."""
+    filled = named("SELECT * { $entity ?p $entity }").filled(ENTITY)
+    assert filled == named(f"SELECT * {{ {E} ?p {E} }}")
     with pytest.raises(ValueError, match=r"no \$entity"):
-        fuseki.filled_query(axioms._TYPES, ENTITY)
+        axioms._TYPES.filled(ENTITY)
 
 
 SHARED = {

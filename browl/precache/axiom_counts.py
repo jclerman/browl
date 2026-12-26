@@ -8,7 +8,7 @@ from collections.abc import Set as AbstractSet
 
 from browl.annotation_properties import BUILT_IN, EXCLUDED_NAMESPACES
 from browl.enums import AxiomCountKind, EntityType
-from browl.fuseki import SparqlError
+from browl.fuseki import NamedQuery, SparqlError
 from browl.precache.core import PreCacheContext, hook, sparql_file
 from browl.rdf import OWL, RDF, RDFS, Literal, Term
 
@@ -172,7 +172,7 @@ def _typed_apart(counts: Mapping[Key, int]) -> dict[Key, int]:
     return {**counts, (_TYPE, None): total - typed}
 
 
-async def _grouped(context: PreCacheContext, query: str) -> dict[Key, int]:
+async def _grouped(context: PreCacheContext, query: NamedQuery) -> dict[Key, int]:
     """Return a query's counts by predicate and class, on the ontology alone."""
     counts: dict[Key, int] = {}
     async with context.bulk_select(query, imports=False) as stream:

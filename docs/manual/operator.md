@@ -279,6 +279,8 @@ Compose itself reads a few more from `.env`, which aren't browl settings:
 | `FUSEKI_HEAP` | `1g` | Fuseki's heap. Raise it for ontologies larger than NCBITaxon or with large imports |
 | `FUSEKI_MEM_LIMIT` | none | A memory limit for Fuseki's container: the heap plus about 0.5 GiB, e.g. `1536m`. Optional; it contains a runaway Fuseki |
 | `SANDBOX_MEM_LIMIT` | none | A memory limit for the sandbox's container: `REASONER_MAX_HEAP` plus about 0.5 GiB, e.g. `8704m` |
+| `BROWL_LOG_MAX_FILE_SIZE`, `BROWL_LOG_MAX_FILES` | `50m`, `5` | The largest a container's log file may get, and how many of them Docker keeps, for each container ([Logs and health](#logs-and-health)) |
+| `FUSEKI_LOG_QUERIES` | `names` | How Fuseki logs queries: `names` logs each one's name and result, `full` its whole text too ([Logs and health](#logs-and-health)). Any other value means `names` |
 | `BROWL_IMAGE_TAG` | the installed browl's version | The release whose [published images](#using-the-published-images) the packaged compose file runs, e.g. `0.3.0`: a release's version, not `latest`. A clone's `docker-compose.yml`, which builds the images, ignores it |
 
 The rest (`FUSEKI_URL`, `SANDBOX_SOCKET`, `DATA_DIR`, `FUSEKI_BASE`, `ROBOT_JAR`, `JENA_HOME`) have defaults that suit
@@ -362,6 +364,17 @@ ontology at startup, with the site on its "loading" page meanwhile; that takes a
 stage. Don't restart the app during the rebuild ([Settings](#settings) says why).
 
 **Up to 0.3.0**, the database had an earlier form. A later release upgrades it, and 0.3.0 can't open it afterwards.
+
+**Up to 0.3.0**, browl set no size limit on the containers' logs, and used Docker's default log driver. The first
+`browl up` or `make up` after upgrading from such a release recreates the containers. That:
+
+- gives their logs the [limits](#logs-and-health);
+- **deletes their old logs**, so save any you need first, e.g. with `docker compose logs --no-color app > app.log`;
+- **switches them to the `json-file` driver for good**, not just during the upgrade, whatever the host's default is. If
+  that's another driver, such as `journald`, browl's logs stop going there. To keep it, set each service's `logging` in
+  `docker-compose.override.yml` before you upgrade, as [Logs and health](#logs-and-health) shows.
+
+That upgrade also rebuilds the derived data, as above.
 
 ### From a clone
 
@@ -506,16 +519,65 @@ is. If a later step fails, the stack stays stopped: fix the cause, and restore a
 ## Logs and health
 
 `docker compose logs -f app` follows the app's log, which records each load's stages, changes to users and API
-tokens, and any errors; `fuseki` and `sandbox` log too. Docker keeps the logs until a container is removed, and by
-default never rotates them, so on a long-running host, cap them in Docker's `/etc/docker/daemon.json` (then restart
-Docker):
+tokens, and any errors; `fuseki` and `sandbox` log too. Docker keeps the logs until a container is removed or
+recreated.
 
-```json
-{
-  "log-driver": "json-file",
-  "log-opts": {"max-size": "10m", "max-file": "5"}
-}
+**Size limits.** Each container keeps at most 5 log files of 50 MB, so 250 MB, and Docker then deletes the oldest. To
+change that, set `BROWL_LOG_MAX_FILE_SIZE` (e.g. `10m`) and `BROWL_LOG_MAX_FILES` in `.env`, then run `browl up`, or
+`make up` in a clone. That recreates the containers, as the limits apply only to new ones, and so deletes their logs so
+far; don't do it while a load runs.
+
+The limits are [options](https://docs.docker.com/engine/logging/drivers/json-file/#options) of Docker's `json-file` log
+driver, which the compose file names whatever the host's default is, as Docker refuses them with some other drivers. To
+use another driver, such as `journald`, replace each service's `logging` in `docker-compose.override.yml`, in the
+deployment's directory; the limits then don't apply:
+
+```yaml
+services:
+  app:
+    logging: {driver: journald}
+  fuseki:
+    logging: {driver: journald}
+  sandbox:
+    logging: {driver: journald}
+  jobs-init:
+    logging: {driver: journald}
 ```
+
+**Keeping the logs for longer.** Treat the containers' logs as short-term: the limits delete the oldest lines, and
+upgrading deletes them all. If you need the history, such as the app's record of changes to users and API tokens, keep
+the logs outside the containers. browl logs only to stdout and stderr, so any of
+[Docker's log drivers](https://docs.docker.com/engine/logging/configure/#supported-logging-drivers) can take its logs:
+
+- **On a single server that runs systemd,** the simplest is
+  [`journald`](https://docs.docker.com/engine/logging/drivers/journald/), as above, which sends them to the host's
+  journal. To read them there, see Docker's
+  [`journalctl` examples](https://docs.docker.com/engine/logging/drivers/journald/#retrieve-log-messages-with-journalctl);
+  the app's container is `browl-app-1`. The journal's size limits, and whether it's kept over a reboot (`Storage=`), are
+  set in [`journald.conf`](https://www.freedesktop.org/software/systemd/man/latest/journald.conf.html).
+- **If you already collect logs centrally,** use the driver for your log service, or `journald` with a log agent that
+  reads the journal, as [Fluent Bit](https://docs.fluentbit.io/manual/data-pipeline/inputs/systemd) can. Don't point an
+  agent at the `json-file` driver's files, which
+  [Docker says](https://docs.docker.com/engine/logging/drivers/json-file/) only its daemon should access.
+
+With a driver that sends the logs elsewhere, `docker compose logs`
+[still shows the latest](https://docs.docker.com/engine/logging/dual-logging/).
+
+**Fuseki's queries.** Fuseki logs each query's name, the IRI of the entity it's about, if it's about one, and then its
+result and how long it took, which has the same number in brackets:
+
+```text
+[2026-01-31 09:30:00] Fuseki     INFO  [2] Query = # entity-axioms.rq <http://example.org/A>
+[2026-01-31 09:30:00] Fuseki     INFO  [2] 200 OK (8 ms)
+```
+
+A name that ends in `.rq` is a file in [`browl/sparql/`](../../browl/sparql). A failed query's error is logged whole. To
+log the queries' text too, for debugging, set `FUSEKI_LOG_QUERIES=full` in `.env` and run `browl up` or `make up`: the
+log then grows many times faster, so its limits hold less history.
+
+**Docker's build cache.** Building from source also leaves a build cache, which can reach several gigabytes, and which
+these limits don't cover. [`docker builder prune`](https://docs.docker.com/reference/cli/docker/builder/prune/) clears
+it, for every project on the host; the next build is then slower.
 
 `/_browl/health` answers `{"status":"ok","fuseki":"up"}` while the app is up, with `"down"` if Fuseki doesn't answer.
 It answers even while the site is loading or unavailable, so use it for uptime checks. Each container has its own

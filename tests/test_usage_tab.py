@@ -32,7 +32,7 @@ from browl.caches import LRUCache
 from browl.derived import DerivedReader
 from browl.enums import AnnotationsLeftOut, EntityKind, JobStage, RenderPanel, UsageRootKind, UsageSource
 from browl.frames import frame_groups
-from browl.fuseki import CONSTRUCT_MAX_BYTES, FusekiClient
+from browl.fuseki import CONSTRUCT_MAX_BYTES, FusekiClient, NamedQuery
 from browl.jobs import JobContext
 from browl.links import EntityLink
 from browl.loading import dataset_name
@@ -927,7 +927,7 @@ def answer_annotations(monkeypatch: pytest.MonkeyPatch, answer: Callable[[], byt
     """Make the Usage tab's annotations query answer with what `answer` returns, or raises; the others as they are."""
     construct = browl.usage_tab._construct
 
-    async def patched(store: UsageStore, query: str, empty: str, rows: Sequence[str], max_bytes: int) -> bytes:
+    async def patched(store: UsageStore, query: NamedQuery, empty: str, rows: Sequence[str], max_bytes: int) -> bytes:
         if query == browl.usage_tab._ANNOTATIONS:
             return answer()
         return await construct(store, query, empty, rows, max_bytes)

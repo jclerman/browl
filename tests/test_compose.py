@@ -266,6 +266,47 @@ def test_development_file_bakes_the_images(buildx: None, tmp_path: Path) -> None
         assert not [tag for tag in target.get("tags", []) if "ghcr.io" in tag]
 
 
+@pytest.mark.parametrize("source", ["packaged", "clone"])
+def test_logs_are_capped(compose: None, tmp_path: Path, source: str) -> None:
+    """Every service's log has a size limit, which `.env` can change, with the packaged file and with the repo's (#384).
+
+    An override file can choose another driver, which gets none of the limits' options: Docker would refuse them.
+    """
+    files: list[Path] = []
+    if source == "packaged":
+        project = deployment(tmp_path, "")
+        files = [PACKAGED]
+    else:
+        project = repo(tmp_path)
+
+    def logging(*more: Path) -> list[dict[str, Any]]:
+        """Return each service's `logging`, as resolved, checking that it has one."""
+        services = config(project, *files, *more)["services"]
+        assert services.keys() == {"app", "fuseki", "sandbox", "jobs-init"}
+        return [service["logging"] for service in services.values()]
+
+    def limits(size: str, number: str) -> dict[str, Any]:
+        # Strings, as Docker takes only those.
+        return {"driver": "json-file", "options": {"max-size": size, "max-file": number}}
+
+    assert logging() == [limits("50m", "5")] * 4
+    (project / ".env").write_text("BROWL_LOG_MAX_FILE_SIZE=7m\nBROWL_LOG_MAX_FILES=2\n")
+    assert logging() == [limits("7m", "2")] * 4
+    override = project / "docker-compose.override.yml"
+    services = "".join(f"  {name}:\n    logging:\n      driver: journald\n" for name in images(""))
+    override.write_text(f"services:\n{services}")
+    # `browl up` names the override file; Compose finds it itself beside the repo's file.
+    assert logging(*([override] if files else [])) == [{"driver": "journald"}] * 4
+
+
+def test_fuseki_logs_queries_by_name(compose: None, tmp_path: Path) -> None:
+    """Fuseki logs queries by name unless `FUSEKI_LOG_QUERIES` in `.env` says otherwise."""
+    project = deployment(tmp_path, "")
+    assert config(project, PACKAGED)["services"]["fuseki"]["environment"]["FUSEKI_LOG_QUERIES"] == "names"
+    (project / ".env").write_text("FUSEKI_LOG_QUERIES=full\n")
+    assert config(project, PACKAGED)["services"]["fuseki"]["environment"]["FUSEKI_LOG_QUERIES"] == "full"
+
+
 def test_sandbox_is_defined_once(compose: None, tmp_path: Path) -> None:
     """Only the packaged file defines the sandbox beyond its image, build or restart policy: a security boundary.
 
