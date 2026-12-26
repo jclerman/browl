@@ -72,9 +72,14 @@ longer needed. There's no way yet to cancel a load once it has started.
 
 ### Stopping the current ontology during a load
 
-Keeping the current ontology up means that the server holds both for a while: two triple stores and two sets of derived
-data on disk, and visitors' queries in memory beside the load's. If two large ontologies don't fit, tick **Stop serving
-the current ontology during the load**. It's off by default, and applies only to the load you tick it for.
+Keeping the current ontology up means that the server's disk holds both for a while: two triple stores and two sets of
+derived data. If two large ontologies don't fit, tick **Stop serving the current ontology during the load**. It's off by
+default, and applies only to the load you tick it for.
+
+It saves disk space, as much as the current ontology takes, but hardly any memory or time. For NCBITaxon, one of the
+largest ontologies (3 million classes, a 2.1 GB file), replacing it took up to 23 GB of disk with the current one kept
+up, and 13 GB with it stopped. The load took about 9 minutes either way; with the current one stopped, visitors saw
+the "loading" page for more than 8 of them.
 
 - The current ontology is still served through the first stages, up to **Infer Axioms**. If the load fails by then, such
   as for a parse error or an inconsistent ontology, nothing has changed.
@@ -84,8 +89,9 @@ the current ontology during the load**. It's off by default, and applies only to
 - **If the load fails after that, the site is "not available" until another upload succeeds.** Keep a copy of the
   current ontology's file, to upload again if you need it.
 
-Use it when a load that kept the current ontology up failed in **Store Triples** or **Pre-Cache** for lack of disk space
-or memory, or when your operator says that the server hasn't room for both. Otherwise leave it off.
+Use it when a load that kept the current ontology up failed in **Store Triples** or **Pre-Cache** for lack of disk
+space, or when your operator says that the server's disk hasn't room for both. Otherwise leave it off: visitors can go
+on using the current ontology, though some pages are slower.
 
 ## Following a load
 

@@ -532,6 +532,17 @@ Formats). They're slower, as they compete with the load.
   or reasoning) leaves it served, and one that fails later leaves the site "not available" until another load succeeds.
   The jobs volume holds both loads' files until then either way. Taking it down at the upload would save that too, but
   lose the ontology to a mistake such as a file that can't be parsed.
+- **Measured** on NCBITaxon, replaced by itself while its pages were requested four times a second
+  ([findings](../research/P-86/README.md)): the load took 9.3–9.5 min, against 8.4 for a first load with no requests,
+  and no request failed. During pre-caching, pages took 45 ms at the median and 0.8 s at the 95th percentile, against
+  35 ms and 0.07 s with no load. The slowest came while the owner map is built, probably as its Python work holds the
+  GIL (2.5). Fuseki's anonymous memory peaked at 1.3 GiB, as it does with nothing served, with at most 365 MiB of its
+  heap live, so the default heap is enough; with the container limited to 1.5 GiB nothing was killed, though the load
+  took 11 min. Disk peaked at 23.2 GB, 10.1 GB of it the old load's, which was all freed within 3 s of the new one being
+  ready: Fuseki closes and unmaps a store as it deletes it. Up to 4.6 GB is SQLite's temporary files for the index
+  builds' sorts, in `/var/tmp`, so in the app container's writable layer, not on the `data` volume. Stopping the serving
+  saved those 10.1 GB, but no memory to speak of (both containers together peaked at 4.5–4.6 GiB either way), and made
+  the site unavailable for 8.3–8.5 min.
 
 **Gzipped files** (P-29a). An upload or import may be gzipped, named for its syntax and then `.gz` (`ontology.ttl.gz`;
 `.owl.gz` is RDF/XML). Uploading a compressed file saves a slow connection most of the transfer: gzip shrinks an

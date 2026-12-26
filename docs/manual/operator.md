@@ -58,19 +58,31 @@ derived database. [DESIGN.md](../DESIGN.md#data-and-persistence) has the details
 
   | Container | Needs | Default settings |
   | --- | --- | --- |
-  | fuseki | Its heap (`FUSEKI_HEAP`) plus about 0.5 GiB. NCBITaxon (2.6 M classes) needs about 500 MiB of heap | 1.5 GiB |
+  | fuseki | Its heap (`FUSEKI_HEAP`) plus about 0.5 GiB. NCBITaxon (3.0 M classes) needs about 500 MiB of heap, also while a new version of it replaces the one being served | 1.5 GiB |
   | sandbox | `REASONER_MAX_HEAP` plus about 0.5 GiB, only while a reasoner runs. ELK needs about 1 GiB for Uberon and 16 GiB for NCBITaxon | 8.5 GiB while reasoning |
-  | app | Its render workers, each about 210–230 MB (`RENDER_WORKERS` of them, each with a `RENDER_WORKER_HEAP` heap), plus the Python process, which builds the derived data after each load, plus up to `CONVERSION_MAX_HEAP` and about 0.5 GiB while a download is converted to another format | About 0.75 GiB for the workers, plus the Python process: 850 MiB in all serving RadLex (48 K classes), 1.6 GiB serving NCBITaxon ([benchmarks](../BENCHMARKS.md)) |
+  | app | Its render workers, each about 210–230 MB (`RENDER_WORKERS` of them, each with a `RENDER_WORKER_HEAP` heap), plus the Python process, which builds the derived data after each load, plus up to `CONVERSION_MAX_HEAP` and about 0.5 GiB while a download is converted to another format | About 0.75 GiB for the workers, plus the Python process: 850 MiB in all serving RadLex (48 K classes), 1.6 GiB serving NCBITaxon ([benchmarks](../BENCHMARKS.md)). A load needs more: for NCBITaxon, up to 2.4 GiB while it runs, and 3.3 GiB for about a minute as the Usage tabs' table is built after it |
 
-  Fuseki's store is memory-mapped, so spare memory makes pages faster.
+  Fuseki's store is memory-mapped, so spare memory makes pages faster. Keeping the current ontology served while a new
+  one loads takes hardly any more memory than loading alone: replacing NCBITaxon with itself, both containers together
+  peaked at 4.6 GiB, against 4.4 GiB for its first load ([measurements](../../research/P-86/README.md)).
 - **Disk**, roughly: on the jobs volume, the upload (up to 20 GB by default), its fetched imports, and the reasoner's
   output, which can be much larger, with 1 GB to spare, and a gzipped copy of each file downloaded gzipped, 6–30×
-  smaller than it; on the fuseki volume, the TDB2 store, a few times the ontology's Turtle size (3.7 GB for NCBITaxon),
-  twice over while a new upload replaces it; and on the data volume, the derived databases, also twice over during a
-  load. An admin can choose, for a load, to [stop serving the current
-  ontology](admin.md#stopping-the-current-ontology-during-a-load) as the new one's store is built, so that the stores
-  and derived databases aren't there twice. Its space, on all three volumes, is freed only then, not as the upload
-  starts.
+  smaller than it; on the fuseki volume, the TDB2 store, a few times the ontology's Turtle size; on the data volume, the
+  derived databases and the Usage tabs' table; and in the app container's own file system, not on a volume, temporary
+  files in `/var/tmp` while a load builds its derived database. While a new upload replaces the current ontology, the
+  volumes hold both. Measured for NCBITaxon, uploaded as 2.1 GB of RDF/XML without a reasoner:
+
+  | Where | Serving it | Peak while replacing it | Peak if it [stops being served](admin.md#stopping-the-current-ontology-during-a-load) |
+  | --- | --- | --- | --- |
+  | `jobs` volume | 2.1 GB | 4.3 GB | 4.3 GB |
+  | `fuseki` volume | 3.9 GB | 7.8 GB | 3.9 GB |
+  | `data` volume | 4.0 GB | 7.3 GB | 4.4 GB |
+  | The app container's `/var/tmp` | none | 4.6 GB | 4.6 GB |
+  | All, at one time | 10.1 GB | 23.2 GB | 13.1 GB |
+
+  The replaced ontology's space, on all three volumes, is freed within seconds of the new one being ready. If an admin
+  chooses to stop serving it, that's as the new one's store is built, not as the upload starts, so the `jobs` volume
+  holds both loads' files either way.
 
 ## Deploying with Docker Compose
 
@@ -280,7 +292,7 @@ Compose itself reads a few more from `.env`, which aren't browl settings:
 | --- | --- | --- |
 | `BROWL_PORT` | `8000` | The host port the app is published on. `127.0.0.1:8000` publishes it on the loopback interface only, for a reverse proxy on the same host |
 | `FUSEKI_HEAP` | `1g` | Fuseki's heap. Raise it for ontologies larger than NCBITaxon or with large imports |
-| `FUSEKI_MEM_LIMIT` | none | A memory limit for Fuseki's container: the heap plus about 0.5 GiB, e.g. `1536m`. Optional; it contains a runaway Fuseki |
+| `FUSEKI_MEM_LIMIT` | none | A memory limit for Fuseki's container: the heap plus about 0.5 GiB, e.g. `1536m`. Optional; it contains a runaway Fuseki, but leaves less memory for the store's pages: replacing NCBITaxon took 11 minutes with `1536m`, against about 9.5 without |
 | `SANDBOX_MEM_LIMIT` | none | A memory limit for the sandbox's container: `REASONER_MAX_HEAP` plus about 0.5 GiB, e.g. `8704m` |
 | `BROWL_LOG_MAX_FILE_SIZE`, `BROWL_LOG_MAX_FILES` | `50m`, `5` | The largest a container's log file may get, and how many of them Docker keeps, for each container ([Logs and health](#logs-and-health)) |
 | `FUSEKI_LOG_QUERIES` | `names` | How Fuseki logs queries: `names` logs each one's name and result, `full` its whole text too ([Logs and health](#logs-and-health)). Any other value means `names` |
@@ -604,9 +616,9 @@ health check, which `docker compose ps` shows.
 | Google says `redirect_uri_mismatch` | The OAuth client doesn't list this deployment's redirect URI exactly, as [Deploying with Docker Compose](#deploying-with-docker-compose), step 2, gives it |
 | A load fails, "interrupted by restart" or "interrupted by shutdown" | The app was restarted or recreated during the load. Upload again, and don't restart the app while a load runs |
 | The site stays "not available" after a restart, and the status page says the rebuild was interrupted | An interrupted rebuild isn't retried. Upload the ontology again |
-| Fuseki restarts during a load or under load, logging `OutOfMemoryError` | Raise `FUSEKI_HEAP`, and `FUSEKI_MEM_LIMIT` with it if set; or have the admin [stop serving the current ontology](admin.md#stopping-the-current-ontology-during-a-load) during the load, so visitors' queries don't compete with it |
+| Fuseki restarts during a load or under load, logging `OutOfMemoryError` | Raise `FUSEKI_HEAP`, and `FUSEKI_MEM_LIMIT` with it if set. Stopping the current ontology during the load hardly lowers the memory needed |
 | A load fails at reasoning with "memory limit" | Raise `REASONER_MAX_HEAP`, and `SANDBOX_MEM_LIMIT` (or the sandbox's memory limit) with it |
 | A load fails at reasoning with "killed" | The sandbox's container limit is below `REASONER_MAX_HEAP` plus about 0.5 GiB; raise it |
 | A download in another format (`?format=`) fails with "memory limit", "time limit" or "killed" | Raise `CONVERSION_MAX_HEAP` or `CONVERSION_TIMEOUT_S`, and the app's container memory with the heap; the failure is kept until the next load, so restart the app or load again to retry |
-| A load fails with "disk space" | The jobs volume filled up: the reasoner's output can be much larger than the upload. Give it more space. If it failed in Store Triples or Pre-Cache, the `fuseki` or `data` volume may be the full one: give that more space, or have the admin [stop serving the current ontology](admin.md#stopping-the-current-ontology-during-a-load) during the load |
+| A load fails with "disk space" | The jobs volume filled up: the reasoner's output can be much larger than the upload. Give it more space. If it failed in Store Triples or Pre-Cache, the `fuseki` or `data` volume, or in Pre-Cache the disk that holds the app container's `/var/tmp`, may be the full one: give that more space, or have the admin [stop serving the current ontology](admin.md#stopping-the-current-ontology-during-a-load) during the load |
 | The site stays on "loading" after an upgrade or a settings change | The app is rebuilding its derived data; the admin status page shows its progress |
