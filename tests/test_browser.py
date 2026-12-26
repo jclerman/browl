@@ -787,6 +787,26 @@ def test_load_notice_moves_nothing(page: Page, status_server: OwnServer, width: 
     assert box(shown)["x"] + box(shown)["width"] <= width
 
 
+@pytest.mark.parametrize("width", [1280, 375])
+def test_uploading_notice_moves_nothing(page: Page, status_server: OwnServer, width: int) -> None:
+    """Check that the notice shown while the form is sent is on the heading's line too, moving nothing."""
+    page.set_viewport_size({"width": width, "height": 800})
+    page.goto(f"{status_server.url}{UPLOAD}")
+    posts: list[Route] = []
+    page.route(f"{status_server.url}{UPLOAD}", lambda route: posts.append(route))
+    page.set_input_files("#ontology", DATA / "routing.ttl")
+    heading, reasoners = page.locator("main h1"), page.locator(".upload-controls > fieldset")
+    before = box(heading), box(reasoners)
+    page.get_by_role("button", name="Upload").click()
+    notice = page.locator(".notice")
+    expect(notice).to_be_visible()
+    assert (box(heading), box(reasoners)) == before
+    tabs = box(page.locator("main nav").first)
+    assert box(notice)["y"] >= tabs["y"] + tabs["height"]
+    assert box(notice)["y"] + box(notice)["height"] <= before[1]["y"]
+    posts[0].abort()
+
+
 def test_help_stays_with_text(page: Page, status_server: OwnServer) -> None:
     """Check that the help's "?" is right after the last word it explains, at any width, never alone on a line."""
     page.goto(f"{status_server.url}{UPLOAD}")
@@ -1047,7 +1067,7 @@ def test_upload_shows_progress(page: Page, status_server: OwnServer) -> None:
     expect(page.get_by_role("progressbar")).to_be_visible()
     sending = r"Sending the file: [\d.]+ (bytes|kB) of [\d.]+ kB \(\d+%\)|Sent [\d.]+ kB; waiting for the server…"
     expect(page.locator(".upload-progress p")).to_have_text(re.compile(sending))
-    expect(page.locator(".notice")).to_have_text("Load in progress")
+    expect(page.locator(".notice")).to_have_text("Uploading - stay on this page")
     page.locator(".heading-line .help summary").click()
     expect(page.locator("#upload-wait")).to_contain_text("keep this page open until it's sent")
     page.evaluate("document.querySelector('form.upload').requestSubmit()")  # as a second click would

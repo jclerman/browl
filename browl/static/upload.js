@@ -1,6 +1,6 @@
 // The upload form's in-page upload (P-31): sends the form from the page, showing how much of the file has been sent,
-// with the Upload button disabled until the response comes, so the upload can't be sent twice, and the notice that a
-// load is in progress. A successful upload's
+// with the Upload button disabled until the response comes, so the upload can't be sent twice, and a notice to stay on
+// the page. A successful upload's
 // response is the redirect to the upload page, which then loads, as after the plain form. A refused upload's page
 // takes the place of this one's content, polling while a job runs, as the plain form's would. The status doesn't poll
 // while the form is sent, so a poll that finds the refused upload's job ended can't load the page afresh, losing the
@@ -41,8 +41,7 @@
       panel.hidden = false;
     }
 
-    // The notice beside the heading that a load is in progress, from its <template>, until the response's page has its
-    // own.
+    // The notice beside the heading to stay on the page, from its <template>, until the response's page has its own.
     const heading = document.querySelector(".heading-line");
     function notice(shown) {
       heading.querySelector(".load-notice")?.remove();

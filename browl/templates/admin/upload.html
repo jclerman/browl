@@ -27,7 +27,7 @@
   {% elif finishing %}
   {% call notice("Load finishing") %}browl is {{ finishing }}; you can upload once that's done.{% endcall %}
   {% else %}
-  <template>{% call notice("Load in progress") %}Your file is being uploaded; keep this page open until it's sent.{% endcall %}</template>
+  <template>{% call notice("Uploading - stay on this page") %}Your file is being uploaded; keep this page open until it's sent.{% endcall %}</template>
   {% endif %}
 </div>
 {% if error %}

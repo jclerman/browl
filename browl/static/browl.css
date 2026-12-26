@@ -1701,7 +1701,7 @@ a.pager-arrow:focus-visible,
   display: flex;
   flex: 1; /* what the heading leaves, so the notice wraps before the heading does */
   position: static;
-  margin-block: calc(-1 * var(--sp-1)) calc(1em - var(--sp-1)); /* level with the heading, over its margin */
+  margin-block: calc(-1 * var(--sp-3)) calc(1em - var(--sp-3)); /* level with the heading, over the space around it */
 }
 
 .notice {
@@ -1709,7 +1709,7 @@ a.pager-arrow:focus-visible,
   border: 1px solid currentcolor;
 }
 
-/* On a phone, the notice's text takes two lines, beside the heading still. */
+/* On a phone, the notice's text takes two or three lines, beside the heading still. */
 @media (width < 40rem) {
   .heading-line {
     column-gap: var(--sp-2);
