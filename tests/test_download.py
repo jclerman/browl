@@ -41,8 +41,9 @@ from browl.download import (
     kept_hashes,
 )
 from browl.enums import FileSyntax, JobStage, Reasoner
-from browl.jobs import JOB_LOCK, STATE_DB, JobLock, JobState, JobStore, ServedLoad, StageFunction
-from browl.jobtypes import ImportResult
+from browl.jobs import JOB_LOCK, STATE_DB, JobContext, JobLock, JobState, JobStore, ServedLoad, StageFunction
+from browl.jobtypes import ImportResult, StageError
+from browl.pages import RETRY_AFTER_S
 from browl.process import Completed
 from browl.rdf_formats import FORMAT_SPECS, RdfFormat
 from tests.helpers import (
@@ -1774,6 +1775,86 @@ def test_concurrent_conversion(monkeypatch: pytest.MonkeyPatch) -> None:
         results = [first.result()[0], second.result()[0]]
     assert results == [200, 200]
     assert len(calls) == 1
+
+
+@contextlib.contextmanager
+def _loading(client: TestClient) -> Iterator[None]:
+    """Run a load job, which waits in its imports stage, then fails, leaving the load before it served."""
+    started, release = threading.Event(), threading.Event()
+
+    async def held(context: JobContext) -> None:
+        started.set()
+        await anyio.to_thread.run_sync(release.wait, WAIT_S)
+        raise StageError("boom")
+
+    jobs = client.app.state.jobs
+    jobs.register(JobStage.IMPORTS, held)
+    client.call(jobs.start, Reasoner.NONE)
+    until_sync(started.is_set, "the load to start")
+    try:
+        yield
+    finally:
+        release.set()
+        client.call(jobs.wait)
+
+
+@pytest.mark.parametrize("elsewhere", [False, True], ids=["this worker's load", "another worker's"])
+def test_no_new_conversion_during_a_load(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, elsewhere: bool
+) -> None:
+    """Check that a conversion isn't started while a load runs, but one kept already is sent, as is any other download.
+
+    It's 503 to retry, `HEAD` too, and works once the load has ended.
+    """
+    _, release, calls = _held_conversion(monkeypatch)
+    release.set()
+    with serving({"ontology.ttl": ONTOLOGY_TURTLE}) as client:
+
+        def status_of(path: str, format_: str | None = None, method: str = "GET") -> int:
+            params = {} if format_ is None else {"format": format_}
+            code: int = client.request(method, f"{DOWNLOAD}/{path}", params=params).status_code
+            return code
+
+        assert status_of("served", "nt") == 200
+        store = JobStore(data_dir / STATE_DB)
+        ended = store.read()
+        with contextlib.nullcontext() if elsewhere else _loading(client):
+            if elsewhere:
+                store.write(dataclasses.replace(ended, generation=2, stage=JobStage.REASONING, finished_at=None))
+                until_sync(lambda: client.call(client.app.state.jobs.current).running, "the other's load to be seen")
+            for path in ("served", "served.gz"):
+                refused = client.get(f"{DOWNLOAD}/{path}", params={"format": "jsonld"})
+                assert refused.status_code == 503
+                assert refused.headers["Retry-After"] == str(RETRY_AFTER_S)
+                assert "while a new one is loading" in refused.json()["detail"]
+                assert status_of(path, "jsonld", "HEAD") == 503
+                assert [status_of(path, format_) for format_ in ("nt", "ttl", None)] == [200, 200, 200]
+            assert len(calls) == 1
+        if elsewhere:
+            store.write(ended)
+            until_sync(lambda: not client.call(client.app.state.jobs.current).running, "the other's end to be seen")
+        assert status_of("served", "jsonld") == 200
+        assert len(calls) == 2
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_load_starting_during_a_conversion(monkeypatch: pytest.MonkeyPatch, fails: bool) -> None:
+    """Check that a load leaves a running conversion to end: requests for it wait for it, and get it.
+
+    If it fails, as for lack of the memory the load takes, that isn't remembered, so it's tried again after the load.
+    """
+    started, release, calls = _held_conversion(monkeypatch, (lambda: Completed(-9)) if fails else None)
+    with serving({"ontology.ttl": ONTOLOGY_TURTLE}) as client:
+        path = f"{DOWNLOAD}/served?format=nt"
+        first = client.start_task_soon(_send_get, client.app, path, {})
+        until_sync(started.is_set, "the conversion to start")
+        with _loading(client):
+            second = client.start_task_soon(_send_get, client.app, path, {})
+            until_sync(lambda: _waiting(client, 1), "the second request to wait")
+            release.set()
+            assert [first.result()[0], second.result()[0]] == ([500, 503] if fails else [200, 200])
+        assert client.get(path).status_code == 200
+    assert len(calls) == (2 if fails else 1)
 
 
 def test_waiter_converts_after_unremembered_failure(monkeypatch: pytest.MonkeyPatch) -> None:

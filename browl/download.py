@@ -49,9 +49,9 @@ from browl.documented import Documented
 from browl.durable import replace_durably
 from browl.enums import FileSyntax, Reasoner
 from browl.imports import CONVERTED, SYNTAX_NAMES
-from browl.jobs import ServedLoad
+from browl.jobs import JobRunner, ServedLoad
 from browl.jobtypes import StageError
-from browl.pages import href, read_derived
+from browl.pages import RETRY_AFTER_S, href, read_derived
 from browl.process import free_bytes, run_process
 from browl.rdf_formats import FORMAT_SPECS, FORMATS_DOC, RdfFormat
 from browl.robot import REASONED, jvm_limit_reason
@@ -552,8 +552,9 @@ def _responses(file: str) -> dict[int | str, dict[str, Any]]:
         503: {
             "description": 'No ontology is loaded, or one is loading: the site\'s "loading" or "not available" page.'
             " Also when too many downloads are being compressed or decompressed as they're sent"
-            " (`MAX_DOWNLOAD_STREAMS`), or another conversion is running, or the server has no room to convert a"
-            ' version: `{"detail": …}` then says so, and `Retry-After`, if given, says when to try again.'
+            " (`MAX_DOWNLOAD_STREAMS`), or a version isn't converted yet and another conversion or a new load is"
+            ' running, or the server has no room to convert it: `{"detail": …}` then says so, and `Retry-After`, if'
+            " given, says when to try again."
         },
     }
 
@@ -636,10 +637,10 @@ async def download(request: Request, version: VersionParameter, format_: FormatP
 
     With `format` (Turtle, RDF/XML, N-Triples or JSON-LD), a version in another syntax is converted to it on the first
     request, which waits for it; the server keeps the result, gzipped, until the next load, or the failure, which later
-    requests then get at once. While another version or format is converted, the request gets 503, to retry. An OWL
-    Functional Syntax upload is converted from its Turtle. Its `ETag` is weak, the SHA-256 of the file converted
-    followed by `+` and the format, and `+gzip` sent gzipped, as it names the same triples, not the same bytes, from
-    load to load. A version already in the format is sent as without it.
+    requests then get at once. While another version or format is converted, or a new ontology is loading, a request for
+    one not yet converted gets 503, to retry. An OWL Functional Syntax upload is converted from its Turtle. Its `ETag`
+    is weak, the SHA-256 of the file converted followed by `+` and the format, and `+gzip` sent gzipped, as it names the
+    same triples, not the same bytes, from load to load. A version already in the format is sent as without it.
     """
     found = await _find(request, version, format_)
     gzipped = accepts_gzip(request.headers.get("Accept-Encoding"))
@@ -835,25 +836,36 @@ async def _convert(request: Request, source: OntologyFile, format_: RdfFormat, p
     It's written with Jena's `riot`, gzipped, as a gzipped copy is (`_write_copy`).
 
     Conversions run one at a time in a process (`Conversions`): a request for the one running waits for it, and one
-    for another gets 503 to retry. They have limits of their own (`CONVERSION_TIMEOUT_S`, `CONVERSION_MAX_HEAP`), and
-    stop if the jobs volume runs short of space. A failure is logged, with the limits' values, and remembered until the
-    next load, so later requests get it at once; the client's detail names the settings, not their values.
+    for another gets 503 to retry. None starts while a load job runs, as its heap might not fit beside the reasoner's;
+    one that's running when a load starts goes on, and is waited for as at other times. They have limits of their own
+    (`CONVERSION_TIMEOUT_S`, `CONVERSION_MAX_HEAP`), and stop if the jobs volume runs short of space. A failure is
+    logged, with the limits' values, and remembered until the next load, so later requests get it at once, unless a load
+    was running, which may have caused it; the client's detail names the settings, not their values.
 
     Raises:
-        HTTPException: It isn't kept: 404 if its generation's files are gone; 503 if another conversion is running, or
-            the jobs volume hasn't room for it, or its directory is a symlink; else 500, as `riot` failed or hit a
-            limit, now or earlier in this load, or the file couldn't be written.
+        HTTPException: It isn't kept: 404 if its generation's files are gone; 503 if another conversion or a load job
+            is running, or the jobs volume hasn't room for it, or its directory is a symlink; else 500, as `riot` failed
+            or hit a limit, now or earlier in this load, or the file couldn't be written.
     """
     settings: Settings = request.app.state.settings
     conversions: Conversions = request.app.state.conversions
+    jobs: JobRunner = request.app.state.jobs
     while True:
+        await jobs.current()  # brings `jobs.state` up to date with other server workers' jobs
         if (detail := conversions.failed.get(path)) is not None:
             raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail)
         # Written already, or meanwhile by the request this one waited for, if that one succeeded.
         if (stat := await anyio.to_thread.run_sync(_cached, settings.data_dir, path)) is not None:
             return stat
         if conversions.running is None:
-            break
+            if jobs.state.running:
+                raise HTTPException(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "The server can't convert the ontology to another format while a new one is loading; try again"
+                    " once it's loaded.",
+                    headers={"Retry-After": str(RETRY_AFTER_S)},
+                )
+            break  # with no await before it's recorded as running, so no other starts
         running, ended = conversions.running
         if running != path:
             logger.warning("Refused to convert %s: %s is being converted", path, running)
@@ -866,16 +878,24 @@ async def _convert(request: Request, source: OntologyFile, format_: RdfFormat, p
     ended = anyio.Event()
     conversions.running = (path, ended)
     try:
-        return await _run_riot(settings, conversions, source, format_, path)
+        return await _run_riot(settings, jobs, conversions, source, format_, path)
     finally:
         conversions.running = None
         ended.set()
 
 
 async def _run_riot(
-    settings: Settings, conversions: Conversions, source: OntologyFile, format_: RdfFormat, path: Path
+    settings: Settings,
+    jobs: JobRunner,
+    conversions: Conversions,
+    source: OntologyFile,
+    format_: RdfFormat,
+    path: Path,
 ) -> os.stat_result:
-    """Write a file's conversion to a format with `riot` (`_convert`), remembering a failure of `riot`'s."""
+    """Write a file's conversion to a format with `riot` (`_convert`), remembering a failure of `riot`'s.
+
+    One during a load isn't remembered: it may be for lack of the memory or CPU the load takes.
+    """
     spec = FORMAT_SPECS[format_]
     command = [
         str(settings.jena_home / "bin" / "riot"),
@@ -920,7 +940,8 @@ async def _run_riot(
                     settings.conversion_max_heap,
                 )
                 detail = f"The ontology couldn't be converted to {spec.label}: {reason}."
-                conversions.fail(path, detail)
+                if not jobs.state.running:
+                    conversions.fail(path, detail)
                 raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail)
             return await anyio.to_thread.run_sync(_place, part, path)
         finally:
