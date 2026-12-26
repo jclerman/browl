@@ -726,15 +726,57 @@ def test_refused_upload_page_refreshes_without_javascript(
 
 
 def test_stop_serving_ticked_only_by_its_box(page: Page, status_server: OwnServer) -> None:
-    """Check that clicking the text of the option to stop serving, e.g. to copy it, doesn't tick its box."""
+    """Check that clicking the text of the option to stop serving, or its help, doesn't tick its box."""
     page.goto(f"{status_server.url}{UPLOAD}")
     text = "Stop serving the current ontology during the load"
     box = page.get_by_role("checkbox", name=text, exact=True)
     page.get_by_text(text, exact=True).click()
+    page.locator(".help summary").click()
     page.locator("#stop-serving-note").click()
     expect(box).not_to_be_checked()
+    page.keyboard.press("Escape")
     box.click()
     expect(box).to_be_checked()
+
+
+@pytest.mark.parametrize("width", [1280, 375])
+@pytest.mark.parametrize("running", [False, True], ids=["idle", "running"])
+def test_upload_help(page: Page, status_server: OwnServer, width: int, running: bool) -> None:
+    """Check that the option's help is folded away, opens within the page, also during a load, and closes as menus do.
+
+    Folded or not, it describes the checkbox to screen readers.
+    """
+    if running:
+        start_endless_job(status_server)
+    page.set_viewport_size({"width": width, "height": 800})
+    page.goto(f"{status_server.url}{UPLOAD}")
+    summary, note = page.locator(".help summary"), page.locator("#stop-serving-note")
+    expect(note).to_be_hidden()
+    expect(page.locator("[name=stop_serving]")).to_have_accessible_description(re.compile("there isn't room for both"))
+    summary.click()
+    expect(note).to_be_visible()
+    shown = box(note)
+    assert shown["x"] >= 0
+    assert shown["x"] + shown["width"] <= width
+    note.click()
+    expect(note).to_be_visible()
+    page.locator("main h1").click()
+    expect(note).to_be_hidden()
+    summary.click()
+    page.keyboard.press("Escape")
+    expect(note).to_be_hidden()
+    expect(summary).to_be_focused()
+
+
+@NO_JS
+def test_upload_help_without_javascript(page: Page, status_server: OwnServer) -> None:
+    """Check that, without JavaScript, the help's "?" opens and closes it."""
+    page.goto(f"{status_server.url}{UPLOAD}")
+    summary, note = page.locator(".help summary"), page.locator("#stop-serving-note")
+    summary.click()
+    expect(note).to_be_visible()
+    summary.click()
+    expect(note).to_be_hidden()
 
 
 @NO_JS
@@ -12470,6 +12512,14 @@ def open_upload(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: 
     sign_in(page, server)
     page.goto(f"{server.url}{UPLOAD}")
     expect(page.locator("main h1")).to_be_visible()
+
+
+@scans("upload help open")
+def open_upload_help(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the help box on the admin upload page."""
+    open_upload(page, serve, monkeypatch)
+    page.locator(".help summary").click()
+    expect(page.locator(".help-panel")).to_be_visible()
 
 
 @scans("users")

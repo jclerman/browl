@@ -76,7 +76,7 @@ way yet to cancel a load once it has started.
 
 Keeping the current ontology up means that the server's disk holds both for a while: two triple stores and two sets of
 derived data. If two large ontologies don't fit, tick **Stop serving the current ontology during the load**. It's off by
-default, and applies only to the load you tick it for.
+default, and applies only to the load you tick it for. The **?** beside it sums up what it does.
 
 It saves disk space, as much as the current ontology takes, but hardly any memory or time. For NCBITaxon, one of the
 largest ontologies (3 million classes, a 2.1 GB file), replacing it took up to 23 GB of disk with the current one kept
