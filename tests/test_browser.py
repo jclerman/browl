@@ -538,17 +538,16 @@ def test_status_polls_while_running(page: Page, status_server: OwnServer) -> Non
     assert violations(page) == []  # htmx works under the Content-Security-Policy
 
 
-@pytest.mark.parametrize("path", [STATUS, UPLOAD])
-def test_slow_fresh_page_not_aborted(page: Page, status_server: OwnServer, path: str) -> None:
+def test_slow_fresh_page_not_aborted(page: Page, status_server: OwnServer) -> None:
     """Check that once a poll finds the job ended, no later poll redirects, aborting a slow fresh page (#203)."""
     jobs = status_server.app.state.jobs
     loaded = asyncio.Event()
     jobs.register(JobStage.LOADING, gate(loaded))
     jobs.register(JobStage.PRE_CACHING, derived_stage())
     status_server.call(jobs.start())
-    page.goto(f"{status_server.url}{path}")
+    page.goto(f"{status_server.url}{STATUS}")
     expect(page.locator("#job-status .step-current .step-label")).to_have_text("Storing Triples")
-    assert_one_reload(page, f"{status_server.url}{path}", lambda: status_server.call(release(loaded)))
+    assert_one_reload(page, f"{status_server.url}{STATUS}", lambda: status_server.call(release(loaded)))
     expect(page.locator("#job-status .step-label").last).to_have_text("Published")
     assert not marked(page)
 
@@ -619,7 +618,10 @@ def replace_load(page: Page, server: OwnServer, path: str) -> asyncio.Event:
 
 @pytest.mark.parametrize("path", [STATUS, UPLOAD])
 def test_status_polls_while_removing(page: Page, status_server: OwnServer, path: str) -> None:
-    """Check that the pages say the previous ontology is being removed, with no reload meanwhile, and one once it is."""
+    """Check that the pages say the previous ontology is being removed, and are then up to date.
+
+    The status page loads anew, once; the upload page is updated in place, keeping what's chosen.
+    """
     removed = replace_load(page, status_server, path)
     expect(page.locator("#job-status .pill")).to_have_text("Ready")
     expect(page.locator("#job-status .finishing")).to_have_text("Removing the previous ontology…")
@@ -632,10 +634,14 @@ def test_status_polls_while_removing(page: Page, status_server: OwnServer, path:
     if path == UPLOAD:
         expect(button).to_be_disabled()
         expect(page.locator("#upload-wait")).to_contain_text("browl is removing the previous ontology")
-    assert_one_reload(page, f"{status_server.url}{path}", lambda: status_server.call(release(removed)))
+    if path == UPLOAD:
+        mark(page)
+        status_server.call(release(removed))
+    else:
+        assert_one_reload(page, f"{status_server.url}{path}", lambda: status_server.call(release(removed)))
     expect(page.locator("#job-status .finishing")).to_have_count(0)
     expect(page.locator("#job-status .pill")).to_have_text("Ready")
-    assert not marked(page)
+    assert marked(page) == (path == UPLOAD)  # which is updated in place
     if path == UPLOAD:
         expect(button).to_be_enabled()
         expect(page.locator("#upload-wait")).to_have_count(0)
@@ -691,20 +697,117 @@ def refuse_upload(page: Page, server: OwnServer) -> tuple[asyncio.Event, list[tu
     return loaded, record_navigations(page)
 
 
-def test_refused_upload_page_loads_afresh(page: Page, status_server: OwnServer) -> None:
-    """Check that a refused upload's page, once the running job ends, is fetched afresh, not re-posted (#101).
+def test_refused_upload_page_updated(page: Page, status_server: OwnServer) -> None:
+    """Check that a refused upload's page, once the running job ends, is brought up to date, not re-posted (#101).
 
     Reloading the page would re-send the form, which starts another upload (headless Chromium re-posts without asking).
     """
     loaded, navigations = refuse_upload(page, status_server)
-    with page.expect_navigation():
-        status_server.call(release(loaded))
+    status_server.call(release(loaded))
     nav = page.get_by_role("navigation", name="Site")
     expect(nav.get_by_role("link", name="New ontology")).to_be_visible()
     expect(page.get_by_role("alert")).to_have_count(0)
     page.wait_for_timeout(POLL_S * 3 * 1000)
-    assert navigations == [("GET", f"{status_server.url}{UPLOAD}")]
+    assert navigations == []
     assert status_server.call(status_server.app.state.jobs.current()).generation == 1
+
+
+REASON = "A load is running; you can upload once it ends. You can leave this page meanwhile."
+"""Why the Upload button is blocked while a load runs."""
+
+
+def bubble(page: Page) -> str:
+    """Return the browser's validation message on the element in focus, which its bubble shows."""
+    message: str = page.evaluate("document.activeElement.validationMessage ?? ''")
+    return message
+
+
+def test_next_upload_prepared_during_load(page: Page, status_server: OwnServer) -> None:
+    """Check that, with JS, the next upload can be prepared while a load runs, and sent once it ends.
+
+    Only the Upload button is blocked: a click on it, or Enter, says why, in the browser's bubble, and sends nothing.
+    Once the load ends, the page is updated in place, keeping what's chosen.
+    """
+    jobs = status_server.app.state.jobs
+    loaded = asyncio.Event()
+    jobs.register(JobStage.LOADING, gate(loaded))
+    jobs.register(JobStage.PRE_CACHING, derived_stage([], f"{EX}/new", title="New ontology"))
+    status_server.call(jobs.start())
+    watch_policy(page)
+    page.goto(f"{status_server.url}{UPLOAD}")
+    mark(page)
+    navigations = record_navigations(page)
+    button, elk = page.get_by_role("button", name="Upload"), page.get_by_role("radio", name="ELK")
+    option = page.locator("[name=stop_serving]")
+    expect(button).to_have_accessible_description(REASON)
+    button.click(force=True)  # Playwright waits for an aria-disabled button to be enabled
+    assert bubble(page) == REASON  # not the missing file's
+    elk.check()
+    option.check()
+    page.set_input_files("#ontology", DATA / "routing.ttl")
+    elk.press("Enter")
+    assert bubble(page) == REASON
+    expect(button).to_be_focused()
+    status_server.call(release(loaded))
+    expect(button).to_be_enabled()
+    expect(page.locator(".notice")).to_have_count(0)
+    expect(page.get_by_role("navigation", name="Site").get_by_role("link", name="New ontology")).to_be_visible()
+    expect(page).to_have_title(re.compile("New ontology"))
+    expect(page.locator("#job-status .pill")).to_have_text("Ready")
+    assert_polls_stopped(page)
+    assert marked(page)
+    assert navigations == []
+    expect(elk).to_be_checked()
+    expect(option).to_be_checked()
+    with page.expect_navigation():
+        button.click()
+    state = status_server.call(jobs.current())
+    assert (state.generation, state.reasoner, state.stop_serving) == (2, Reasoner.ELK, True)
+    assert state.upload_name == "routing.ttl"
+
+
+def test_upload_page_update_retried(page: Page, status_server: OwnServer) -> None:
+    """Check that, if the upload page can't be updated once a load ends, it tries again at the next poll."""
+    loaded = asyncio.Event()
+    status_server.app.state.jobs.register(JobStage.LOADING, gate(loaded))
+    status_server.call(status_server.app.state.jobs.start())
+    page.goto(f"{status_server.url}{UPLOAD}")
+    page.set_input_files("#ontology", DATA / "routing.ttl")
+    tries: list[Route] = []
+
+    def fail_twice(route: Route) -> None:
+        tries.append(route)
+        if len(tries) == 1:
+            route.abort()
+        elif len(tries) == 2:
+            route.fulfill(status=503, body="")
+        else:
+            route.continue_()
+
+    page.route(f"{status_server.url}{UPLOAD}", fail_twice)
+    status_server.call(release(loaded))
+    expect(page.get_by_role("button", name="Upload")).to_be_enabled()
+    assert len(tries) == 3
+    assert page.evaluate("document.getElementById('ontology').files.length") == 1
+
+
+@NO_JS
+def test_upload_form_dimmed_without_javascript(
+    page: Page, status_server: OwnServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Check that, without JavaScript, the whole form is disabled while a load runs, all of it dimmed alike."""
+    monkeypatch.setattr(browl.admin, "STATUS_POLL_S", 60)  # no refresh while it's checked
+    start_endless_job(status_server)
+    page.goto(f"{status_server.url}{UPLOAD}")
+    for control in (
+        page.get_by_role("radio", name="ELK"),
+        page.locator("[name=stop_serving]"),
+        page.locator("#ontology"),
+        page.get_by_role("button", name="Upload"),
+    ):
+        expect(control).to_be_disabled()
+    for dimmed in ("label:has([value=elk])", "#stop-serving-label", "[name=stop_serving]", "#ontology", ".button"):
+        expect(page.locator(f".upload {dimmed}")).to_have_css("opacity", "0.5")
 
 
 @NO_JS
@@ -783,7 +886,7 @@ def test_load_notice_moves_nothing(page: Page, status_server: OwnServer, width: 
     assert box(notice)["x"] >= before[0]["x"] + before[0]["width"]
     page.locator(".heading-line .help summary").click()
     shown = page.locator("#upload-wait")
-    expect(shown).to_have_text("A load is running; you can upload once it ends. You can leave this page meanwhile.")
+    expect(shown).to_have_text(REASON)
     assert box(shown)["x"] + box(shown)["width"] <= width
 
 
@@ -1227,11 +1330,16 @@ def test_file_dropped_on_upload_form(page: Page, status_server: OwnServer, targe
     assert page.evaluate(DROP, [target, ["dropped.ttl", "other.ttl"]]) == [True, True, ["dropped.ttl"], 1]
 
 
-def test_file_dropped_on_disabled_upload_form(page: Page, status_server: OwnServer) -> None:
-    """Check that a file dropped on the upload form while it's disabled is ignored, and the browser doesn't open it."""
+def test_file_dropped_while_sending(page: Page, status_server: OwnServer) -> None:
+    """Check that a file dropped on the upload form while it's being sent is ignored; the browser doesn't open it."""
     page.goto(f"{status_server.url}{UPLOAD}")
-    page.evaluate("document.querySelector('.upload-controls').disabled = true")  # as while a job runs
-    assert page.evaluate(DROP, ["form.upload p:has(#ontology)", ["dropped.ttl"]]) == [True, True, [], 0]
+    posts: list[Route] = []
+    page.route(f"{status_server.url}{UPLOAD}", lambda route: posts.append(route))
+    page.set_input_files("#ontology", DATA / "routing.ttl")
+    page.get_by_role("button", name="Upload").click()
+    dropped = page.evaluate(DROP, ["form.upload p:has(#ontology)", ["dropped.ttl"]])
+    assert dropped == [True, True, ["routing.ttl"], 0]
+    posts[0].abort()
 
 
 # The page frame (P-14a, DESIGN.md §2.9)
@@ -2365,7 +2473,7 @@ def annotate_comment(monkeypatch: pytest.MonkeyPatch, notes: tuple[owl.Annotatio
     monkeypatch.setattr(browl.overview, "_read_axioms", no_axioms)
 
 
-def test_annotation_box_whole(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_annotation_optionwhole(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that an axiom annotation's box doesn't split across lines: after a value that wraps, at any phone width."""
     note = owl.Annotation(
         property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=IRI(f"{EX}/note")),
@@ -3634,7 +3742,7 @@ def covered_by(locator: Locator) -> list[str]:
     return result
 
 
-def test_iri_box_stacking(page: Page, varied: LiveServer) -> None:
+def test_iri_optionstacking(page: Page, varied: LiveServer) -> None:
     """Check that the opened IRI box is drawn under the navigation bar when scrolled there, and over all else."""
     page.set_viewport_size(NARROW)  # the one-page view, so the page scrolls
     page.goto(f"{varied.url}/example.org/{MANY}")
@@ -3655,7 +3763,7 @@ LONG_TYPES = '<span class="type-badge">Annotation property</span>' * 3
 
 
 @pytest.mark.parametrize("width", [320, 375, 390, 800])
-def test_iri_box_fits(page: Page, varied: LiveServer, width: int) -> None:
+def test_iri_optionfits(page: Page, varied: LiveServer, width: int) -> None:
     """Check that the opened IRI box, with a long IRI, fits the window, below the CURIE's line and clear of the name.
 
     Phones get the one-page view, where the box takes the header's width; at 800px, the frame, with several long types
@@ -3837,7 +3945,7 @@ def test_pager_look(page: Page, paged: LiveServer, scheme: ColorScheme) -> None:
     expect(off).to_have_css("background-color", "rgba(0, 0, 0, 0)")  # not a control
 
 
-def test_page_box_fits_digits(page: Page, paged: LiveServer) -> None:
+def test_page_optionfits_digits(page: Page, paged: LiveServer) -> None:
     """Check that the page box fits the page count's digits, `--digits`, and is at least two digits wide (#221).
 
     A number one digit longer doesn't fit, so the check can fail.
@@ -5380,7 +5488,7 @@ def test_column_beside_panels(page: Page, trees: LiveServer, size: ViewportSize)
 
 
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["beside", "above"])
-def test_iri_box_over_column(page: Page, trees: LiveServer, size: ViewportSize) -> None:
+def test_iri_optionover_column(page: Page, trees: LiveServer, size: ViewportSize) -> None:
     """Check that the opened IRI box is drawn over the hierarchy column, whose sticky heading it overlaps."""
     page.set_viewport_size(size)
     page.goto(f"{trees.url}/Bottom")
@@ -10001,7 +10109,7 @@ def end_padding(search: Locator) -> str:
 
 
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["wide", "narrow"])
-def test_search_box_icon_and_hint(page: Page, searchable: LiveServer, size: ViewportSize) -> None:
+def test_search_optionicon_and_hint(page: Page, searchable: LiveServer, size: ViewportSize) -> None:
     """Check the box's magnifier at its start and its `/` hint at its end, hidden on focus and with text (#181).
 
     Both are muted, and the text runs from after the icon to before the hint; with the hint hidden, to the box's end
@@ -10041,7 +10149,7 @@ def test_search_box_icon_and_hint(page: Page, searchable: LiveServer, size: View
     assert_fits(page)
 
 
-def test_search_box_width(page: Page, searchable: LiveServer) -> None:
+def test_search_optionwidth(page: Page, searchable: LiveServer) -> None:
     """Check that on a wide screen the box fills the form, beside "Advanced search" (#181)."""
     page.set_viewport_size(WIDE)
     page.goto(f"{searchable.url}/_browl/search")
@@ -11036,7 +11144,7 @@ def test_search_escape_outlasts_pending_answer(page: Page, searchable: LiveServe
     expect(box).to_have_attribute("aria-expanded", "false")
 
 
-def test_search_cleared_box_ignores_pending_answer(page: Page, searchable: LiveServer) -> None:
+def test_search_cleared_optionignores_pending_answer(page: Page, searchable: LiveServer) -> None:
     """Check that once Escape has cleared the box, the answer to the old text's pending request is never shown."""
     held: list[Route] = []
     failed: list[str] = []
@@ -11661,7 +11769,7 @@ def expect_active(combobox: Combobox, number: int | None) -> None:
         expect(combobox.box).to_have_attribute("aria-activedescendant", options.nth(number).get_attribute("id") or "")
 
 
-def test_combobox_keys(combobox: Combobox) -> None:
+def test_combooptionkeys(combobox: Combobox) -> None:
     """Check the keys of the combobox pattern: Down and Up, past either end to none, Escape, Alt+Down and Tab."""
     box, listbox = combobox.box, combobox.listbox
     expect(box).to_have_attribute("aria-expanded", "false")
@@ -11699,7 +11807,7 @@ def test_combobox_keys(combobox: Combobox) -> None:
     expect(box).to_have_attribute("aria-expanded", "false")
 
 
-def test_combobox_composing(combobox: Combobox) -> None:
+def test_combooptioncomposing(combobox: Combobox) -> None:
     """Check that the keys do nothing while an input method composes text, which they're for then."""
     combobox.open()
     if combobox.active is None:
@@ -11714,7 +11822,7 @@ def test_combobox_composing(combobox: Combobox) -> None:
         expect_active(combobox, 0)
 
 
-def test_combobox_press_on_list(page: Page, combobox: Combobox) -> None:
+def test_combooptionpress_on_list(page: Page, combobox: Combobox) -> None:
     """Check that a press on the list, but on no option, leaves it open and the focus in the box."""
     combobox.open()
     combobox.listbox.click(position={"x": 20, "y": 2})  # its padding
@@ -11722,7 +11830,7 @@ def test_combobox_press_on_list(page: Page, combobox: Combobox) -> None:
     expect(combobox.box).to_be_focused()
 
 
-def test_combobox_scrolls_to_active(combobox: Combobox) -> None:
+def test_combooptionscrolls_to_active(combobox: Combobox) -> None:
     """Check that the keys scroll the active option into view."""
     options = combobox.open()
     combobox.listbox.evaluate("(list) => { list.style.maxHeight = '1.5rem'; }")
@@ -11733,7 +11841,7 @@ def test_combobox_scrolls_to_active(combobox: Combobox) -> None:
     expect(options.last).to_be_in_viewport(ratio=0.5)
 
 
-def test_combobox_pointer(page: Page, combobox: Combobox) -> None:
+def test_combooptionpointer(page: Page, combobox: Combobox) -> None:
     """Check that moving the pointer over an option marks it, but one the list opens under, at rest, doesn't."""
     spot = combobox.open().nth(1).bounding_box()
     assert spot is not None

@@ -28,7 +28,13 @@
       event.preventDefault(); // htmx would reload
       reload();
     } else if (xhr.getResponseHeader("HX-Redirect")) {
-      leaving = true;
+      // The upload page brings itself up to date instead, by cancelling this event (`static/upload.js`).
+      const ended = new CustomEvent("browl:load-ended", { bubbles: true, cancelable: true });
+      if (event.target.dispatchEvent(ended)) {
+        leaving = true;
+      } else {
+        event.preventDefault(); // htmx would follow the header
+      }
     }
   });
 

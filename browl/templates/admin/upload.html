@@ -2,9 +2,10 @@
 {% from "help.html" import help %}
 {# The upload form (A-2, A-3) and the load job's status (A-5, A-6), which htmx polls while a job runs or finishes;
    without JS (U-17), the page refreshes itself instead, by a GET, so a refused upload's POST isn't re-sent. Meanwhile,
-   the form is disabled, as the server would refuse it. The other fields come before the file: the server reads the
-   form as it streams in, and needs the choices when the file starts. With JS, `static/upload.js` sends the form from
-   the page, showing how much of the file has been sent below it (P-31). #}
+   the form is disabled, as the server would refuse it; with JS, only its Upload button is blocked, and a click on it
+   says why. The other fields come before the file: the server reads the form as it streams in, and needs the choices
+   when the file starts. With JS, `static/upload.js` sends the form from the page, showing how much of the file has
+   been sent below it (P-31). #}
 {% block head %}{% if uploads_wait %}<noscript><meta http-equiv="refresh" content="{{ poll_s }}; url={{ url_for('upload_page').path }}"></noscript>{% endif %}
   <script src="{{ static_url('job-status.js') }}" defer></script>
   <script src="{{ static_url('upload.js') }}" defer></script>{% endblock %}

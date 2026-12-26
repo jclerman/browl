@@ -296,7 +296,9 @@ input[type="file"]:hover::file-selector-button {
   background: color-mix(in srgb, var(--danger) 12%, var(--surface)); /* the danger text 4.7:1 on it, dark */
 }
 
+/* Blocked: disabled, or `aria-disabled` where a click says why (`static/upload.js`). */
 .button:disabled,
+.button[aria-disabled="true"],
 fieldset:disabled .button {
   opacity: 0.5;
   cursor: not-allowed;
@@ -1165,7 +1167,7 @@ code {
   max-width: var(--measure);
 }
 
-/* Groups the form's controls so they can be disabled together while a job runs; not shown as a box. */
+/* Groups the form's controls so they can be disabled together while a job runs, without JS; not shown as a box. */
 .upload .upload-controls {
   border: 0;
   padding: 0;
@@ -1175,6 +1177,17 @@ code {
 
 .upload fieldset label {
   margin-right: var(--sp-4);
+}
+
+/* Without JS, the whole form is disabled while uploads wait, and dimmed alike. */
+@media (scripting: none) {
+  .upload-controls:disabled :is(label, legend, input, #stop-serving-label) {
+    opacity: 0.5;
+  }
+
+  .upload-controls:disabled label input {
+    opacity: 1; /* its label is dimmed */
+  }
 }
 
 .upload input[type="file"] {
