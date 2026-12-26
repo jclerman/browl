@@ -68,17 +68,20 @@ def shoot(page: Page, name: str, full_page: bool = False) -> None:
     logger.info("Saved %s", path)
 
 
-def wait_until_served(page: Page, url: str) -> None:
-    """Wait for the load just started to take the site down (503), then for `url` to be served again."""
+def served_generation(page: Page, base: str) -> int:
+    """Return the number of the load the site serves, from the load status's JSON; 0 if it serves none."""
+    status = page.request.get(f"{base}/_browl/admin/status", headers={"Accept": "application/json"})
+    return status.json()["served_generation"] or 0
+
+
+def wait_until_served(page: Page, base: str, previous: int) -> None:
+    """Wait for the load just started to be served, in place of the `previous` one (`served_generation`)."""
     deadline = time.monotonic() + LOAD_TIMEOUT_MS / 1000
-    went_down = False
     while time.monotonic() < deadline:
-        status = page.request.get(url).status
-        went_down = went_down or status == 503
-        if went_down and status == 200:
+        if served_generation(page, base) > previous:
             return
         page.wait_for_timeout(100)
-    raise TimeoutError(f"{url} wasn't served again within {LOAD_TIMEOUT_MS} ms of the upload")
+    raise TimeoutError(f"The load wasn't served within {LOAD_TIMEOUT_MS} ms of the upload")
 
 
 def shoot_property_tree(page: Page, base: str) -> None:
@@ -129,12 +132,13 @@ def main() -> None:
         page = browser.new_page(viewport=VIEWPORT, color_scheme="light", timezone_id="UTC")
         page.context.add_cookies([{"name": SESSION_COOKIE, "value": session_cookie(key, args.admin), "url": base}])
 
+        previous = served_generation(page, base)
         page.goto(f"{base}/_browl/admin/upload")
         page.get_by_label("ELK").check()
         page.set_input_files("input[type=file]", ONTOLOGY)
         shoot(page, "admin-upload")
         page.get_by_role("button", name="Upload").click()
-        wait_until_served(page, base + HOME)
+        wait_until_served(page, base, previous)
         page.goto(f"{base}/_browl/admin/status")
         expect(page.get_by_text("Published").first).to_be_visible()
         shoot(page, "admin-status")

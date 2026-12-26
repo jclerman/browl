@@ -5,6 +5,7 @@ Docker is stubbed, but for the compose files' config and the opt-in demo in real
 
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -12,6 +13,8 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
+from dataclasses import replace
+from datetime import UTC, datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -22,8 +25,12 @@ from click.testing import CliRunner, Result
 
 import browl
 from browl import cli
+from browl.admin import status_json
+from browl.enums import JobStage
+from browl.jobs import JobState, ServedLoad
 from browl.routes import route_path
 from tests.conftest import ROOT, free_port
+from tests.helpers import served_load
 from tests.test_compose import config, environment
 
 DEMO_IMAGE_TAG = "BROWL_TEST_DEMO_IMAGE_TAG"
@@ -417,9 +424,14 @@ class Demo:
         self.steps: list[tuple[Any, ...]] = []
         self.port_free = True
         monkeypatch.setattr(cli, "port_free", lambda port: self.port_free)
-        monkeypatch.setattr(cli, "upload", lambda *args: self.steps.append(("upload", *args)))
-        monkeypatch.setattr(cli, "wait_for_load", lambda port: self.steps.append(("wait", port)))
+        monkeypatch.setattr(cli, "upload", self.upload)
+        monkeypatch.setattr(cli, "wait_for_load", lambda *args: self.steps.append(("wait", *args)))
         monkeypatch.setattr(cli.webbrowser, "open", lambda url: self.steps.append(("open", url)))
+
+    def upload(self, *args: Any) -> int:
+        """Record an upload, and return its load's number."""
+        self.steps.append(("upload", *args))
+        return 7
 
 
 @pytest.fixture
@@ -440,7 +452,7 @@ def test_demo_starts_loads_and_opens(docker: Docker, demo_steps: Demo) -> None:
     ]
     assert demo_steps.steps == [
         ("upload", port, cli.DEMO_ONTOLOGY, "elk"),
-        ("wait", port),
+        ("wait", port, 7),
         ("open", f"http://127.0.0.1:{port}/"),
     ]
     assert f"browl's demo is at http://127.0.0.1:{port}/" in result.stdout
@@ -454,7 +466,7 @@ def test_demo_options(docker: Docker, demo_steps: Demo, tmp_path: Path) -> None:
     result = invoke(["demo", str(ontology), "--port", "9000", "--reasoner", "hermit", "--no-browser"])
     assert result.exit_code == 0, result.output
     assert {env["BROWL_DEMO_PORT"] for _, env in docker.compose_runs} == {"9000"}
-    assert demo_steps.steps == [("upload", 9000, ontology, "hermit"), ("wait", 9000)]
+    assert demo_steps.steps == [("upload", 9000, ontology, "hermit"), ("wait", 9000, 7)]
 
 
 def test_demo_down_removes_its_volumes(docker: Docker, demo_steps: Demo) -> None:
@@ -542,7 +554,7 @@ def test_interrupting_says_what_keeps_running(
 ) -> None:
     """Ctrl-C while waiting says the demo is still running."""
 
-    def interrupt(port: int) -> None:
+    def interrupt(port: int, generation: int) -> None:
         raise KeyboardInterrupt
 
     monkeypatch.setattr(cli, "wait_for_load", interrupt)
@@ -625,8 +637,10 @@ def test_upload_sends_the_form_the_upload_route_reads(app: App, tmp_path: Path) 
     """The whole file goes, after the reasoner, with a name whose quotes can't end the field."""
     ontology = tmp_path / 'my "pets".ttl'
     ontology.write_bytes(b"@prefix : <https://example.org/> .\n" * 50_000)  # more than one chunk
-    app.responses[route_path("upload")] = [(HTTPStatus.SEE_OTHER, {"Location": route_path("upload")}, "")]
-    cli.upload(app.port, ontology, "elk")
+    app.responses[route_path("upload")] = [
+        (HTTPStatus.SEE_OTHER, {"Location": route_path("upload")}, '{"generation": 3}')
+    ]
+    assert cli.upload(app.port, ontology, "elk") == 3
     [(headers, body)] = app.uploads
     assert headers["Accept"] == "application/json"
     boundary = headers["Content-Type"].removeprefix("multipart/form-data; boundary=")
@@ -694,44 +708,84 @@ def test_upload_reports_no_app(tmp_path: Path) -> None:
         cli.upload(free_port(), cli.DEMO_ONTOLOGY, "elk")
 
 
-LOADING: tuple[int, dict[str, str], str] = (
-    HTTPStatus.SERVICE_UNAVAILABLE,
-    {"Retry-After": "2"},
-    '{"detail": "The ontology is loading."}',
+@pytest.mark.parametrize("body", ["", "{}"])
+def test_upload_reports_an_older_app(app: App, body: str) -> None:
+    """An app that accepts the upload without its load's number, as up to 0.3.0, is reported."""
+    app.responses[route_path("upload")] = [(HTTPStatus.SEE_OTHER, {"Location": route_path("upload")}, body)]
+    with pytest.raises(cli.CliError, match=r"^the demo's images are an older browl's"):
+        cli.upload(app.port, cli.DEMO_ONTOLOGY, "elk")
+
+
+def status_of(job: JobState) -> tuple[int, dict[str, str], str]:
+    """Return the app's response with a job state's status, as the status route gives it."""
+    return HTTPStatus.OK, {}, json.dumps(status_json(job))
+
+
+NOW = datetime(2026, 1, 2, tzinfo=UTC)
+RUNNING = JobState(generation=2, stage=JobStage.LOADING, started_at=NOW)
+"""The load waited for, the second, while the site serves nothing."""
+FAILED = replace(RUNNING, finished_at=NOW, failed_stage=JobStage.LOADING, reason="boom")
+READY = status_of(replace(RUNNING, stage=JobStage.READY, finished_at=NOW, served=served_load(2)))
+
+
+@pytest.mark.parametrize("earlier", [None, served_load(1)], ids=["first load", "earlier one served"])
+def test_wait_for_load_waits_while_loading(app: App, earlier: ServedLoad | None) -> None:
+    """Waiting goes on until the load is served, even if an earlier one is served meanwhile."""
+    loading = status_of(replace(RUNNING, served=earlier))
+    app.responses[route_path("status")] = [loading, loading, READY]
+    cli.wait_for_load(app.port, 2)
+    assert app.responses[route_path("status")] == [READY]
+
+
+@pytest.mark.parametrize(
+    ("earlier", "still"),
+    [(None, ""), (served_load(1), "; the demo still serves the ontology it had")],
+    ids=["first load", "earlier one served"],
 )
-READY: tuple[int, dict[str, str], str] = (HTTPStatus.OK, {}, "{}")
+def test_wait_for_load_reports_a_failure(app: App, earlier: ServedLoad | None, still: str) -> None:
+    """A load that failed is reported with its reason and the status page's URL, even if an earlier one is served."""
+    app.responses[route_path("status")] = [
+        status_of(replace(RUNNING, served=earlier)),
+        status_of(replace(FAILED, served=earlier)),
+    ]
+    url = f"http://127.0.0.1:{app.port}/_browl/admin/status"
+    with pytest.raises(cli.CliError, match=f"^{re.escape(f'the load failed: boom{still}: see {url}')}$"):
+        cli.wait_for_load(app.port, 2)
 
 
-def test_wait_for_load_waits_while_loading(app: App) -> None:
-    """Waiting goes on while the API says the ontology is loading (503 with `Retry-After`)."""
-    app.responses[route_path("ontology")] = [LOADING, LOADING, READY]
-    cli.wait_for_load(app.port)
-    assert app.responses[route_path("ontology")] == [READY]
+def test_wait_for_load_follows_only_its_load(app: App) -> None:
+    """Another load started after the one waited for isn't taken for it; its own is ready if it's the one served."""
+    newer = replace(RUNNING, generation=3)
+    app.responses[route_path("status")] = [status_of(replace(newer, served=served_load(2)))]
+    cli.wait_for_load(app.port, 2)
+    app.responses[route_path("status")] = [status_of(replace(newer, served=served_load(1)))]
+    with pytest.raises(cli.CliError, match=r"^another load has started since: see http"):
+        cli.wait_for_load(app.port, 2)
 
 
-def test_wait_for_load_reports_a_failure(app: App) -> None:
-    """A 503 without `Retry-After`, a failed load, is reported with the status page's URL."""
-    app.responses[route_path("ontology")] = [LOADING, (HTTPStatus.SERVICE_UNAVAILABLE, {}, "{}")]
-    with pytest.raises(cli.CliError, match=rf"^the load failed: see http://127.0.0.1:{app.port}/_browl/admin/status$"):
-        cli.wait_for_load(app.port)
+def test_wait_for_load_reports_a_status_it_cant_read(app: App) -> None:
+    """An error in place of the status is reported."""
+    app.responses[route_path("status")] = [(HTTPStatus.INTERNAL_SERVER_ERROR, {}, "Internal Server Error")]
+    with pytest.raises(cli.CliError, match=r"^couldn't read the load's status \(HTTP 500\): see http"):
+        cli.wait_for_load(app.port, 2)
 
 
 def test_wait_for_load_retries_a_dropped_connection(app: App) -> None:
     """A poll the app doesn't answer, e.g. while it restarts, is tried again."""
-    app.responses[route_path("ontology")] = [None, LOADING, None, READY]
-    cli.wait_for_load(app.port)
-    assert app.responses[route_path("ontology")] == [READY]
+    app.responses[route_path("status")] = [None, status_of(RUNNING), None, READY]
+    cli.wait_for_load(app.port, 2)
+    assert app.responses[route_path("status")] == [READY]
 
 
 def test_wait_for_load_gives_up_on_an_app_that_stays_down(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
     """Once `MAX_UNANSWERED_POLLS` polls in a row go unanswered, waiting stops, saying where to look."""
     monkeypatch.setattr(cli, "MAX_UNANSWERED_POLLS", 3)
-    app.responses[route_path("ontology")] = [None, None, LOADING, None, None, None, READY]
+    app.responses[route_path("status")] = [None, None, status_of(RUNNING), None, None, None, READY]
     with pytest.raises(
         cli.CliError, match=r"^the demo's app stopped answering: `docker compose -p browl-demo logs app`"
     ):
-        cli.wait_for_load(app.port)
-    assert app.responses[route_path("ontology")] == [READY]
+        cli.wait_for_load(app.port, 2)
+    assert app.responses[route_path("status")] == [READY]
 
 
 DOCKER_STUB = """#!/usr/bin/env bash

@@ -217,6 +217,42 @@ def test_served_while_loading(client: TestClient, data_dir: Path, disk: DiskFuse
     assert on_disk(data_dir, disk) == {2: EVERYTHING}
 
 
+def test_status_as_json(client: TestClient) -> None:
+    """Check that a client that asks for JSON, as `browl demo`, can follow its own load while another is served."""
+    accept = {"Accept": "application/json"}
+
+    def status_now() -> dict[str, object]:
+        response = client.get(STATUS, headers=accept)
+        assert response.headers["Cache-Control"] == "no-store"
+        fields: dict[str, object] = response.json()
+        return fields
+
+    none: dict[str, object] = {"stage": None, "failed_stage": None, "reason": None, "served_generation": None}
+    assert status_now() == {"generation": None, "running": False, **none}
+    load(client)
+    ready = {"generation": 1, "stage": "ready", "running": False, "served_generation": 1}
+    assert status_now() == {**none, **ready}
+    seen: list[dict[str, object]] = []
+
+    async def fail(context: JobContext) -> None:
+        seen.append(await asyncio.to_thread(status_now))
+        raise StageError("boom")
+
+    client.app.state.jobs.register(JobStage.REASONING, fail)
+    response = client.post(
+        UPLOAD,
+        data={"reasoner": "none"},
+        files={"ontology": ("o.ttl", TURTLE)},
+        headers=accept,
+        follow_redirects=False,
+    )
+    assert (response.status_code, response.headers["Location"], response.json()) == (303, UPLOAD, {"generation": 2})
+    client.call(client.app.state.jobs.wait)
+    latest = {"generation": 2, "stage": "reasoning", "served_generation": 1}
+    assert seen == [{**none, **latest, "running": True}]
+    assert status_now() == {**latest, "running": False, "failed_stage": "reasoning", "reason": "boom"}
+
+
 def test_first_load(client: TestClient, data_dir: Path, disk: DiskFuseki) -> None:
     """Check that a first load shows "loading", then "not available" if it fails, leaving nothing."""
 

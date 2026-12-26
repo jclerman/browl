@@ -596,8 +596,7 @@ async def receive_upload(request: Request, runner: JobRunner) -> JobContext:
     """Stream the form's file to the jobs volume within a new load job's uploading stage, and return the job's context.
 
     The form has a `reasoner` field (a `Reasoner` value), optionally a `stop_serving` one (`FLAGS`), and then an
-    `ontology` file. On leaving, the job's other stages
-    run in the background.
+    `ontology` file. On leaving, the job's other stages run in the background.
 
     Raises:
         UploadError: The request isn't a valid upload, or is too large for the limit or the free space. If it was
