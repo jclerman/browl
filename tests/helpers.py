@@ -98,6 +98,7 @@ from browl.render import Renderer
 from browl.sandbox import Runner
 from browl.settings import Settings
 from browl.static import STATIC_DIR, VERSION_PARAM, file_version
+from browl.token_labels import number_repeated
 from browl.urls import URLMapper
 from browl.usage_tables import build_file
 from browl.usages import UsageStore
@@ -301,6 +302,7 @@ def state_at_version(data_dir: Path, version: int, script: str = "") -> Path:
     """Create the persistent database as it was at a schema version, run a script on it, and return its path."""
     path = data_dir / STATE_DB
     with contextlib.closing(sqlite3.connect(path)) as connection:
+        connection.create_function("number_repeated", 1, number_repeated)  # for version 13
         connection.executescript(
             f"BEGIN;\n{';'.join(MIGRATIONS[:version])}\nPRAGMA user_version = {version};\n{script}\nCOMMIT;"
         )

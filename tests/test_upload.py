@@ -106,13 +106,19 @@ class Form(TypedDict, total=False):
     filename: str
     content: bytes
     reasoner: str | None
+    stop_serving: str | None
 
 
 def post(
-    client: TestClient, filename: str = "onto.ttl", content: bytes = TURTLE, reasoner: str | None = "none"
+    client: TestClient,
+    filename: str = "onto.ttl",
+    content: bytes = TURTLE,
+    reasoner: str | None = "none",
+    stop_serving: str | None = None,
 ) -> httpx2.Response:
-    """Post the upload form, its reasoner field first as a browser sends it, without following the redirect."""
-    data = {} if reasoner is None else {"reasoner": reasoner}
+    """Post the upload form, its file last as a browser sends it, without following the redirect."""
+    fields = {"reasoner": reasoner, "stop_serving": stop_serving}
+    data = {name: value for name, value in fields.items() if value is not None}
     return client.post(UPLOAD, data=data, files={"ontology": (filename, content)}, follow_redirects=False)
 
 
@@ -129,7 +135,8 @@ def test_upload_page(client: TestClient) -> None:
     text = response.text
     assert 'enctype="multipart/form-data"' in text
     assert f'action="{UPLOAD}"' in text
-    assert text.index('name="reasoner"') < text.index('name="ontology"')
+    assert text.index('name="reasoner"') < text.index('name="stop_serving"') < text.index('name="ontology"')
+    assert '<input type="checkbox" name="stop_serving" value="true" aria-describedby="stop-serving-note">' in text
     assert '<input type="radio" name="reasoner" value="none" checked>' in text
     assert 'value="elk"' in text and 'value="hermit"' in text
     assert 'accept=".ofn,.owl,.rdf,.ttl,.gz"' in text
@@ -226,6 +233,14 @@ def test_upload_reasoner(client: TestClient, app: FastAPI, reasoner: Reasoner) -
     finish(client, app)
     assert seen == [(reasoner, upload_path(app.state.settings.data_dir, 1, ".ttl"))]
     assert app.state.jobs.state.reasoner == reasoner
+
+
+@pytest.mark.parametrize(("value", "stops"), [(None, False), ("false", False), ("true", True)])
+def test_upload_stop_serving(client: TestClient, app: FastAPI, value: str | None, stops: bool) -> None:
+    """Check that the form's option to stop serving the current ontology is recorded with the job; off by default."""
+    assert post(client, stop_serving=value).status_code == 303
+    finish(client, app)
+    assert app.state.jobs.state.stop_serving is stops
 
 
 def test_upload_replaces(client: TestClient, app: FastAPI, data_dir: Path) -> None:
@@ -370,6 +385,8 @@ def test_upload_large(client: TestClient, app: FastAPI, data_dir: Path, monkeypa
         ({"reasoner": "pellet"}, "unknown reasoner 'pellet'"),
         ({"reasoner": "x" * 100}, "field is too long"),
         ({"reasoner": None}, "field must come before its file"),
+        ({"stop_serving": "on"}, "the 'stop_serving' field must be true or false, not 'on'"),
+        ({"stop_serving": "x" * 100}, "the 'stop_serving' field is too long"),
         ({"content": b""}, "the file is empty"),
         ({"filename": "onto.rdf"}, "the file's name says RDF/XML, but its content looks like Turtle"),
         ({"filename": "onto.ttl", "content": RDFXML}, "says Turtle, but its content looks like RDF/XML"),
@@ -484,6 +501,10 @@ def test_refused_request(client: TestClient, app: FastAPI, headers: dict[str, st
         (
             LONG + b'\r\n--b\r\nContent-Disposition: form-data; name="reasoner"\r\n\r\nnone\r\n--b--\r\n',
             "the form has more than one 'reasoner' field",
+        ),
+        (  # not ignored, as the job has started as if it weren't given
+            LONG + b'\r\n--b\r\nContent-Disposition: form-data; name="stop_serving"\r\n\r\ntrue\r\n--b--\r\n',
+            "the form's 'stop_serving' field must come before its file",
         ),
     ],
 )

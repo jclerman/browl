@@ -4,6 +4,7 @@ import asyncio
 import errno
 import itertools
 import logging
+import math
 import sqlite3
 import threading
 import time
@@ -351,6 +352,131 @@ def test_store_migrates_version_11(data_dir: Path) -> None:
     assert schema_version(path) == len(browl.jobs.MIGRATIONS)
     JobStore(path).write(replace(state, sha256={"ontology.ttl.gz": "0" * 64}, single_gzip_member=True))
     assert JobStore(path).read() == replace(state, sha256={"ontology.ttl.gz": "0" * 64}, single_gzip_member=True)
+
+
+@pytest.mark.parametrize(
+    ("generation", "stage", "finished", "failed", "served", "usable"),
+    [
+        pytest.param(4, "ready", True, False, True, True, id="ready"),
+        pytest.param(4, "pre-caching", True, True, True, False, id="rebuild failed"),
+        pytest.param(4, "pre-caching", False, False, True, False, id="rebuilding"),
+        pytest.param(5, "imports", True, True, False, False, id="later load failed"),
+        pytest.param(5, "loading", False, False, False, False, id="later load running"),
+        pytest.param(5, "pre-caching", True, True, False, False, id="later load failed in pre-caching"),
+    ],
+)
+def test_store_migrates_version_13(
+    data_dir: Path, generation: int, stage: str, finished: bool, failed: bool, served: bool, usable: bool
+) -> None:
+    """Check that a version 13 database migrates with its ready load served, if its record is still the latest job's.
+
+    A later job's record has replaced the ready load's, so nothing is served, as before the upgrade.
+    """
+    imports = '[{"iri": "http://a/", "imported_by": null, "reason": null, "triples": 3}]'
+    path = state_at_version(
+        data_dir,
+        13,
+        "INSERT INTO job (id, generation, stage, started_at, finished_at, failed_stage, reason, ready_generation,"
+        " reasoner, upload_name, upload_syntax, upload_bytes, imports, triples, prefixes, stage_seconds,"
+        " declared_annotation_properties, sha256, single_gzip_member)"
+        f" VALUES (1, {generation}, '{stage}', '2026-01-02T03:04:05+00:00',"
+        f" {"'2026-01-02T03:05:17+00:00'" if finished else 'NULL'}, {f"'{stage}'" if failed else 'NULL'},"
+        f" {"'boom'" if failed else 'NULL'}, 4, 'elk', 'o.ttl.gz', 'Turtle', 123, '{imports}', 9,"
+        """ '{"ex": "http://example.org/"}', '{"loading": 2.5}', '["http://p/"]', '{"ontology.ttl": "ab"}', 1);""",
+    )
+    state = JobStore(path).read()
+    assert (state.generation, state.next_generation, state.stop_serving) == (generation, generation + 1, False)
+    assert (state.triples, state.upload_name, state.running) == (9, "o.ttl.gz", not finished)
+    if not served:
+        assert state.served is None
+        assert state.site == (SiteState.NOT_AVAILABLE if finished else SiteState.LOADING)
+        return
+    assert state.served == ServedLoad(
+        generation=4,
+        started_at=STARTED,
+        ready_at=STARTED + timedelta(seconds=72 if finished else 0),
+        usable=usable,
+        reasoner=Reasoner.ELK,
+        upload_name="o.ttl.gz",
+        upload_syntax="Turtle",
+        upload_bytes=123,
+        imports=(ImportResult("http://a/", triples=3),),
+        triples=9,
+        prefixes={"ex": "http://example.org/"},
+        stage_seconds={JobStage.LOADING: 2.5},
+        declared_annotation_properties=frozenset({"http://p/"}),
+        sha256={"ontology.ttl": "ab"},
+        single_gzip_member=True,
+    )
+    assert (state.site is SiteState.AVAILABLE) is usable
+
+
+def test_store_migrates_version_13_without_job(data_dir: Path) -> None:
+    """Check that a version 13 database with no job migrates to the empty state."""
+    assert JobStore(state_at_version(data_dir, 13)).read() == JobState()
+
+
+async def test_served_load_recorded(data_dir: Path) -> None:
+    """Check that the served load's record stays as it was through later jobs, and goes in the takedown's write."""
+    writes: list[tuple[JobStage | None, int | None]] = []
+
+    async def fail(context: JobContext) -> None:
+        raise StageError("boom")
+
+    runner = await open_runner(data_dir)
+    first = (await run_job(runner)).served
+    assert first is not None
+    runner.register(JobStage.PRE_CACHING, fail)
+    assert (await run_job(runner)).served == first == JobStore(data_dir / STATE_DB).read().served
+    write = JobStore.write
+
+    def recorded(store: JobStore, state: JobState) -> None:
+        writes.append((state.stage, state.ready_generation))
+        write(store, state)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(JobStore, "write", recorded)
+        await runner.start(stop_serving=True)
+        await runner.wait()
+    assert writes == [
+        (JobStage.IMPORTS, 1),
+        (JobStage.REASONING, 1),
+        (JobStage.LOADING, None),
+        (JobStage.PRE_CACHING, None),
+        (JobStage.PRE_CACHING, None),  # its failure
+    ]
+    assert runner.state.site is SiteState.NOT_AVAILABLE
+
+
+async def test_on_switch(data_dir: Path) -> None:
+    """Check that `on_switch` runs when what's served changes: a takedown and a ready load, not a failed one's end.
+
+    Also in another server worker, once it reads the state.
+    """
+    switches: list[str] = []
+    runner = await JobRunner.open(make_settings(), on_switch=lambda: switches.append("own"))
+    other = await JobRunner.open(make_settings(), on_switch=lambda: switches.append("other"))
+
+    async def seen() -> list[str]:
+        other._read_at = -math.inf  # as after `STATE_TTL_S`
+        await other.current()
+        found = switches[:]
+        switches.clear()
+        return found
+
+    await run_job(runner)
+    assert await seen() == ["own", "other"]
+
+    async def fail(context: JobContext) -> None:
+        raise StageError("boom")
+
+    runner.register(JobStage.IMPORTS, fail)
+    await run_job(runner)
+    assert await seen() == []
+    runner.register(JobStage.IMPORTS, lambda context: asyncio.sleep(0))
+    await runner.start(stop_serving=True)
+    await runner.wait()
+    assert await seen() == ["own", "own", "other"]  # taken down, then the new one
 
 
 def test_store_migrates_version_6(data_dir: Path) -> None:

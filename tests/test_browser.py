@@ -48,7 +48,7 @@ from browl import owl
 from browl.annotations import AnnotationValue, IRIValue, LiteralValue
 from browl.auth import SESSION_COOKIE
 from browl.derived import Meta
-from browl.enums import EntityKind, EntityType, JobStage, Reasoner, Role, TokenType
+from browl.enums import EntityKind, EntityType, JobStage, Reasoner, Role, SiteState, TokenType
 from browl.hierarchy import CHILD_PAGE
 from browl.hierarchy_column import MAX_COLUMN_DEPTH, SELF_TYPED, IndividualTypes
 from browl.home import Home
@@ -81,6 +81,8 @@ from tests.helpers import (
     service_tokens,
     session_cookie,
     tokens_of,
+    until_sync,
+    with_served,
     write_usage_counts,
 )
 from tests.stress import scaled
@@ -169,7 +171,10 @@ async def release(event: asyncio.Event) -> None:
 
 
 def start_endless_job(server: OwnServer) -> None:
-    """Start a load job, and return once it's in its loading stage, where it stays until the app shuts down."""
+    """Start a load job, and return once it's in its loading stage, where it stays until the app shuts down.
+
+    It took down the ontology served, so the site shows "loading".
+    """
     reached = threading.Event()
 
     async def stage(context: JobContext) -> None:
@@ -177,7 +182,7 @@ def start_endless_job(server: OwnServer) -> None:
         await asyncio.Event().wait()
 
     server.app.state.jobs.register(JobStage.LOADING, stage)
-    server.call(server.app.state.jobs.start())
+    server.call(server.app.state.jobs.start(stop_serving=True))
     assert reached.wait(WAIT_S)
 
 
@@ -205,13 +210,13 @@ def own_server(live_server: Callable[[FastAPI], OwnServer]) -> OwnServer:
 
 
 def fail_next_load(server: OwnServer) -> None:
-    """Run a load job that fails, so the site is "not available"."""
+    """Run a load job that fails, having taken down the ontology served, so the site is "not available"."""
 
     async def fail(context: JobContext) -> None:
         raise StageError("boom")
 
     server.app.state.jobs.register(JobStage.LOADING, fail)
-    server.call(server.app.state.jobs.start())
+    server.call(server.app.state.jobs.start(stop_serving=True))
     server.call(server.app.state.jobs.wait())
 
 
@@ -376,7 +381,7 @@ def test_stale_response_ignored(page: Page, server: LiveServer, new: str) -> Non
 
 
 def test_loading_reloads(page: Page, own_server: OwnServer) -> None:
-    """Check that a fragment change while a load job runs reloads the page, which then shows "loading" (#87, C1)."""
+    """Check that a fragment change while a load job runs, none served, reloads the page to "loading" (#87, C1)."""
     page.goto(f"{own_server.url}/example.org/onto")
     mark(page)
     start_endless_job(own_server)
@@ -388,7 +393,7 @@ def test_loading_reloads(page: Page, own_server: OwnServer) -> None:
 
 
 def test_not_available_reloads(page: Page, own_server: OwnServer) -> None:
-    """Check that a fragment change once a later load has failed reloads the page, which then shows "not available"."""
+    """Check that a fragment change once a later load has failed with none served reloads the page."""
     page.goto(f"{own_server.url}/example.org/onto")
     mark(page)
     fail_next_load(own_server)
@@ -684,6 +689,7 @@ def loading_server(
 ) -> tuple[OwnServer, asyncio.Event]:
     """Return `serve_routing`'s server, whose "loading" page polls every `POLL_S`, with a load held at storing.
 
+    The load has taken down the ontology served before.
     Also returns the gate that lets the load go on (`release`). Its pre-caching builds the same entities, so the
     ontology's page shows again once the load ends.
     """
@@ -691,7 +697,8 @@ def loading_server(
     server = serve_routing(live_server)
     loaded = asyncio.Event()
     server.app.state.jobs.register(JobStage.LOADING, gate(loaded))
-    server.call(server.app.state.jobs.start())
+    server.call(server.app.state.jobs.start(stop_serving=True))
+    until_sync(lambda: server.app.state.jobs.state.site is SiteState.LOADING, "the ontology to be taken down")
     return server, loaded
 
 
@@ -11819,7 +11826,7 @@ def fold_home_lists(monkeypatch: pytest.MonkeyPatch) -> None:
     read_home = browl.lookup.read_home
 
     async def with_imports(request: HTTPRequest, state: JobState, meta: Meta) -> Home:
-        return await read_home(request, dataclasses.replace(state, imports=imports), meta)
+        return await read_home(request, with_served(state, imports=imports), meta)
 
     monkeypatch.setattr(browl.home, "_read_prefixes", read_prefixes)
     monkeypatch.setattr(browl.lookup, "read_home", with_imports)
