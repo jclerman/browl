@@ -497,7 +497,8 @@ def assert_uploads_wait(client: TestClient, work: str) -> None:
         assert f'hx-get="{STATUS}" hx-trigger="every 2s"' in text
         assert f'<noscript><meta http-equiv="refresh" content="2; url={path}"></noscript>' in text
     assert '<fieldset class="upload-controls" disabled aria-describedby="upload-wait">' in text
-    assert f'<p id="upload-wait" class="note">browl is {work}; you can upload once that\'s done.</p>' in text
+    assert "Load finishing</strong>" in text
+    assert f'id="upload-wait">browl is {work}; you can upload once that\'s done.</div>' in text
     poll = client.get(STATUS, headers=HTMX)
     assert "HX-Redirect" not in poll.headers and f'hx-get="{STATUS}" hx-trigger="every 2s"' in poll.text
     reason = f"browl is still {work}; try again shortly"

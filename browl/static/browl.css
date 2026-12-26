@@ -1689,6 +1689,39 @@ a.pager-arrow:focus-visible,
   max-width: min(32rem, 100%);
 }
 
+/* A heading with a notice at its right, e.g. "Load in progress": no taller than the heading, so nothing moves. */
+.heading-line {
+  display: flex;
+  align-items: center;
+  column-gap: var(--sp-4);
+  position: relative; /* the help box's place */
+}
+
+.heading-line .with-help {
+  display: flex;
+  flex: 1; /* what the heading leaves, so the notice wraps before the heading does */
+  position: static;
+  margin-block: calc(-1 * var(--sp-1)) calc(1em - var(--sp-1)); /* level with the heading, over its margin */
+}
+
+.notice {
+  display: block;
+  border: 1px solid currentcolor;
+}
+
+/* On a phone, the notice's text takes two lines, beside the heading still. */
+@media (width < 40rem) {
+  .heading-line {
+    column-gap: var(--sp-2);
+  }
+
+  .notice {
+    padding-inline: var(--sp-2);
+    border-radius: var(--radius);
+    line-height: 1.2;
+  }
+}
+
 /* On a phone, the header's width, below it, rather than the narrower column from where the name starts. */
 @media (width < 40rem) {
   .entity-header {

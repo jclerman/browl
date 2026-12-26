@@ -870,7 +870,8 @@ def test_form_disabled_while_running(client: TestClient, loading: threading.Even
     assert loading.wait(timeout=5)
     text = client.get(UPLOAD).text
     assert '<fieldset class="upload-controls" disabled aria-describedby="upload-wait">' in text
-    assert f'<p id="upload-wait" class="note">{UPLOAD_WAIT}</p>' in text
+    assert "Load in progress</strong>" in text
+    assert f'id="upload-wait">{UPLOAD_WAIT}</div>' in text
 
 
 @pytest.mark.parametrize("ended", [False, True])

@@ -11,14 +11,20 @@
 {% block title %}Upload an ontology{% endblock %}
 {% block content %}
 {% set current = "upload_page" %}{% include "admin/_nav.html" %}
-<h1>Upload an ontology</h1>
+{# Why the form is disabled, on the heading's line, so that nothing moves as it comes and goes. #}
+<div class="heading-line">
+  <h1>Upload an ontology</h1>
+  {% if uploads_wait %}
+  <div class="with-help">
+    <span><strong class="pill pill-running notice">{{ "Load in progress" if job.running else "Load finishing" }}</strong></span>
+    {%- call help("upload-wait", "why you can't upload now") -%}
+    {% if job.running %}A load is running; you can upload once it ends.{% else %}browl is {{ finishing }}; you can upload once that's done.{% endif %}
+    {%- endcall %}
+  </div>
+  {% endif %}
+</div>
 {% if error %}
 <p id="upload-error" class="failure" role="alert">The upload was refused: {{ error }}</p>
-{% endif %}
-{% if job.running %}
-<p id="upload-wait" class="note">A load is running; you can upload once it ends.</p>
-{% elif finishing %}
-<p id="upload-wait" class="note">browl is {{ finishing }}; you can upload once that's done.</p>
 {% endif %}
 <form class="upload" method="post" action="{{ url_for('upload').path }}" enctype="multipart/form-data">
   <fieldset class="upload-controls"{% if uploads_wait %} disabled aria-describedby="upload-wait"{% endif %}>

@@ -750,7 +750,7 @@ def test_upload_help(page: Page, status_server: OwnServer, width: int, running: 
         start_endless_job(status_server)
     page.set_viewport_size({"width": width, "height": 800})
     page.goto(f"{status_server.url}{UPLOAD}")
-    summary, note = page.locator(".help summary"), page.locator("#stop-serving-note")
+    summary, note = page.locator(".upload .help summary"), page.locator("#stop-serving-note")
     expect(note).to_be_hidden()
     expect(page.locator("[name=stop_serving]")).to_have_accessible_description(re.compile("there isn't room for both"))
     summary.click()
@@ -766,6 +766,25 @@ def test_upload_help(page: Page, status_server: OwnServer, width: int, running: 
     page.keyboard.press("Escape")
     expect(note).to_be_hidden()
     expect(summary).to_be_focused()
+
+
+@pytest.mark.parametrize("width", [1280, 375])
+def test_load_notice_moves_nothing(page: Page, status_server: OwnServer, width: int) -> None:
+    """Check that the notice of a running load is on the heading's line, moving nothing, and its help says more."""
+    page.set_viewport_size({"width": width, "height": 800})
+    page.goto(f"{status_server.url}{UPLOAD}")
+    heading, form = page.locator("main h1"), page.locator("form.upload")
+    before = box(heading), box(form)
+    start_endless_job(status_server)
+    page.reload()
+    notice = page.locator(".notice")
+    expect(notice).to_have_text("Load in progress")
+    assert (box(heading), box(form)) == before
+    assert box(notice)["x"] >= before[0]["x"] + before[0]["width"]
+    page.locator(".heading-line .help summary").click()
+    shown = page.locator("#upload-wait")
+    expect(shown).to_have_text("A load is running; you can upload once it ends.")
+    assert box(shown)["x"] + box(shown)["width"] <= width
 
 
 def test_help_stays_with_text(page: Page, status_server: OwnServer) -> None:

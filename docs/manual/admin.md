@@ -65,7 +65,8 @@ On the **Upload** page:
 4. **Upload.** A progress bar shows the upload. Once the file has arrived, the load starts, and the page shows its
    progress.
 
-While a load runs, the form is disabled, and a second upload is refused. That goes on for a little after the load ends,
+While a load runs, the page says "Load in progress" beside its heading, the form is disabled, and a second upload is
+refused. That goes on for a little after the load ends,
 usually a few seconds and at most about a minute, while browl deletes what's no longer needed: the page says "Removing
 the previous ontology…", and enables the form once that's done. The new ontology is already served meanwhile. There's no
 way yet to cancel a load once it has started.
