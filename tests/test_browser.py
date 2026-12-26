@@ -589,6 +589,76 @@ def test_header_shows_new_ontology(page: Page, status_server: OwnServer, path: s
     expect(page.locator("main h1")).to_have_text("New ontology")
 
 
+def hold_removal(server: OwnServer) -> asyncio.Event:
+    """Hold the deletion after a job's end, once a load has been replaced; return the gate that lets it go on."""
+    jobs = server.app.state.jobs
+    remove, removed = jobs._remove_unserved, asyncio.Event()
+
+    async def held(state: JobState, retired: bool) -> None:
+        if retired:
+            await removed.wait()
+        await remove(state, False)  # without the wait for requests
+
+    jobs._remove_unserved = held
+    return removed
+
+
+def replace_load(page: Page, server: OwnServer, path: str) -> asyncio.Event:
+    """Open a page while a load that replaces another runs, and let that load end; return `hold_removal`'s gate."""
+    jobs = server.app.state.jobs
+    load_stage(server, derived_stage())
+    removed, loaded = hold_removal(server), asyncio.Event()
+    jobs.register(JobStage.LOADING, gate(loaded))
+    server.call(jobs.start())
+    page.goto(f"{server.url}{path}")
+    expect(page.locator("#job-status .pill")).to_have_text("Running")
+    mark(page)
+    server.call(release(loaded))
+    return removed
+
+
+@pytest.mark.parametrize("path", [STATUS, UPLOAD])
+def test_status_polls_while_removing(page: Page, status_server: OwnServer, path: str) -> None:
+    """Check that the pages say the previous ontology is being removed, with no reload meanwhile, and one once it is."""
+    removed = replace_load(page, status_server, path)
+    expect(page.locator("#job-status .pill")).to_have_text("Ready")
+    expect(page.locator("#job-status .finishing")).to_have_text("Removing the previous ontology…")
+    button = page.get_by_role("button", name="Upload")
+    if path == UPLOAD:
+        expect(button).to_be_disabled()
+    wait_for_swap(page, "job-status")
+    assert marked(page)
+    page.goto(f"{status_server.url}{path}")  # a page opened meanwhile
+    if path == UPLOAD:
+        expect(button).to_be_disabled()
+        expect(page.locator("#upload-wait")).to_contain_text("browl is removing the previous ontology")
+    assert_one_reload(page, f"{status_server.url}{path}", lambda: status_server.call(release(removed)))
+    expect(page.locator("#job-status .finishing")).to_have_count(0)
+    expect(page.locator("#job-status .pill")).to_have_text("Ready")
+    assert not marked(page)
+    if path == UPLOAD:
+        expect(button).to_be_enabled()
+        expect(page.locator("#upload-wait")).to_have_count(0)
+    assert_polls_stopped(page)
+
+
+@NO_JS
+@pytest.mark.parametrize("path", [STATUS, UPLOAD])
+def test_status_refreshes_while_removing_without_javascript(
+    page: Page, status_server: OwnServer, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """Check that, without JavaScript, the pages refresh while the previous ontology is removed, and then stop."""
+    monkeypatch.setattr(browl.admin, "STATUS_POLL_S", REFRESH_S)
+    removed = replace_load(page, status_server, path)
+    expect(page.locator("#job-status .finishing")).to_have_text("Removing the previous ontology…")
+    page.wait_for_event("request", lambda request: request.is_navigation_request())
+    status_server.call(release(removed))
+    expect(page.locator("#job-status .finishing")).to_have_count(0)
+    expect(page.locator('meta[http-equiv="refresh"]')).to_have_count(0)
+    if path == UPLOAD:
+        expect(page.get_by_role("button", name="Upload")).to_be_enabled()
+
+
 def record_navigations(page: Page) -> list[tuple[str, str]]:
     """Return a list that records the page's navigations from now on, as (method, URL)."""
     navigations: list[tuple[str, str]] = []

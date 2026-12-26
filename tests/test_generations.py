@@ -6,6 +6,7 @@ import logging
 import shutil
 import threading
 from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -20,9 +21,11 @@ from browl.enums import EntityType, JobStage, Reasoner, SiteState
 from browl.generations import OTHER_WORKERS_S
 from browl.jobs import (
     INTERRUPTED_BY_RESTART,
+    JOB_LOCK,
     STATE_DB,
     STATE_TTL_S,
     JobContext,
+    JobLock,
     JobState,
     JobStore,
     StageFunction,
@@ -405,6 +408,8 @@ def test_interrupted_removal(data_dir: Path, disk: DiskFuseki, left: set[str]) -
         assert on_disk(data_dir, disk) == {2: EVERYTHING}
         assert client.app.state.jobs.state == state
         assert client.get(PAGE).status_code == 200
+        assert_uploads_open(client)
+        assert load(client).ready_generation == 3
 
 
 def test_removal_fails(client: TestClient, data_dir: Path, disk: DiskFuseki, caplog: pytest.LogCaptureFixture) -> None:
@@ -444,6 +449,132 @@ def test_removal_kind_fails(
     assert load(client).stage is JobStage.READY
     assert on_disk(data_dir, disk) == {1: {"derived"}, 2: EVERYTHING}
     assert "Couldn't delete all the derived databases but generations [2]'s" in caplog.text
+
+
+HTMX = {"HX-Request": "true", "HX-Current-URL": f"http://testserver{UPLOAD}"}
+"""The headers of a poll from the upload page."""
+
+
+@contextmanager
+def held_removal(
+    client: TestClient, stages: Mapping[JobStage, StageFunction] = {}, error: Exception | None = None
+) -> Iterator[None]:
+    """Run a load (`load`), and hold the deletion after its end while the block runs; it then goes on, or fails."""
+    jobs = client.app.state.jobs
+    remove = jobs._remove_unserved
+    entered, release = threading.Event(), threading.Event()
+
+    async def held(state: JobState, retired: bool) -> None:
+        if not state.running:
+            entered.set()
+            await asyncio.to_thread(release.wait, WAIT_S)
+            if error is not None:
+                raise error
+        await remove(state, retired)
+
+    jobs._remove_unserved = held
+    loading = threading.Thread(target=lambda: load(client, stages))
+    loading.start()
+    try:
+        assert entered.wait(WAIT_S)
+        yield
+    finally:
+        release.set()
+        loading.join(WAIT_S)
+        until_sync(lambda: jobs.finishing is None, "the job lock to be released")
+        jobs._remove_unserved = remove
+
+
+def assert_uploads_wait(client: TestClient, work: str) -> None:
+    """Check that the pages say what uploads wait for, with the form disabled, and poll without loading anew.
+
+    An upload is refused with the reason.
+    """
+    generation = client.app.state.jobs.state.generation
+    for path in (STATUS, UPLOAD):
+        text = client.get(path).text
+        assert f'<p class="finishing">{work.capitalize()}…</p>' in text
+        assert f'hx-get="{STATUS}" hx-trigger="every 2s"' in text
+        assert f'<noscript><meta http-equiv="refresh" content="2; url={path}"></noscript>' in text
+    assert '<fieldset class="upload-controls" disabled aria-describedby="upload-wait">' in text
+    assert f'<p id="upload-wait" class="note">browl is {work}; you can upload once that\'s done.</p>' in text
+    poll = client.get(STATUS, headers=HTMX)
+    assert "HX-Redirect" not in poll.headers and f'hx-get="{STATUS}" hx-trigger="every 2s"' in poll.text
+    reason = f"browl is still {work}; try again shortly"
+    response = client.post(UPLOAD, data={"reasoner": "none"}, files={"ontology": ("o.ttl", TURTLE)})
+    assert response.status_code == 409 and f"The upload was refused: {reason}</p>" in response.text
+    response = client.post(
+        UPLOAD,
+        data={"reasoner": "none"},
+        files={"ontology": ("o.ttl", TURTLE)},
+        headers={"Accept": "application/json"},
+    )
+    assert (response.status_code, response.json()) == (409, {"detail": reason})
+    assert client.app.state.jobs.state.generation == generation
+
+
+def assert_uploads_open(client: TestClient) -> None:
+    """Check that the pages neither poll nor say that uploads wait, and a poll from when they did loads the page."""
+    for path in (STATUS, UPLOAD):
+        text = client.get(path).text
+        assert "finishing" not in text and 'hx-trigger="every' not in text and 'http-equiv="refresh"' not in text
+    assert '<fieldset class="upload-controls">' in text and "upload-wait" not in text
+    assert client.get(STATUS, headers=HTMX).headers["HX-Redirect"] == UPLOAD
+
+
+@pytest.mark.parametrize("error", [None, OSError("disk fault")], ids=["removed", "removal fails"])
+def test_uploads_wait_for_removal(client: TestClient, error: Exception | None) -> None:
+    """Check that while a replaced load is deleted, the new one is served, and the admin pages say uploads must wait.
+
+    Once that's over, even if it failed, an upload can start.
+    """
+    load(client)
+    with held_removal(client, error=error):
+        assert "Title 2" in client.get(PAGE).text
+        assert '<span class="pill pill-ready">Ready</span>' in status(client)
+        now = client.get(STATUS, headers={"Accept": "application/json"}).json()
+        assert (now["stage"], now["running"], now["served_generation"]) == ("ready", False, 2)
+        assert_uploads_wait(client, "removing the previous ontology")
+    assert_uploads_open(client)
+    assert load(client).ready_generation == 3
+
+
+def test_uploads_wait_after_failure(client: TestClient) -> None:
+    """Check that the admin pages say uploads must wait while what a failed load left is deleted."""
+    load(client)
+
+    async def fail(context: JobContext) -> None:
+        raise StageError("boom")
+
+    with held_removal(client, {JobStage.LOADING: fail}):
+        assert '<span class="pill pill-failed">Failed</span>' in status(client)
+        assert_uploads_wait(client, "removing what the failed load left")
+    assert_uploads_open(client)
+
+
+def test_uploads_wait_after_first_load(client: TestClient) -> None:
+    """Check that the pages don't say a previous ontology is removed when there was none, though uploads must wait."""
+    with held_removal(client):
+        assert_uploads_wait(client, "finishing the last load")
+    assert_uploads_open(client)
+
+
+def test_uploads_wait_in_other_worker(client: TestClient, data_dir: Path) -> None:
+    """Check that an upload is refused with the right reason while another server worker finishes, or runs, a load."""
+    state = load(client)
+    other = JobLock(data_dir / JOB_LOCK)
+    assert other.acquire()
+    try:
+        response = client.post(UPLOAD, data={"reasoner": "none"}, files={"ontology": ("o.ttl", TURTLE)})
+        assert response.status_code == 409
+        assert "browl is still finishing the last load; try again shortly" in response.text
+        running = JobState(2, JobStage.LOADING, STARTED, last_generation=2, served=state.served)
+        JobStore(data_dir / STATE_DB).write(running)
+        response = client.post(UPLOAD, data={"reasoner": "none"}, files={"ontology": ("o.ttl", TURTLE)})
+        assert response.status_code == 409
+        assert "a load job is already running" in response.text
+    finally:
+        other.release()
 
 
 def test_new_state_beside_old_volumes(data_dir: Path, disk: DiskFuseki) -> None:

@@ -80,9 +80,10 @@ derived database. [DESIGN.md](../DESIGN.md#data-and-persistence) has the details
   | The app container's `/var/tmp` | none | 4.6 GB | 4.6 GB |
   | All, at one time | 10.1 GB | 23.2 GB | 13.1 GB |
 
-  The replaced ontology's space, on all three volumes, is freed within seconds of the new one being ready. If an admin
-  chooses to stop serving it, that's as the new one's store is built, not as the upload starts, so the `jobs` volume
-  holds both loads' files either way.
+  The replaced ontology's space, on all three volumes, is freed within seconds of the new one being ready, or up to about
+  a minute if slow requests are still reading it; the admin pages say so, and no upload can start, until then. If an
+  admin chooses to stop serving it, that's as the new one's store is built, not as the upload starts, so the `jobs`
+  volume holds both loads' files either way.
 
 ## Deploying with Docker Compose
 

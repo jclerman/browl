@@ -1,10 +1,10 @@
 {% extends "base.html" %}
-{# The upload form (A-2, A-3) and the load job's status (A-5, A-6), which htmx polls while a job runs; without JS
-   (U-17), the page refreshes itself instead, by a GET, so a refused upload's POST isn't re-sent. While a job runs,
+{# The upload form (A-2, A-3) and the load job's status (A-5, A-6), which htmx polls while a job runs or finishes;
+   without JS (U-17), the page refreshes itself instead, by a GET, so a refused upload's POST isn't re-sent. Meanwhile,
    the form is disabled, as the server would refuse it. The other fields come before the file: the server reads the
    form as it streams in, and needs the choices when the file starts. With JS, `static/upload.js` sends the form from
    the page, showing how much of the file has been sent below it (P-31). #}
-{% block head %}{% if job.running %}<noscript><meta http-equiv="refresh" content="{{ poll_s }}; url={{ url_for('upload_page').path }}"></noscript>{% endif %}
+{% block head %}{% if uploads_wait %}<noscript><meta http-equiv="refresh" content="{{ poll_s }}; url={{ url_for('upload_page').path }}"></noscript>{% endif %}
   <script src="{{ static_url('job-status.js') }}" defer></script>
   <script src="{{ static_url('upload.js') }}" defer></script>{% endblock %}
 {% block title %}Upload an ontology{% endblock %}
@@ -16,9 +16,11 @@
 {% endif %}
 {% if job.running %}
 <p id="upload-wait" class="note">A load is running; you can upload once it ends.</p>
+{% elif finishing %}
+<p id="upload-wait" class="note">browl is {{ finishing }}; you can upload once that's done.</p>
 {% endif %}
 <form class="upload" method="post" action="{{ url_for('upload').path }}" enctype="multipart/form-data">
-  <fieldset class="upload-controls"{% if job.running %} disabled aria-describedby="upload-wait"{% endif %}>
+  <fieldset class="upload-controls"{% if uploads_wait %} disabled aria-describedby="upload-wait"{% endif %}>
     <fieldset>
       <legend>Reasoner</legend>
       {% for reasoner, label in reasoners %}

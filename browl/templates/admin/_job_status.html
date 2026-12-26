@@ -1,10 +1,10 @@
-{# The load job's status (A-5, A-6). While a job runs, or work after it in the background, it polls its route and
-   replaces itself. #}
+{# The load job's status (A-5, A-6). While a job runs or finishes, or work after it in the background, it polls
+   its route and replaces itself. #}
 {% from "_load_progress.html" import activity_panel, stepper %}
 {% from "times.html" import time_element %}
 <section id="job-status" class="job-status" aria-live="polite"
-  {%- if job.running or background is not none %} hx-get="{{ url_for('job_status').path }}
-  {%- if not job.running %}?{{ background_poll }}{% endif %}" hx-trigger="every {{ poll_s }}s" hx-swap="outerHTML"{% endif %}>
+  {%- if uploads_wait or background is not none %} hx-get="{{ url_for('job_status').path }}
+  {%- if not uploads_wait %}?{{ background_poll }}{% endif %}" hx-trigger="every {{ poll_s }}s" hx-swap="outerHTML"{% endif %}>
   {% if job.stage is none %}
   <p>No ontology has been loaded yet.</p>
   {% else %}
@@ -23,6 +23,9 @@
   <p class="served-load">The site{{ " still" if job.failed_stage is not none }} serves load {{ job.served.generation }}
     {%- if job.served.upload_name is not none %} (<code>{{ job.served.upload_name }}</code>){% endif %}
     {%- if job.running %} until this load {{ "starts storing its triples" if job.stop_serving else "is ready" }}{% endif %}.</p>
+  {% endif %}
+  {% if finishing %}
+  <p class="finishing">{{ finishing | capitalize }}…</p>
   {% endif %}
   <div class="step-details">
     {% if activity is not none %}{{ activity_panel(activity, "step-panel-current") }}{% endif %}

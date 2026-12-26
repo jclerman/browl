@@ -943,7 +943,7 @@ async def test_claim_cancelled(data_dir: Path, monkeypatch: pytest.MonkeyPatch, 
     with pytest.raises(asyncio.CancelledError):
         await task
     release.set()
-    await until(lambda: not runner._busy, "the runner to be idle")
+    await until(lambda: runner._work is None, "the runner to be idle")
     state = runner.state
     if claimed:
         assert (state.generation, state.failed_stage, state.reason) == (1, JobStage.UPLOADING, CANCELLED)
@@ -1436,7 +1436,7 @@ async def test_rebuild_claim_cancelled(data_dir: Path, monkeypatch: pytest.Monke
     with pytest.raises(asyncio.CancelledError):
         await task
     release.set()
-    await until(lambda: not runner._busy, "the runner to be idle")
+    await until(lambda: runner._work is None, "the runner to be idle")
     state = JobStore(data_dir / STATE_DB).read()
     assert (state.failed_stage, state.reason) == (JobStage.PRE_CACHING, f"{REBUILDING}: {CANCELLED}")
     assert (await run_job(await open_runner(data_dir))).ready_generation == 4

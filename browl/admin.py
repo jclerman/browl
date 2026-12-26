@@ -16,7 +16,7 @@ from browl.auth import require_admin
 from browl.compressed import GZIP_SUFFIX
 from browl.enums import Reasoner, SiteState
 from browl.job_view import Activity, progress_context, usage_table_activity
-from browl.jobs import JobRunningError, JobState
+from browl.jobs import JobFinishingError, JobRunningError, JobState, Work
 from browl.pages import API_PATH, is_htmx, link_root, same_origin, templates
 from browl.routes import router_path
 from browl.swagger_ui import swagger_ui_html
@@ -26,7 +26,7 @@ from browl.usage_tables import UsageTables
 logger = logging.getLogger(__name__)
 
 STATUS_POLL_S = 2
-"""How often the status fragment polls itself while a job runs, or background work does."""
+"""How often the status fragment polls itself while a job runs or finishes, or background work runs."""
 
 BACKGROUND_POLL = "background"
 """The query parameter of the status fragment's polls while only background work runs (`job_status`)."""
@@ -39,27 +39,29 @@ router = APIRouter(prefix="/admin", dependencies=[Depends(require_admin)])
 async def job_status(request: Request) -> Response:
     """Show the load job's stage, start time, and failed stage and reason (A-5, A-6).
 
-    An htmx request gets just the status fragment, which polls this route while a job runs; any other request gets a
-    page. A poll that finds the job ended gets `HX-Redirect` to a fresh GET of its page, so the header shows the new
-    ontology (#101); a reload would re-send a refused upload's POST. Only a running job's fragment polls, so no loop.
+    An htmx request gets just the status fragment, which polls this route while a job runs, and then until uploads can
+    start again (`JobRunner.finishing`); any other request gets a page. A poll that finds that over gets `HX-Redirect`
+    to a fresh GET of its page, so the header shows the new ontology (#101) and the upload form is enabled; a reload
+    would re-send a refused upload's POST. The fresh page's fragment doesn't poll so, so there's no loop.
 
-    Once the job has ended, the fragment polls while background work runs, such as the usage table's build (P-27c),
-    with `?background`, so such a poll swaps in the fragment rather than redirecting; the polling stops once the work
-    ends.
+    After that, the fragment polls while background work runs, such as the usage table's build (P-27c), with
+    `?background`, so such a poll swaps in the fragment rather than redirecting; the polling stops once the work ends.
 
     A client that accepts JSON and not HTML, such as the `browl` command, gets the state as JSON (`status_json`).
     """
     htmx = is_htmx(request)
-    job = await request.app.state.jobs.current()
+    jobs = request.app.state.jobs
+    job = await jobs.current()
     headers = {"Cache-Control": "no-store"}
     if wants_json(request):
         return JSONResponse(status_json(job), headers=headers)
-    if htmx and not job.running and BACKGROUND_POLL not in request.query_params:
+    context = status_context(job, getattr(request.app.state, "usage_tables", None), jobs.finishing)
+    if htmx and not context["uploads_wait"] and BACKGROUND_POLL not in request.query_params:
         headers["HX-Redirect"] = _polling_page(request)
     return templates.TemplateResponse(
         request,
         "admin/_job_status.html" if htmx else "admin/status.html",
-        status_context(job, getattr(request.app.state, "usage_tables", None)),
+        context,
         headers=headers,
     )
 
@@ -85,7 +87,7 @@ def status_json(job: JobState) -> dict[str, Any]:
     }
 
 
-def status_context(job: JobState, tables: UsageTables | None = None) -> dict[str, Any]:
+def status_context(job: JobState, tables: UsageTables | None = None, finishing: Work | None = None) -> dict[str, Any]:
     """Return what the status fragment (`admin/_job_status.html`) renders.
 
     That's the job, its progress, with the IRI a stage is working on (`progress_context`), and the background work.
@@ -93,6 +95,7 @@ def status_context(job: JobState, tables: UsageTables | None = None) -> dict[str
     Args:
         job: The job state.
         tables: The usage tables, whose build of the ready generation's table shows once no job is running.
+        finishing: What the ended job still holds up uploads for (`JobRunner.finishing`), if anything.
     """
     background: Activity | None = None
     background_failed = False
@@ -103,6 +106,8 @@ def status_context(job: JobState, tables: UsageTables | None = None) -> dict[str
     return {
         "job": job,
         **progress_context(job, with_iri=True),
+        "finishing": finishing,
+        "uploads_wait": job.running or finishing is not None,
         "background": background,
         "background_failed": background_failed,
         "background_poll": BACKGROUND_POLL,
@@ -128,11 +133,13 @@ REASONER_LABELS = {Reasoner.NONE: "None", Reasoner.ELK: "ELK", Reasoner.HERMIT: 
 async def _upload_page(
     request: Request, error: str | None = None, status_code: int = status.HTTP_200_OK
 ) -> HTMLResponse:
+    jobs = request.app.state.jobs
+    job = await jobs.current()
     return templates.TemplateResponse(
         request,
         "admin/upload.html",
         {
-            **status_context(await request.app.state.jobs.current(), getattr(request.app.state, "usage_tables", None)),
+            **status_context(job, getattr(request.app.state, "usage_tables", None), jobs.finishing),
             "reasoners": list(REASONER_LABELS.items()),
             "accept": ",".join([*sorted(FORMATS), GZIP_SUFFIX]),  # browsers match only a file's last suffix
             "error": error,
@@ -170,11 +177,11 @@ async def upload(request: Request) -> Response:
 
     On success, redirects to the upload page, which shows the job's progress; for a client that asks for JSON
     (`wants_json`), the redirect's body has the job's `generation`, by which to follow it in the status route's JSON. A
-    refused upload gets the page with the
-    reason: 400 if the request was invalid, 403 if it came from another site's page, 409 if a job was already running,
-    413 if it's larger than `MAX_UPLOAD_BYTES` (a gzipped file, than a fifth of it as sent, or than all of it
-    decompressed), 507 if the jobs volume is full or would be, 500 if the file couldn't be stored for another reason. Or
-    the reason as JSON, for a client that asks for it (`refusal`).
+    refused upload gets the page with the reason: 400 if the request was invalid, 403 if it came from another site's
+    page, 409 if a job was already running, or what the last one no longer needs was still being removed, 413 if it's
+    larger than `MAX_UPLOAD_BYTES` (a gzipped file, than a fifth of it as sent, or than all of it decompressed), 507 if
+    the jobs volume is full or would be, 500 if the file couldn't be stored for another reason. Or the reason as JSON,
+    for a client that asks for it (`refusal`).
     """
     # A refusal before the body has been read (e.g. a bad suffix, or 409) responds while the browser may still be
     # sending a large file. Some browsers might then show a connection reset instead of the page (review C3); curl and
@@ -187,6 +194,8 @@ async def upload(request: Request) -> Response:
     except StorageError as error:
         code = status.HTTP_507_INSUFFICIENT_STORAGE if error.no_space else status.HTTP_500_INTERNAL_SERVER_ERROR
         return await refusal(request, str(error), code)
+    except JobFinishingError as error:
+        return await refusal(request, str(error), status.HTTP_409_CONFLICT)
     except JobRunningError:
         return await refusal(request, "a load job is already running", status.HTTP_409_CONFLICT)
     page = request.url_for("upload_page").path

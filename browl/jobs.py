@@ -14,6 +14,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mappin
 from contextlib import asynccontextmanager, closing, contextmanager, suppress
 from dataclasses import dataclass, field, fields, replace
 from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import Path
 from typing import IO, Any, Self
 
@@ -749,8 +750,29 @@ KeptHashes = Callable[[Path, ServedLoad], ServedLoad]
 (`browl.download.kept_hashes`)."""
 
 
+class Work(StrEnum):
+    """What a runner holds the job lock for (`JobRunner`).
+
+    All but `JOB` come after the job's end is shown, while no upload can start yet; their values are how the admin
+    pages and a refused upload's reason name them.
+    """
+
+    JOB = "running a load"
+    REMOVING_PREVIOUS = "removing the previous ontology"
+    REMOVING_FAILED = "removing what the failed load left"
+    FINISHING = "finishing the last load"
+
+
 class JobRunningError(RuntimeError):
-    """A job was started while another one runs."""
+    """A job was started while another one holds the job lock."""
+
+
+class JobFinishingError(JobRunningError):
+    """A job was started while the last one, though it has ended, still holds the job lock. Admins see the message."""
+
+    def __init__(self, work: Work) -> None:
+        """Make the error, given what the lock is held for."""
+        super().__init__(f"browl is still {work}; try again shortly")
 
 
 @asynccontextmanager
@@ -836,7 +858,7 @@ class JobRunner:
         self._stages: dict[JobStage, StageFunction] = {}
         for stage, function in (stages or {}).items():
             self.register(stage, function)
-        self._busy = False  # this runner has a job, from claiming it until its end is stored
+        self._work: Work | None = None  # set before a job is claimed, until its end releases the job lock
         self._closing = False
         self._task: asyncio.Task[None] | None = None
         self._writes: set[asyncio.Task[None]] = set()
@@ -897,15 +919,23 @@ class JobRunner:
         """Return the job state as this runner last read or changed it, without reading the database."""
         return self._state
 
+    @property
+    def finishing(self) -> Work | None:
+        """Return what this runner still does under the job lock after its job's end, refusing uploads; None if nothing.
+
+        It's of this server worker's job only: another worker's shows as ended, though an upload is refused.
+        """
+        return None if self._work is Work.JOB else self._work
+
     async def current(self) -> JobState:
         """Return the job state, reading the database at most every `STATE_TTL_S` (this runner's changes show at once).
 
         While this runner has a job, it is the only writer, so its own state is the stored one.
         """
-        if self._busy or time.monotonic() - self._read_at < STATE_TTL_S:
+        if self._work is not None or time.monotonic() - self._read_at < STATE_TTL_S:
             return self._state
         async with self._refreshing:
-            if self._busy or time.monotonic() - self._read_at < STATE_TTL_S:
+            if self._work is not None or time.monotonic() - self._read_at < STATE_TTL_S:
                 return self._state
             changes = self._changes
             state = await asyncio.to_thread(self._store.read)
@@ -949,11 +979,14 @@ class JobRunner:
         The load served stays so until this one is ready; with `stop_serving`, only until its loading stage starts.
 
         Raises:
-            JobRunningError: A job is already running, in this server worker or another.
+            JobRunningError: A job is already running, in this server worker or another; or the last one hasn't
+                released the job lock (`JobFinishingError`).
         """
-        if self._busy:
+        if (work := self.finishing) is not None:
+            raise JobFinishingError(work)
+        if self._work is not None:
             raise JobRunningError(f"load job {self._state.generation} is running, in stage {self._state.stage}")
-        self._busy = True  # set before any await, so a concurrent call is refused
+        self._work = Work.JOB  # set before any await, so a concurrent call is refused
         await self._claim(functools.partial(self._claim_in_thread, _now(), reasoner, name, syntax, stop_serving))
         context = JobContext(
             self._state.generation or 0,
@@ -982,7 +1015,8 @@ class JobRunner:
         """Start a job with nothing to upload, running all its other stages in the background.
 
         Raises:
-            JobRunningError: A job is already running, in this server worker or another.
+            JobRunningError: A job is already running, in this server worker or another; or the last one hasn't
+                released the job lock (`JobFinishingError`).
         """
         async with self.upload(reasoner, stop_serving=stop_serving) as context:
             return context
@@ -1002,9 +1036,9 @@ class JobRunner:
         Returns:
             Whether the rebuild started.
         """
-        if self._busy or self._closing:
+        if self._work is not None or self._closing:
             return False
-        self._busy = True
+        self._work = Work.JOB
         state = await self._claim(functools.partial(self._claim_rebuild, current))
         if state is None:
             return False
@@ -1146,7 +1180,7 @@ class JobRunner:
     async def _claim(self, claim_in_thread: Callable[[], JobState | None]) -> JobState | None:
         """Run a claim, which takes the job lock and records a job's start, in a thread that runs to its end.
 
-        The caller has set `_busy`. The claim returns the state it recorded, holding the lock, which becomes this
+        The caller has set `_work`. The claim returns the state it recorded, holding the lock, which becomes this
         runner's; or None, having claimed nothing, which frees the runner, as does an exception, which propagates. If
         this is cancelled, a job claimed afterwards is failed as cancelled, so it doesn't hold the lock for good.
         """
@@ -1157,10 +1191,10 @@ class JobRunner:
             claim.add_done_callback(self._abandon_claim)
             raise
         except BaseException:
-            self._busy = False
+            self._work = None
             raise
         if state is None:
-            self._busy = False
+            self._work = None
         else:
             self._set(state)
         return state
@@ -1169,6 +1203,8 @@ class JobRunner:
         self, started_at: datetime, reasoner: Reasoner, name: str | None, syntax: str | None, stop_serving: bool
     ) -> JobState:
         if not self._lock.acquire():
+            if not self._store.read().running:  # its job has ended, or it's about to record one's start
+                raise JobFinishingError(Work.FINISHING)
             raise JobRunningError("a load job is running in another server worker")
         try:
             return self._store.claim(started_at, reasoner, name, syntax, stop_serving)
@@ -1179,7 +1215,7 @@ class JobRunner:
     def _abandon_claim(self, claim: asyncio.Future[JobState | None]) -> None:
         state = None if claim.cancelled() or claim.exception() is not None else claim.result()
         if state is None:
-            self._busy = False
+            self._work = None
             return
         self._set(state)
         self._record_end(self._state.failed(CANCELLED))
@@ -1215,6 +1251,7 @@ class JobRunner:
         and releases the job lock.
         """
         self._drop_progress()
+        self._work = Work.REMOVING_FAILED
         self._set(state)
         task = asyncio.create_task(self._store_end(state))
         self._writes.add(task)
@@ -1236,7 +1273,7 @@ class JobRunner:
 
     def _unlock(self) -> None:
         self._lock.release()
-        self._busy = False
+        self._work = None
 
     def _settle(self) -> None:
         """Fail a job that stopped while still recorded as running, so the site can't stay on "loading" for good."""
@@ -1281,6 +1318,7 @@ class JobRunner:
                     finally:
                         self._set(self._with_results(context))  # stored with the next stage, or the job's end
             retired = await self._record(self._state.ready(_now()))
+            self._work = Work.REMOVING_PREVIOUS if retired else Work.FINISHING  # no await since the state was shown
         except asyncio.CancelledError as error:
             await self._fail(error)
             raise
