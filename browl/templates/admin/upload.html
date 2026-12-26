@@ -34,7 +34,7 @@
     <div class="with-help">
       <span><input type="checkbox" name="stop_serving" value="true" aria-labelledby="stop-serving-label" aria-describedby="stop-serving-note">
         <span id="stop-serving-label">Stop serving the current ontology during the load</span></span>
-      {% call help("stop-serving-note", "stopping the current ontology during the load") -%}
+      {%- call help("stop-serving-note", "stopping the current ontology during the load") -%}
       For when there isn't room for both: the current ontology is deleted before the new one's triples are stored. The
       site then shows a "loading" page until the new one is ready; if the load fails after that, the site serves no
       ontology until another is loaded.

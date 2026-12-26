@@ -843,7 +843,7 @@ def test_fallback_palette() -> None:
 
 
 @pytest.mark.parametrize("theme", [0, 1], ids=["light", "dark"])
-@pytest.mark.parametrize("text", ["fg", "muted", "accent", "danger", "axiom-keyword", "constructor"])
+@pytest.mark.parametrize("text", ["fg", "muted", "accent", "danger", "axiom-keyword", "constructor", "help"])
 @pytest.mark.parametrize("background", ["bg", "surface", "bar-bg"])
 def test_contrast(theme: int, text: str, background: str) -> None:
     """Check that each text color meets WCAG AA (4.5:1) on each background, in both themes (U-29).

@@ -27,6 +27,8 @@
   --axiom-keyword: light-dark(#8a4a12, #e0a46a);
   /* An expression's constructor (some, and): 6.4 / 7.4:1 on --bg, 7.0 / 6.4:1 on --surface. */
   --constructor: light-dark(#7b3f98, #c39be0);
+  /* A help control's "?": a purple grayer and bluer than --constructor. 5.0 / 6.7:1 on --bg, 5.5 / 5.8:1 on --surface. */
+  --help: light-dark(#6e6296, #a79bcb);
   /* A tree page's bars, its descendants' blue and its usages' amber: --tree-bar-count, the counts' on them, is 4.9 /
      4.5:1 on the blue, 5.1 / 4.6:1 on the amber, and --fg 10.0 / 7.9:1 and 10.4 / 8.0:1. */
   --tree-descendants-bar: light-dark(#cbdbe7, #1b405c);
@@ -115,6 +117,7 @@
     --annotation-border: #4f8f88;
     --axiom-keyword: #8a4a12;
     --constructor: #7b3f98;
+    --help: #6e6296;
     --tree-descendants-bar: #cbdbe7;
     --tree-usages-bar: #f2dab5;
     --tree-bar-count: #5a5a55;
@@ -1642,29 +1645,33 @@ a.pager-arrow:focus-visible,
   color: var(--muted);
 }
 
-/* A help control (`help.html`): a round "?" beside what it explains, whose box opens below their line. */
+/* A help control (`help.html`): a small raised "?" after what it explains, whose box opens below their line. */
 .with-help {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
   position: relative; /* the box's place */
   margin-block: 1em; /* a paragraph's */
 }
 
-.help {
-  flex: none;
+/* What's explained keeps room for the "?" after its last word, so the "?" never wraps to a line of its own. */
+.with-help > span {
+  padding-inline-end: var(--sp-5);
 }
 
+.help {
+  display: inline-block;
+  margin-inline-start: calc(-1 * var(--sp-5));
+  vertical-align: top;
+}
+
+/* Larger than the "?", as a touch target, but no taller than the line, so it doesn't push lines apart. */
 .help summary {
-  display: grid;
-  place-items: center;
-  box-sizing: border-box;
-  width: 1.5rem;
-  height: 1.5rem;
-  border: 1px solid currentcolor;
-  border-radius: 50%;
-  color: var(--muted);
-  font-size: var(--text-sm);
+  width: var(--sp-5);
+  height: var(--sp-5);
+  margin-block: calc(-1 * var(--sp-1));
+  padding-inline-start: var(--hairline);
+  color: var(--help);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.25rem;
   list-style: none; /* no triangle */
   cursor: pointer;
 }
@@ -1675,11 +1682,10 @@ a.pager-arrow:focus-visible,
 
 .help summary:hover,
 .help[open] summary {
-  color: var(--accent);
+  color: var(--fg);
 }
 
 .help-panel {
-  box-sizing: border-box;
   max-width: min(32rem, 100%);
 }
 

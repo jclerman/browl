@@ -768,6 +768,22 @@ def test_upload_help(page: Page, status_server: OwnServer, width: int, running: 
     expect(summary).to_be_focused()
 
 
+def test_help_stays_with_text(page: Page, status_server: OwnServer) -> None:
+    """Check that the help's "?" is right after the last word it explains, at any width, never alone on a line."""
+    page.goto(f"{status_server.url}{UPLOAD}")
+    for width in range(320, 440, 4):
+        page.set_viewport_size({"width": width, "height": 800})
+        gap, drop = page.evaluate(
+            """() => {
+                const word = [...document.getElementById("stop-serving-label").getClientRects()].at(-1);
+                const mark = document.querySelector(".help summary").getBoundingClientRect();
+                return [mark.left - word.right, mark.top - word.top];
+            }"""
+        )
+        assert abs(gap) < 2, width
+        assert abs(drop) < 10, width
+
+
 @NO_JS
 def test_upload_help_without_javascript(page: Page, status_server: OwnServer) -> None:
     """Check that, without JavaScript, the help's "?" opens and closes it."""
