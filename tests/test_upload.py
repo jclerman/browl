@@ -136,7 +136,7 @@ def test_upload_page(client: TestClient) -> None:
     assert 'enctype="multipart/form-data"' in text
     assert f'action="{UPLOAD}"' in text
     assert text.index('name="reasoner"') < text.index('name="stop_serving"') < text.index('name="ontology"')
-    assert '<input type="checkbox" name="stop_serving" value="true" aria-describedby="stop-serving-note">' in text
+    assert '<input type="checkbox" name="stop_serving" value="true" aria-labelledby="stop-serving-label"' in text
     assert '<input type="radio" name="reasoner" value="none" checked>' in text
     assert 'value="elk"' in text and 'value="hermit"' in text
     assert 'accept=".ofn,.owl,.rdf,.ttl,.gz"' in text

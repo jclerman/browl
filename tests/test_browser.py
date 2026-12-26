@@ -725,6 +725,18 @@ def test_refused_upload_page_refreshes_without_javascript(
     assert status_server.call(status_server.app.state.jobs.current()).generation == 1
 
 
+def test_stop_serving_ticked_only_by_its_box(page: Page, status_server: OwnServer) -> None:
+    """Check that clicking the text of the option to stop serving, e.g. to copy it, doesn't tick its box."""
+    page.goto(f"{status_server.url}{UPLOAD}")
+    text = "Stop serving the current ontology during the load"
+    box = page.get_by_role("checkbox", name=text, exact=True)
+    page.get_by_text(text, exact=True).click()
+    page.locator("#stop-serving-note").click()
+    expect(box).not_to_be_checked()
+    box.click()
+    expect(box).to_be_checked()
+
+
 @NO_JS
 @pytest.mark.parametrize("path", [STATUS, UPLOAD])
 def test_status_refreshes_without_javascript(

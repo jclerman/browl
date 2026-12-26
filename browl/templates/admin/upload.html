@@ -29,8 +29,9 @@
     </fieldset>
     <p class="note">Uploading replaces the current ontology once the new one is ready. Until then, or if the load
       fails, the site keeps serving the current one.</p>
-    <p><label><input type="checkbox" name="stop_serving" value="true" aria-describedby="stop-serving-note"> Stop
-      serving the current ontology during the load</label></p>
+    {# Not a <label>: clicking the text, e.g. to select and copy it, mustn't tick the box. #}
+    <p><input type="checkbox" name="stop_serving" value="true" aria-labelledby="stop-serving-label" aria-describedby="stop-serving-note">
+      <span id="stop-serving-label">Stop serving the current ontology during the load</span></p>
     <p id="stop-serving-note" class="note">For when there isn't room for both: the current ontology is deleted before
       the new one's triples are stored. The site then shows a "loading" page until the new one is ready; if the load
       fails after that, the site serves no ontology until another is loaded.</p>
