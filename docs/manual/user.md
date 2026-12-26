@@ -73,14 +73,15 @@ curl -OJ https://your.site/_browl/download/served.gz
 ```
 
 Add `?format=` to any of them for another RDF format: `ttl` (Turtle), `rdfxml` (RDF/XML), `nt` (N-Triples) or `jsonld`
-(JSON-LD), as in `/_browl/download/served?format=jsonld`. The first request for a format converts the version, which
-can take a while for a large ontology; the result is kept until the next load. While another format is being
-converted, the server answers 503 with `Retry-After`; try again then. The ontology's own address answers the
-same way to programs that ask for RDF ([Getting RDF](#getting-rdf)).
+(JSON-LD), as in `/_browl/download/served?format=jsonld`. The first request for a format converts the version, which can
+take a while for a large ontology; the result is kept until the next load. While another format is being converted, or a
+new ontology is loading, a format not converted yet gets 503 with `Retry-After`; try again later. The ontology's own
+address answers the same way to programs that ask for RDF ([Getting RDF](#getting-rdf)).
 
-The addresses answer `HEAD`, and range requests, so an interrupted download can resume (`curl -C -`). The first
-request for a file's gzipped form may take a few seconds to start, as the server compresses it first. While a new
-ontology is loading, the addresses get the "loading" page instead.
+The addresses answer `HEAD`, and range requests, so an interrupted download can resume (`curl -C -`). The first request
+for a file's gzipped form may take a few seconds to start, as the server compresses it first. While a new ontology is
+loading, the addresses still get the current one. With no ontology to serve, they get the site's "loading" or "not
+available" page instead, with status 503.
 
 ### Checking a download
 
@@ -367,6 +368,8 @@ While you're signed in, the docs' **Try it out** works without a token.
 
 ## When the site is loading or unavailable
 
-While an admin loads a new ontology, every page shows a "loading" page, with the load's progress kept up to date, and
-reloads itself once the site is back. If no ontology is loaded, or the last load failed, pages say the site isn't
-available; try again later.
+While an admin loads a new ontology, the site goes on serving the current one, perhaps more slowly, then switches to the
+new one. It may have none to serve, though: before the first load, if the admin had to take the current ontology down to
+make room, or while browl rebuilds its data after an upgrade. Then every page shows a "loading" page, with the load's
+progress kept up to date, and reloads itself once the site is back. If no load is running either, or it failed, pages
+say the site isn't available; try again later.

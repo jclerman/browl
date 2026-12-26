@@ -67,7 +67,10 @@ derived database. [DESIGN.md](../DESIGN.md#data-and-persistence) has the details
   output, which can be much larger, with 1 GB to spare, and a gzipped copy of each file downloaded gzipped, 6–30×
   smaller than it; on the fuseki volume, the TDB2 store, a few times the ontology's Turtle size (3.7 GB for NCBITaxon),
   twice over while a new upload replaces it; and on the data volume, the derived databases, also twice over during a
-  load.
+  load. An admin can choose, for a load, to [stop serving the current
+  ontology](admin.md#stopping-the-current-ontology-during-a-load) as the new one's store is built, so that the stores
+  and derived databases aren't there twice. Its space, on all three volumes, is freed only then, not as the upload
+  starts.
 
 ## Deploying with Docker Compose
 
@@ -257,7 +260,7 @@ at startup and refuses to start, naming the variable, if one is missing or inval
 | `EXTRA_PREFIXES` | `{}` | CURIE prefixes to show, overriding the ontology's own and browl's built-in ones, e.g. `'{"ex": "http://example.org/"}'` |
 | `REASONER_TIMEOUT_S` | `3600` | Time limit for a reasoner run, in seconds |
 | `REASONER_MAX_HEAP` | `8g` | Heap limit for a reasoner run. Set `16g` for ontologies of NCBITaxon's size |
-| `CONVERSION_TIMEOUT_S` | `600` | Time limit, in seconds, for converting a download to another RDF format (`?format=`), with Jena's `riot` in the app's container, one at a time. Uberon takes seconds |
+| `CONVERSION_TIMEOUT_S` | `600` | Time limit, in seconds, for converting a download to another RDF format (`?format=`), with Jena's `riot` in the app's container, one at a time. None starts while a load runs, but one that's running when a load starts goes on beside it. Uberon takes seconds |
 | `CONVERSION_MAX_HEAP` | `6g` | Heap limit for such a conversion; the app's container needs room for it. Enough for NCBITaxon (1.6 GB of Turtle) but for JSON-LD, which `riot` couldn't write for it even at 16g |
 | `MATERIALIZE_PROPERTIES` | `[]` | Object properties for which reasoning also adds inferred `SubClassOf(C, P some D)` axioms, as IRIs or CURIEs such as `obo:BFO_0000050` |
 | `RENDER_WORKERS` | `3` | How many render workers the app runs: processes, each with its own JVM, that render pages' axioms, one panel at a time each. An idle worker costs memory (about 220 MB), not CPU, so there can be more workers than CPUs: renders take milliseconds, and the workers are there so that one slow page doesn't hold up the rest |
@@ -364,6 +367,13 @@ ontology at startup, with the site on its "loading" page meanwhile; that takes a
 stage. Don't restart the app during the rebuild ([Settings](#settings) says why).
 
 **Up to 0.3.0**, the database had an earlier form. A later release upgrades it, and 0.3.0 can't open it afterwards.
+
+**Up to 0.3.0**, a load that failed took the site down, even with an ontology served before it, and browl kept no record
+of that ontology. So if the latest load had failed, or was running, when you upgrade from such a release, the site is
+"not available" afterwards, and the first start **deletes the earlier ontology's store, derived data and files**: upload
+the ontology again. To avoid it, check before you upgrade that the admin status page shows the latest load as "Ready".
+From then on, the site keeps serving the current ontology while a new one loads, and if that fails ([Administering
+browl](admin.md#uploading-an-ontology)).
 
 **Up to 0.3.0**, browl set no size limit on the containers' logs, and used Docker's default log driver. The first
 `browl up` or `make up` after upgrading from such a release recreates the containers. That:
@@ -594,9 +604,9 @@ health check, which `docker compose ps` shows.
 | Google says `redirect_uri_mismatch` | The OAuth client doesn't list this deployment's redirect URI exactly, as [Deploying with Docker Compose](#deploying-with-docker-compose), step 2, gives it |
 | A load fails, "interrupted by restart" or "interrupted by shutdown" | The app was restarted or recreated during the load. Upload again, and don't restart the app while a load runs |
 | The site stays "not available" after a restart, and the status page says the rebuild was interrupted | An interrupted rebuild isn't retried. Upload the ontology again |
-| Fuseki restarts during a load or under load, logging `OutOfMemoryError` | Raise `FUSEKI_HEAP`, and `FUSEKI_MEM_LIMIT` with it if set |
+| Fuseki restarts during a load or under load, logging `OutOfMemoryError` | Raise `FUSEKI_HEAP`, and `FUSEKI_MEM_LIMIT` with it if set; or have the admin [stop serving the current ontology](admin.md#stopping-the-current-ontology-during-a-load) during the load, so visitors' queries don't compete with it |
 | A load fails at reasoning with "memory limit" | Raise `REASONER_MAX_HEAP`, and `SANDBOX_MEM_LIMIT` (or the sandbox's memory limit) with it |
 | A load fails at reasoning with "killed" | The sandbox's container limit is below `REASONER_MAX_HEAP` plus about 0.5 GiB; raise it |
 | A download in another format (`?format=`) fails with "memory limit", "time limit" or "killed" | Raise `CONVERSION_MAX_HEAP` or `CONVERSION_TIMEOUT_S`, and the app's container memory with the heap; the failure is kept until the next load, so restart the app or load again to retry |
-| A load fails with "disk space" | The jobs volume filled up: the reasoner's output can be much larger than the upload. Give it more space |
+| A load fails with "disk space" | The jobs volume filled up: the reasoner's output can be much larger than the upload. Give it more space. If it failed in Store Triples or Pre-Cache, the `fuseki` or `data` volume may be the full one: give that more space, or have the admin [stop serving the current ontology](admin.md#stopping-the-current-ontology-during-a-load) during the load |
 | The site stays on "loading" after an upgrade or a settings change | The app is rebuilding its derived data; the admin status page shows its progress |

@@ -30,7 +30,9 @@ If the operator has turned sign-in off for development (`AUTH_DISABLED`), there'
 
 ## Uploading an ontology
 
-browl serves one ontology at a time. Uploading replaces the current one once the new one is ready.
+browl serves one ontology at a time. Uploading replaces the current one once the new one is ready. Until then, and if
+the load fails, the site keeps serving the current one, unless you choose otherwise
+([below](#stopping-the-current-ontology-during-a-load)).
 
 On the **Upload** page:
 
@@ -43,7 +45,9 @@ On the **Upload** page:
      ontology it may reach the operator's time or memory limit.
 
    Inferred axioms are served as if asserted; browl doesn't yet mark which are inferred.
-2. **Choose the file**, or drop it on the form, in one of:
+2. **Leave "Stop serving the current ontology during the load" unticked**, unless there isn't room for both
+   ([below](#stopping-the-current-ontology-during-a-load)).
+3. **Choose the file**, or drop it on the form, in one of:
 
    | Syntax | File name ends in |
    | --- | --- |
@@ -58,12 +62,30 @@ On the **Upload** page:
    file's start looks like the syntax its name says before it starts the load, so a mislabelled file is refused at
    once, with the current ontology left alone. The largest upload accepted is set by the operator (20 GB by default);
    a gzipped file may decompress to that size, and be at most a fifth of it as uploaded.
-3. **Upload.** A progress bar shows the upload. Once the file has arrived, the load starts, and the page shows its
+4. **Upload.** A progress bar shows the upload. Once the file has arrived, the load starts, and the page shows its
    progress.
 
-While a load runs, a second upload is refused. There's no way yet to cancel a load once it has started.
+While a load runs, a second upload is refused, as it is for a moment after one ends, while browl deletes what's no
+longer needed. There's no way yet to cancel a load once it has started.
 
-![The Upload page: a reasoner chosen (ELK), a file chosen, the Upload button, and the last load's status below](screenshots/admin-upload.png)
+![The Upload page: a reasoner chosen (ELK), the option to stop serving the current ontology left unticked, a file chosen, the Upload button, and the last load's status below](screenshots/admin-upload.png)
+
+### Stopping the current ontology during a load
+
+Keeping the current ontology up means that the server holds both for a while: two triple stores and two sets of derived
+data on disk, and visitors' queries in memory beside the load's. If two large ontologies don't fit, tick **Stop serving
+the current ontology during the load**. It's off by default, and applies only to the load you tick it for.
+
+- The current ontology is still served through the first stages, up to **Infer Axioms**. If the load fails by then, such
+  as for a parse error or an inconsistent ontology, nothing has changed.
+- As **Store Triples** starts, the current ontology is taken down and deleted, with its files for download. Only then is
+  its disk space free for the new one, so the uploaded files and the reasoner's output need room beside it either way.
+- From then on, visitors see a "loading" page until the new ontology is ready.
+- **If the load fails after that, the site is "not available" until another upload succeeds.** Keep a copy of the
+  current ontology's file, to upload again if you need it.
+
+Use it when a load that kept the current ontology up failed in **Store Triples** or **Pre-Cache** for lack of disk space
+or memory, or when your operator says that the server hasn't room for both. Otherwise leave it off.
 
 ## Following a load
 
@@ -84,17 +106,20 @@ failed ("Storing Failed").
 
 ![The Status page of a finished load: six stages, each done, with ELK as the reasoner](screenshots/admin-status.png)
 
-Meanwhile, every page of the site shows a "loading" page with the load's progress, for visitors and search engines
-alike; the admin pages stay available. Small ontologies load in seconds, Uberon included, and NCBITaxon
-(2.6 million classes) several minutes. Reasoning can take much longer.
+Meanwhile, the site goes on serving the current ontology, perhaps more slowly, and the status page says which load that
+is. Only a download in [another format](user.md#downloading-the-ontology) that hasn't been converted yet has to wait
+until the load ends. If there's no ontology to serve, as during the first load, or once the load has [taken it
+down](#stopping-the-current-ontology-during-a-load), every page shows a "loading" page with the load's progress, for
+visitors and search engines alike; the admin pages stay available. Small ontologies load in seconds, Uberon included,
+and NCBITaxon (2.6 million classes) several minutes. Reasoning can take much longer.
 
 After a load, browl keeps working in the background on the table behind each entity's **Usage** tab; the status
 page's **After publishing** panel shows its progress. Until it's done, the Usage tabs of the most heavily used entities
 say "Preparing…"; everything else works.
 
-The site also shows "loading" when the operator has upgraded browl or changed a setting that changes how pages are
-built: browl then rebuilds its derived data from the ontology already loaded, which the status page shows as a
-**Pre-Cache** stage. No upload is needed.
+The site shows "loading" too when the operator has upgraded browl or changed a setting that changes how pages are built:
+browl then rebuilds its derived data from the ontology already loaded, which the status page shows as a **Pre-Cache**
+stage. No upload is needed.
 
 ## Imports
 
@@ -113,9 +138,15 @@ The home page lists every import with its triple count, or why it was dropped.
 
 ## When a load fails
 
-The status page says which stage failed and why, and the site shows "not available" until a load succeeds: browl
-doesn't go back to serving the previous ontology. Fix the problem and upload again (perhaps with another reasoner), or
-upload the previous ontology to restore it. The common reasons:
+The status page says which stage failed and why. The site goes on serving the ontology it served before, which the
+status page names, and browl deletes what the failed load made. Fix the problem and upload again, perhaps with another
+reasoner.
+
+The site shows "not available" only if there was no ontology before, or if the load had [taken it
+down](#stopping-the-current-ontology-during-a-load). It does until an upload succeeds: upload the new ontology again, or
+the previous one to restore it.
+
+The common reasons:
 
 | Reason | What to do |
 | --- | --- |
@@ -125,7 +156,7 @@ upload the previous ontology to restore it. The common reasons:
 | Time limit | The reasoner ran past the operator's time limit. Try ELK, or ask the operator to raise `REASONER_TIMEOUT_S` |
 | Memory limit, or killed | The reasoner ran out of memory. Try ELK, or ask the operator to raise `REASONER_MAX_HEAP` |
 | Stack overflow | The reasoner hit very deeply nested expressions. Try the other reasoner |
-| Disk space | The server's disk filled; ask the operator |
+| Disk space | The server's disk filled; ask the operator. If it failed in Store Triples or Pre-Cache, [stopping the current ontology](#stopping-the-current-ontology-during-a-load) during the load may make enough room |
 | An import the reasoner found but browl didn't | See [Imports](#imports) |
 | Interrupted by restart, or by shutdown | The server restarted during the load. Upload again |
 

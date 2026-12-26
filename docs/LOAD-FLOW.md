@@ -45,16 +45,21 @@ the upload as it is, or converted.ttl for an OFN upload
   │
   ▼
 LOAD STAGE
+  │   if the admin let the site stop serving the current ontology: take it down, and delete its store, derived data
+  │   and files first (P-86)
   │   tdbloader → a new store gen-N:  that file → default graph;  each fetched import → named graph <IRI>
   │   COUNT the triples per graph (tdbquery)
-  │   SWITCH: register gen-N in Fuseki; count again through Fuseki; must match ── no ──► FAILED, gen-N removed
-  │   remove the previous gen-* datasets
+  │   OPEN: register gen-N in Fuseki, beside the served one; count again through Fuseki; must match ── no ──► FAILED
   ▼
 PRE-CACHE   bulk queries, each checked complete → derived/N.sqlite3, swapped in once whole  (P-9)
   │           (later items' hooks fill it: entities, names, hierarchies, search index)
   ▼
-READY    homepage lists every import: loaded (triple count) or dropped (reason, in red);
-         the other generations' derived files are deleted
+READY    SWITCH: the site serves gen-N in place of the previous load, whose store, derived data and files are deleted
+         once requests in progress have ended;
+         homepage lists every import: loaded (triple count) or dropped (reason, in red)
+
+Until READY, the site serves the previous load, unless it was taken down at the start of the LOAD STAGE. A job that
+fails in any stage has all it made deleted, and the previous load, if it's still there, stays served (P-86).
 
 In any ROBOT step: an import missing from the catalog fails the job, naming that import.
 In the sandbox it can't reach the network or anything secret.
@@ -107,7 +112,7 @@ In the sandbox it can't reach the network or anything secret.
 - **The catalog**, which gives ROBOT the fetched files and maps dropped imports to an empty ontology.
 - **Converting OFN to Turtle**, even without a reasoner, since `tdbloader` reads only RDF. The lister does it in the
   same parse, for the upload and each fetched import.
-- **Count, switch and verify:** the triple counts are checked through Fuseki before the old store is removed.
+- **Count, open and verify:** the triple counts are checked through Fuseki before the site switches to the new store.
 - **Pre-caching** (P-9).
 
 There's no separate conversion step: the OFN lister writes Turtle in the same parse, and ROBOT's reasoning output is

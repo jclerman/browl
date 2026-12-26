@@ -50,9 +50,9 @@ For admins and programs:
 
 - **Loading an ontology**: upload RDF/XML, Turtle or OWL Functional Syntax, optionally gzipped, optionally classified
   first with the [ELK](https://github.com/liveontologies/elk-reasoner) or
-  [HermiT](https://github.com/owlcs/hermit-reasoner) reasoner. The ontology's imports are fetched and served beside
-  it. A status page follows each load stage by stage; small ontologies load in seconds, and NCBITaxon (3 million
-  classes) in about 8½ minutes.
+  [HermiT](https://github.com/owlcs/hermit-reasoner) reasoner. The ontology's imports are fetched and served beside it.
+  The site keeps serving the current ontology until the new one is ready, and a status page follows each load stage by
+  stage; small ontologies load in seconds, and NCBITaxon (3 million classes) in about 8½ minutes.
 - **Sign-in with Google** for admins, who manage the users and their roles in the UI, and for users of the API.
 - **A JSON API** serving what the pages show, with interactive docs, and API tokens, read-only or, for admins,
   read/write. Users create and revoke their own, and admins also create them for users and services.
