@@ -783,7 +783,7 @@ def test_load_notice_moves_nothing(page: Page, status_server: OwnServer, width: 
     assert box(notice)["x"] >= before[0]["x"] + before[0]["width"]
     page.locator(".heading-line .help summary").click()
     shown = page.locator("#upload-wait")
-    expect(shown).to_have_text("A load is running; you can upload once it ends.")
+    expect(shown).to_have_text("A load is running; you can upload once it ends. You can leave this page meanwhile.")
     assert box(shown)["x"] + box(shown)["width"] <= width
 
 
@@ -1047,6 +1047,9 @@ def test_upload_shows_progress(page: Page, status_server: OwnServer) -> None:
     expect(page.get_by_role("progressbar")).to_be_visible()
     sending = r"Sending the file: [\d.]+ (bytes|kB) of [\d.]+ kB \(\d+%\)|Sent [\d.]+ kB; waiting for the server…"
     expect(page.locator(".upload-progress p")).to_have_text(re.compile(sending))
+    expect(page.locator(".notice")).to_have_text("Load in progress")
+    page.locator(".heading-line .help summary").click()
+    expect(page.locator("#upload-wait")).to_contain_text("keep this page open until it's sent")
     page.evaluate("document.querySelector('form.upload').requestSubmit()")  # as a second click would
     page.wait_for_timeout(POLL_S * 1000)
     assert len(posts) == 1
@@ -1055,6 +1058,7 @@ def test_upload_shows_progress(page: Page, status_server: OwnServer) -> None:
     expect(page.locator("#job-status .pill")).to_have_text("Ready")
     expect(page.get_by_role("progressbar")).to_have_count(0)
     expect(button).to_be_enabled()
+    expect(page.locator(".notice")).to_have_count(0)
     assert page.url == f"{status_server.url}{UPLOAD}"
     assert len(posts) == 1
     assert status_server.call(status_server.app.state.jobs.current()).generation == 1
@@ -1106,6 +1110,7 @@ def test_upload_failure_shown(page: Page, status_server: OwnServer, failure: str
     expect(page.get_by_role("alert")).to_have_text(message)
     expect(button).to_be_enabled()
     expect(page.locator(".upload-progress")).to_be_hidden()
+    expect(page.locator(".notice")).to_have_count(0)
     assert page.url == f"{status_server.url}{UPLOAD}"
 
 

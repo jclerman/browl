@@ -519,7 +519,7 @@ def assert_uploads_open(client: TestClient) -> None:
     for path in (STATUS, UPLOAD):
         text = client.get(path).text
         assert "finishing" not in text and 'hx-trigger="every' not in text and 'http-equiv="refresh"' not in text
-    assert '<fieldset class="upload-controls">' in text and "upload-wait" not in text
+    assert '<fieldset class="upload-controls">' in text and "Load finishing" not in text
     assert client.get(STATUS, headers=HTMX).headers["HX-Redirect"] == UPLOAD
 
 

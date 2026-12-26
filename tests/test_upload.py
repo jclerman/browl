@@ -46,7 +46,7 @@ from browl.upload import (
 from tests.helpers import TestClient, make_app, make_settings, static_href, until
 
 UPLOAD = routes.route_path("upload")
-UPLOAD_WAIT = "A load is running; you can upload once it ends."
+UPLOAD_WAIT = "A load is running; you can upload once it ends. You can leave this page meanwhile."
 pytestmark = pytest.mark.anyio
 
 TURTLE = b"@prefix ex: <http://example.org/> .\nex:a a ex:B .\n"
