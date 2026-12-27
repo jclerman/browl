@@ -19,13 +19,20 @@ IRI_PARTS = re.compile(
 """An absolute IRI's parts, as `fullmatch` finds them; it doesn't check them (`is_iri`)."""
 
 # RFC 3987 §2.2's grammar, by its rules' names. Each is the inside of a character class, except `_PCT_ENCODED`.
+
+# The non-ASCII characters allowed anywhere: all but controls, surrogates, private-use characters, noncharacters,
+# U+FFF0 to U+FFFD (specials, such as the replacement character) and U+E0000 to U+E0FFF (tags and the like).
 _UCSCHAR = "\u00a0-\ud7ff\uf900-\ufdcf\ufdf0-\uffef" + "".join(
     f"{chr(plane + first)}-{chr(plane + 0xFFFD)}"  # planes 1 to 14, less each one's last two code points
     for plane, first in [*((n << 16, 0) for n in range(1, 14)), (0xE0000, 0x1000)]
 )
+# Private-use characters (Unicode's category Co), which only a query may hold.
 _IPRIVATE = "\ue000-\uf8ff\U000f0000-\U000ffffd\U00100000-\U0010fffd"
+# Characters with no special meaning, which never need escaping.
 _IUNRESERVED = r"A-Za-z0-9\-._~" + _UCSCHAR
+# Punctuation that a scheme may give a meaning within a part, such as `&` between a query's parameters.
 _SUB_DELIMS = "!$&'()*+,;="
+# A percent-escape: one byte, in hex.
 _PCT_ENCODED = "%[0-9A-Fa-f]{2}"
 
 
