@@ -42,8 +42,9 @@ browl][docs/manual/operator.md#trying-browl] has more, and the rest of the opera
 
 ## Standing on the shoulders of giants
 
-browl exists because of the work of others. The hard parts, storing and querying RDF, understanding OWL and reasoning
-over it, are done by these open-source projects, and we're deeply grateful to the people who created and maintain them:
+browl relies on the work of others in the semantic web community. Key functionality (storing and querying RDF, parsing
+OWL, and reasoning over it) is delivered by these open-source projects, and we're deeply grateful to the people who
+created and maintain them:
 
 - **[Apache Jena](https://jena.apache.org/)**, with its **Fuseki** server and TDB2 store, holds the ontology and answers
   the SPARQL queries behind browl's pages. It's much of why browl can load and serve millions of entities so quickly.
