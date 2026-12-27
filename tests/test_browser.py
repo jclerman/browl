@@ -1735,6 +1735,26 @@ def test_usage_table_help(page: Page, status_server: OwnServer, width: int, path
     expect(summary).to_have_count(0)
 
 
+def test_imports_stay_closed(page: Page, status_server: OwnServer) -> None:
+    """Check that the imports, open at first as one couldn't be loaded, stay closed across polls once closed."""
+
+    async def imports(context: JobContext) -> None:
+        context.imports.append(ImportResult(f"{EX}/a", reason="not found"))
+
+    status_server.app.state.jobs.register(JobStage.IMPORTS, imports)
+    load_stage(status_server, derived_stage())
+    status_server.app.state.usage_tables = FakeTables(Progress(triples=200, scanned=50))  # so the status polls
+    page.goto(f"{status_server.url}{STATUS}")
+    imported = page.locator(".imports ul")
+    wait_for_swap(page, "job-status")
+    expect(imported).to_be_visible()
+    page.locator(".imports summary").click()
+    expect(imported).to_be_hidden()
+    for _ in range(2):
+        wait_for_swap(page, "job-status")
+        expect(imported).to_be_hidden()
+
+
 def test_cancel_background_build(page: Page, status_server: OwnServer) -> None:
     """Check that the usage table's build is cancelled in place, once asked, and that the polls then stop."""
     tables = status_server.app.state.usage_tables

@@ -50,26 +50,25 @@
       spaced = null;
     });
   }
+  // What's open or closed in the status, such as a help box or the imports, stays so as a poll or a Cancel replaces it.
+  let shown = new Map(); // whether each was open, by its id
   document.addEventListener("htmx:beforeSwap", (event) => {
-    const { target, requestConfig } = event.detail;
-    const polled = requestConfig.elt === target && target.matches(POLLED);
+    const { target, requestConfig, shouldSwap } = event.detail;
+    if (!shouldSwap || !target.matches(POLLED)) {
+      return;
+    }
+    const polled = requestConfig.elt === target;
     if (polled && (target.contains(spaced) || target.querySelector(":is(button, summary):active"))) {
       event.detail.shouldSwap = false;
+      return;
     }
-  });
-
-  // What's open in the status, such as a help box or the imports, stays open as a poll or a Cancel replaces it.
-  let open = [];
-  document.addEventListener("htmx:beforeSwap", (event) => {
-    if (event.detail.target.matches(POLLED)) {
-      open = Array.from(event.detail.target.querySelectorAll("details[id][open]"), (each) => each.id);
-    }
+    shown = new Map(Array.from(target.querySelectorAll("details[id]"), (each) => [each.id, each.open]));
   });
   document.addEventListener("htmx:afterSwap", () => {
-    for (const id of open) {
-      document.getElementById(id)?.setAttribute("open", "");
+    for (const [id, open] of shown) {
+      document.getElementById(id)?.toggleAttribute("open", open);
     }
-    open = [];
+    shown = new Map();
   });
 
   document.addEventListener("htmx:beforeRequest", (event) => {
