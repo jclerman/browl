@@ -269,6 +269,16 @@ async def test_same_name_replaced(settings: Settings, http: httpx2.AsyncClient, 
     assert await count(http, dataset_name(generation)) == 2
 
 
+async def test_store_in_the_way_removed(settings: Settings, http: httpx2.AsyncClient, tmp_path: Path) -> None:
+    """Check that a store left where the new one goes, which no dataset uses, is deleted, not added to."""
+    generation = fresh_generation()
+    other = tmp_path / "other.ttl"
+    other.write_text(f"<{EX}c> <{EX}p> <{EX}d> .\n")
+    await browl.loading.load_file(settings, store_path(settings, generation), other)
+    await loading_stage(job(settings, generation, f"<{EX}a> <{EX}p> <{EX}b> .\n"), http)
+    assert await count(http, dataset_name(generation)) == 1
+
+
 async def test_nothing_to_load(settings: Settings, http: httpx2.AsyncClient) -> None:
     """Check that a job with nothing uploaded loads nothing."""
     context = JobContext(fresh_generation(), settings)

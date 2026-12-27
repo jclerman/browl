@@ -476,6 +476,15 @@ def test_refusal_as_json(client: TestClient, app: FastAPI, accept: str, json_wan
             + b"\r\n--b--\r\n",
             "the form has more than one 'reasoner' field",
         ),
+        (
+            {"Content-Type": FORM},
+            b'--b\r\nContent-Disposition: form-data; name="stop_serving"\r\n\r\ntrue\r\n'
+            b'--b\r\nContent-Disposition: form-data; name="stop_serving"\r\n\r\nfalse\r\n'
+            + FILE_START
+            + TURTLE
+            + b"\r\n--b--\r\n",
+            "the form has more than one 'stop_serving' field",
+        ),
         ({"Content-Type": FORM}, FILE_START + TURTLE, "the upload was cut short"),
     ],
 )

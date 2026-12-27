@@ -1590,6 +1590,23 @@ async def test_rebuild_claim_cancelled_usable(data_dir: Path, monkeypatch: pytes
     assert (await run_job(runner)).ready_generation == 4  # the lock was released
 
 
+async def test_on_switch_after_rebuild(data_dir: Path) -> None:
+    """Check that `on_switch`, which clears the page cache, runs once a rebuild is ready, though the load is the same.
+
+    Also in another server worker, once it reads the state.
+    """
+    JobStore(data_dir / STATE_DB).write(READY)
+    switches: list[str] = []
+    runner = await JobRunner.open(make_settings(), on_switch=lambda: switches.append("own"))
+    other = await JobRunner.open(make_settings(), on_switch=lambda: switches.append("other"))
+    switches.clear()
+    assert await runner.rebuild(lambda context: asyncio.sleep(0), not_current)
+    await runner.wait()
+    other._read_at = -math.inf  # as after `STATE_TTL_S`
+    assert (await other.current()).ready_generation == 3
+    assert switches == ["own", "other"]
+
+
 async def test_restart_fails_running_rebuild(data_dir: Path) -> None:
     """Check that a rebuild left running by a previous process is recorded as a rebuild interrupted by a restart."""
     JobStore(data_dir / STATE_DB).write(READY.rebuilding(STARTED))

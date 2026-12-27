@@ -4,6 +4,7 @@ import asyncio
 import dataclasses
 import logging
 import shutil
+import sqlite3
 import threading
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -21,6 +22,7 @@ from browl.enums import EntityType, JobStage, SiteState
 from browl.generations import OTHER_WORKERS_S
 from browl.jobs import (
     INTERRUPTED_BY_RESTART,
+    INTERRUPTED_BY_SHUTDOWN,
     JOB_LOCK,
     STATE_DB,
     STATE_TTL_S,
@@ -360,6 +362,65 @@ def test_stop_serving(client: TestClient, data_dir: Path, disk: DiskFuseki) -> N
     assert client.get(PAGE).status_code == 200
 
 
+def test_stop_serving_applies_once(client: TestClient) -> None:
+    """Check that the option to stop serving isn't inherited by the next load, during which the site serves."""
+    load(client)
+    load(client, stop_serving="true")
+    codes: list[int] = []
+
+    async def look(context: JobContext) -> None:
+        codes.append((await asyncio.to_thread(client.get, PAGE)).status_code)
+
+    state = load(client, {JobStage.LOADING: look})
+    assert (codes, state.stop_serving) == ([200], False)
+
+
+def test_ready_not_stored(
+    client: TestClient, data_dir: Path, disk: DiskFuseki, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Check that a load whose readiness can't be stored fails, never served, and the previous one still is."""
+    load(client)
+    write = JobStore.write
+    served: list[int | None] = []
+
+    def broken(self: JobStore, state: JobState) -> None:
+        if state.stage is JobStage.READY:
+            served.append(client.app.state.jobs.state.ready_generation)
+            raise sqlite3.OperationalError("disk I/O error")
+        write(self, state)
+
+    monkeypatch.setattr(JobStore, "write", broken)
+    state = load(client)
+    assert served == [1]
+    assert state.reason is not None and "disk I/O error" in state.reason
+    assert JobStore(data_dir / STATE_DB).read() == state
+    assert "Title 1" in client.get(PAGE).text
+    assert on_disk(data_dir, disk) == {1: EVERYTHING}
+
+
+@pytest.mark.parametrize("stage", STAGES)
+def test_shutdown_during_load(data_dir: Path, disk: DiskFuseki, stage: JobStage) -> None:
+    """Check that stopping the app during a load deletes all the load made, and the previous one is served again."""
+    with TestClient(loading_app(disk)) as client:
+        load(client)
+        reached = threading.Event()
+
+        async def hang(context: JobContext) -> None:
+            reached.set()
+            await asyncio.Event().wait()
+
+        client.app.state.jobs.register(stage, hang)
+        client.post(UPLOAD, data={"reasoner": "none"}, files={"ontology": ("o.ttl", TURTLE)})
+        assert reached.wait(WAIT_S)
+        make_files(data_dir, disk, 2, {"derived"})
+    assert on_disk(data_dir, disk) == {1: EVERYTHING}
+    with TestClient(loading_app(disk)) as client:
+        state = client.app.state.jobs.state
+        assert (state.failed_stage, state.reason) == (stage, INTERRUPTED_BY_SHUTDOWN)
+        assert "Title 1" in client.get(PAGE).text
+        assert on_disk(data_dir, disk) == {1: EVERYTHING}
+
+
 def test_status_while_loading(client: TestClient) -> None:
     """Check that the status says which load is served while another runs, and nothing of it once that's ready."""
     load(client)
@@ -671,6 +732,27 @@ def test_drops_connections(client: TestClient) -> None:
     assert idle == [0]
 
 
+def test_drops_usage_table_connection(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a load taken down has no connection left open to its usage table either."""
+    load(client)
+    connections: list[sqlite3.Connection] = []
+
+    def connected(*args: object) -> sqlite3.Connection:
+        connections.append(sqlite3.connect(":memory:", check_same_thread=False))
+        return connections[-1]
+
+    monkeypatch.setattr(browl.usage_tables, "connect", connected)
+    tables: UsageTables = client.app.state.usage_tables
+    assert client.call(tables.read, 1, lambda connection: 1) == 1
+    reader = tables._reader
+    assert reader is not None and len(connections) == 1
+    load(client, stop_serving="true")
+    assert tables._reader is None
+    until_sync(lambda: reader._connection is None, "the connection to be closed")
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        connections[0].execute("SELECT 1")
+
+
 @pytest.mark.parametrize("stop_serving", [False, True], ids=["keep serving", "stop serving"])
 def test_usage_table_build(
     disk: DiskFuseki, data_dir: Path, monkeypatch: pytest.MonkeyPatch, stop_serving: bool
@@ -722,6 +804,30 @@ def test_failed_rebuild_keeps_files(
         response = client.get(PAGE)
         assert response.status_code == 503 and "<h1>Not available</h1>" in response.text
     assert on_disk(data_dir, disk) == {1: EVERYTHING}
+
+
+def test_status_as_json_during_rebuild(data_dir: Path, disk: DiskFuseki, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that the JSON status has no served load while its derived data is rebuilt, and has it again after."""
+    with TestClient(loading_app(disk)) as client:
+        load(client)
+    monkeypatch.setattr(browl.app.derived, "is_current", lambda *args, **kwargs: False)
+    release = threading.Event()
+
+    async def rebuild(context: JobContext, http: httpx2.AsyncClient) -> None:
+        await asyncio.to_thread(release.wait, WAIT_S)
+
+    monkeypatch.setattr(browl.app.precache_stage, "rebuild", rebuild)
+    settings = {"FUSEKI_BASE": str(disk.databases.parent)}
+    with TestClient(make_app(disk.transport, real_stages=True, usage_tables=False, settings=settings)) as client:
+
+        def served() -> tuple[bool, int | None]:
+            fields = client.get(STATUS, headers={"Accept": "application/json"}).json()
+            return fields["running"], fields["served_generation"]
+
+        assert served() == (True, None)
+        release.set()
+        client.call(client.app.state.jobs.wait)
+        assert served() == (False, 1)
 
 
 @pytest.mark.anyio
