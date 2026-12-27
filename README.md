@@ -40,6 +40,24 @@ FILE` loads your own ontology instead, and `browl demo --down` removes the demo.
 browl][docs/manual/operator.md#trying-browl] has more, and the rest of the operator's guide covers deploying browl with
 `browl up`.
 
+## Standing on the shoulders of giants
+
+browl exists because of the work of others. The hard parts, storing and querying RDF, understanding OWL and reasoning
+over it, are done by these open-source projects, and we're deeply grateful to the people who created and maintain them:
+
+- **[Apache Jena](https://jena.apache.org/)**, with its **Fuseki** server and TDB2 store, holds the ontology and answers
+  the SPARQL queries behind browl's pages. It's much of why browl can load and serve millions of entities so quickly.
+- **[The OWL API](https://github.com/owlcs/owlapi)** turns RDF into the OWL axioms that browl shows, and reads OWL
+  Functional Syntax ([paper](https://doi.org/10.3233/SW-2011-0025)).
+- **[ROBOT](https://robot.obolibrary.org/)** runs the reasoners and writes the classified ontology
+  ([paper](https://doi.org/10.1186/s12859-019-3002-3)).
+- **[ELK](https://github.com/liveontologies/elk-reasoner)** classifies even very large ontologies in the OWL 2 EL
+  profile in minutes ([paper](https://doi.org/10.1007/s10817-013-9296-3)).
+- **[HermiT](https://github.com/owlcs/hermit-reasoner)** brings complete reasoning over OWL 2 DL
+  ([paper](https://doi.org/10.1007/s10817-014-9305-1)).
+
+If browl is useful in your research, please consider citing the tools it relies on, too.
+
 ## Features in detail
 
 For people browsing the ontology (no account needed):
@@ -123,9 +141,9 @@ The [operator's guide][docs/manual/operator.md#requirements] has the requirement
   step.
 - The ontology is stored in [Apache Jena Fuseki](https://jena.apache.org/documentation/fuseki2/) (TDB2) and queried
   with SPARQL when a page is requested.
-- Manchester syntax is rendered by the [OWLAPI](https://github.com/owlcs/owlapi), through
-  [JPype](https://github.com/jpype-project/jpype), in a pool of render worker processes, so one slow page can't stall
-  the site.
+- Each page's axioms are parsed by the [OWL API](https://github.com/owlcs/owlapi), through
+  [JPype](https://github.com/jpype-project/jpype), and written in Manchester syntax by browl, in a pool of render worker
+  processes, so one slow page can't stall the site.
 - Reasoning runs [ROBOT](https://github.com/ontodev/robot) as a separate process, with time and memory limits, in a
   sandbox container with no network (on Kubernetes, if the cluster enforces NetworkPolicy) and none of the app's other
   files.
