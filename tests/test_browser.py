@@ -50,12 +50,12 @@ from browl import owl
 from browl.annotations import AnnotationValue, IRIValue, LiteralValue
 from browl.auth import SESSION_COOKIE
 from browl.derived import Meta
-from browl.enums import EntityKind, EntityType, JobStage, Reasoner, Role, SiteState, TokenType
+from browl.enums import Cancellable, EntityKind, EntityType, JobStage, Reasoner, Role, SiteState, TokenType
 from browl.hierarchy import CHILD_PAGE
 from browl.hierarchy_column import MAX_COLUMN_DEPTH, SELF_TYPED, IndividualTypes
 from browl.home import Home
 from browl.job_view import STAGE_LABELS, CancelOffer
-from browl.jobs import JobCancelledError, JobContext, JobState, StageFunction
+from browl.jobs import AN_ADMIN, JobCancelledError, JobContext, JobState, StageFunction
 from browl.jobtypes import ImportResult, StageError
 from browl.links import EntityLink
 from browl.overview import ReadAxioms
@@ -76,6 +76,7 @@ from tests.helpers import (
     LiveServer,
     OwnServer,
     derived_stage,
+    endless,
     iso,
     literals,
     make_app,
@@ -187,9 +188,8 @@ async def release(event: asyncio.Event) -> None:
     event.set()
 
 
-async def never(*args: object) -> None:
-    """Never answer, in place of a coroutine function."""
-    await asyncio.Event().wait()
+never = endless()
+"""Never answers, in place of a coroutine function."""
 
 
 def start_endless_job(server: OwnServer) -> None:
@@ -198,12 +198,7 @@ def start_endless_job(server: OwnServer) -> None:
     It took down the ontology served, so the site shows "loading".
     """
     reached = threading.Event()
-
-    async def stage(context: JobContext) -> None:
-        reached.set()
-        await never()
-
-    server.app.state.jobs.register(JobStage.LOADING, stage)
+    server.app.state.jobs.register(JobStage.LOADING, endless(reached))
     server.call(server.app.state.jobs.start(stop_serving=True))
     assert reached.wait(WAIT_S)
 
@@ -2076,7 +2071,7 @@ def test_earlier_cancel_not_taken_for_upload(page: Page, status_server: OwnServe
         jobs = status_server.app.state.jobs
         with contextlib.suppress(JobCancelledError):
             async with jobs.upload():
-                jobs.cancel(1, False, False, None)
+                jobs.cancel(Cancellable.LOAD, 1, stays_available=False, by=AN_ADMIN)
                 await never()
 
     status_server.call(cancelled_upload())
@@ -13659,7 +13654,7 @@ def open_cancelled_job(page: Page, serve: Callable[[FastAPI], OwnServer], monkey
     jobs = server.app.state.jobs
 
     async def cancel() -> None:
-        jobs.cancel(jobs.state.generation, False, False, SEED_ADMIN)
+        jobs.cancel(Cancellable.LOAD, jobs.state.generation, stays_available=False, by=SEED_ADMIN)
 
     server.call(cancel())
     until_sync(lambda: jobs._work is None, "the load to be cancelled")
