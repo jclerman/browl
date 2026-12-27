@@ -58,6 +58,15 @@ visitors at once would use more.
 
 ## How they were measured
 
+[`scripts/benchmark_tools`](../scripts/benchmark_tools/run.py) does the loads, queries and measurements below, on a stack
+of its own, and prints the results. To repeat them, stop any other stack, then:
+
+```sh
+poetry run python -m scripts.benchmark_tools.run RadLex.owl --runs 3
+```
+
+The figures above come from the scripts it was made from, which measured the same way.
+
 - **When and what:** 27 December 2026, browl's code as of f20abc86, default settings (three render workers,
   `FUSEKI_HEAP` 1g, the page cache on) but for sign-in, which was off, and no reasoner. Uberon is its release of
   2026-11-05. None of the files has imports.
@@ -71,7 +80,7 @@ visitors at once would use more.
   finished, then again after the queries, those run again included. The app wasn't restarted first, so its figure
   includes memory that it kept from pre-caching, which varies from run to run.
 - **CPU:** each container's cgroup counters (`cpu.stat`), read four times a second from a container apart.
-- **Queries:** `scripts/benchmark_queries.py`, the first run after the load: one client, in sequence, over HTTP to
+- **Queries:** `benchmark_queries.py`, the first run after the load: one client, in sequence, over HTTP to
   the app's port, a new connection each, timing each whole response. The queries and pages come from a fixed seed:
   - **Autocomplete:** the suggestions fragment (`/_browl/search?suggest=1&q=…`) for every two-letter string over
     `aeiorstnlcd` (121) and 300 random three-letter strings.

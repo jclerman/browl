@@ -1,0 +1,8 @@
+# The benchmark's changes to browl/deploy/docker-compose.yml and docker/build.yml (run.py): a CPU limit per container.
+services:
+  app:
+    cpus: ${BENCHMARK_CPUS}
+  fuseki:
+    cpus: ${BENCHMARK_CPUS}
+  sandbox:
+    cpus: ${BENCHMARK_CPUS}

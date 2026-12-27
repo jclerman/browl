@@ -77,7 +77,7 @@ def stats_delta(before: dict, after: dict) -> dict:
 
 
 def percentile(ordered: list[float], q: float) -> float:
-    """Nearest-rank percentile of sorted values (scripts/benchmark_queries.py's)."""
+    """Nearest-rank percentile of sorted values (scripts/benchmark_tools/benchmark_queries.py's)."""
     return ordered[min(len(ordered) - 1, round(q * (len(ordered) - 1)))]
 
 

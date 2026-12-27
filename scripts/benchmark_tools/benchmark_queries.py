@@ -1,10 +1,10 @@
 """Time autocomplete, Advanced search and entity pages on a running browl, as docs/BENCHMARKS.md describes.
 
-Usage: `poetry run python scripts/benchmark_queries.py BASE_URL [OUT.json]`, e.g. `http://localhost:8000`, once a load
-and its Usage table's build have finished. One client sends the requests in sequence, timing each whole response,
-over a new connection each, as a browser's first view would. The queries and pages come from a fixed seed, so runs on
-the same ontology are comparable. The first run after a load reads the derived database from disk; a second run on
-the same pages is faster.
+Usage: `poetry run python -m scripts.benchmark_tools.benchmark_queries BASE_URL [OUT.json]`, e.g.
+`http://localhost:8000`, once a load and its Usage table's build have finished; `run` does both. One client sends the
+requests in sequence, timing each whole response, over a new connection each, as a browser's first view would. The
+queries and pages come from a fixed seed, so runs on the same ontology are comparable. The first run after a load reads
+the derived database from disk; a second run on the same pages is faster.
 """
 
 import html
@@ -63,18 +63,30 @@ def entity_pages(base: str, rng: random.Random) -> list[str]:
     return rng.sample(sorted(links), min(PAGES, len(links)))
 
 
-def main(base: str, out: Path | None) -> None:
-    """Run the three benchmarks against `base`, print a line for each, and write the results to `out` if given."""
+def timed(base: str, paths: list[str]) -> dict[str, float]:
+    """Fetch the paths in turn; return the `summary` of their times, and when the first started and the last ended."""
+    start = time.time()
+    times = [fetch(base, path)[0] for path in paths]
+    return {**summary(times), "start": start, "end": time.time()}
+
+
+def measure(base: str) -> dict[str, dict[str, float]]:
+    """Run the three benchmarks against `base`, and return the results of each."""
     rng = random.Random(SEED)
     two = ["".join(pair) for pair in itertools.product(LETTERS, repeat=2)]
     three = ["".join(rng.choice(ALPHABET) for _ in range(3)) for _ in range(300)]
     # Starts the app's connections, so the first query isn't charged.
     fetch(base, f"/_browl/search?suggest=1&q=aa&{DEFAULTS}")
-    results = {
-        "autocomplete": summary([fetch(base, f"/_browl/search?suggest=1&q={q}&{DEFAULTS}")[0] for q in two + three]),
-        "advanced_search": summary([fetch(base, f"/_browl/search?q={q}&{DEFAULTS}")[0] for q in two]),
-        "entity_pages": summary([fetch(base, page)[0] for page in entity_pages(base, rng)]),
+    return {
+        "autocomplete": timed(base, [f"/_browl/search?suggest=1&q={q}&{DEFAULTS}" for q in two + three]),
+        "advanced_search": timed(base, [f"/_browl/search?q={q}&{DEFAULTS}" for q in two]),
+        "entity_pages": timed(base, entity_pages(base, rng)),
     }
+
+
+def main(base: str, out: Path | None) -> None:
+    """Run the benchmarks against `base`, print a line for each, and write the results to `out` if given."""
+    results = measure(base)
     for name, result in results.items():
         times = " / ".join(f"{result[key]:.0f}" for key in ("p50", "p95", "max"))
         print(f"{name:16} n={result['n']:.0f}  p50 / p95 / max: {times} ms")
