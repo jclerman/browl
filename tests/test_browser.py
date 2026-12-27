@@ -187,6 +187,11 @@ async def release(event: asyncio.Event) -> None:
     event.set()
 
 
+async def never(*args: object) -> None:
+    """Never answer, in place of a coroutine function."""
+    await asyncio.Event().wait()
+
+
 def start_endless_job(server: OwnServer) -> None:
     """Start a load job, and return once it's in its loading stage, where it stays until the app shuts down.
 
@@ -196,7 +201,7 @@ def start_endless_job(server: OwnServer) -> None:
 
     async def stage(context: JobContext) -> None:
         reached.set()
-        await asyncio.Event().wait()
+        await never()
 
     server.app.state.jobs.register(JobStage.LOADING, stage)
     server.call(server.app.state.jobs.start(stop_serving=True))
@@ -565,14 +570,19 @@ def test_status_polls_while_running(page: Page, status_server: OwnServer) -> Non
     assert violations(page) == []  # htmx works under the Content-Security-Policy
 
 
+@pytest.mark.parametrize("cancelled", [False, True], ids=["running", "cancelled"])
 @pytest.mark.parametrize(("stage", "done"), [(JobStage.IMPORTS, 1), (JobStage.LOADING, 3)])
-def test_stage_lines(page: Page, status_server: OwnServer, stage: JobStage, done: int) -> None:
+def test_stage_lines(page: Page, status_server: OwnServer, stage: JobStage, done: int, cancelled: bool) -> None:
     """Check that the lines between stages are done only as far as the load got, a skipped stage's included."""
     jobs = status_server.app.state.jobs
     jobs.register(stage, gate(asyncio.Event()))
     status_server.call(jobs.start())
     page.goto(f"{status_server.url}{STATUS}")
     expect(page.locator("#job-status .step-current .step-label")).to_have_text(STAGE_LABELS[stage].current)
+    if cancelled:
+        answer_dialogs(page)
+        page.get_by_role("button", name="Cancel load").click()
+        expect(page.locator("#job-status .step-cancelled .step-label")).to_have_text(STAGE_LABELS[stage].cancelled)
     expect(page.locator("#job-status .step-skipped")).to_have_count(1)
     lines = page.locator("#job-status .step:not(:last-child)").evaluate_all(
         """(steps) => steps.map((each) => getComputedStyle(each, "::after").backgroundColor)"""
@@ -1586,7 +1596,7 @@ def test_refusal_outlasts_ended_load(page: Page, status_server: OwnServer, next_
     wait_for_swap(page, "job-status")
     expect(refusal).to_be_visible()
     if next_job == "load":
-        jobs.register(JobStage.LOADING, gate(asyncio.Event()))
+        jobs.register(JobStage.LOADING, never)
         status_server.call(jobs.start())
         expect(page.locator(".notice")).to_have_text("Load in progress")
     else:
@@ -1649,7 +1659,7 @@ def test_cancel_beside_upload(font_page: Page, status_server: OwnServer, width: 
     if shown["y"] == pytest.approx(beside["y"], abs=0.1):
         assert shown["x"] > beside["x"] + beside["width"]
     else:
-        assert (width, font) == (320, 24)  # there, it's below, in a space kept for it
+        assert width < 640 and font == 24  # there, it may be below, in a space kept for it, as fonts' widths differ
         assert shown["y"] >= beside["y"] + beside["height"]
     page.evaluate("document.getElementById('upload-button').focus()")
     page.keyboard.press(tab_key(page))
@@ -1759,11 +1769,7 @@ def test_cancel_background_build(page: Page, status_server: OwnServer) -> None:
     """Check that the usage table's build is cancelled in place, once asked, and that the polls then stop."""
     tables = status_server.app.state.usage_tables
     run_job(status_server)
-
-    async def endless(*args: object) -> None:
-        await asyncio.Event().wait()
-
-    tables._run = endless
+    tables._run = never
     status_server.call(tables.start(1, ()))
     page.on("dialog", lambda dialog: dialog.accept())
     page.goto(f"{status_server.url}{STATUS}")
@@ -1809,11 +1815,6 @@ class HeldUpload:
 def held_upload(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> HeldUpload:
     """Return a hold on the uploads the server receives."""
     return HeldUpload(monkeypatch, tmp_path)
-
-
-async def never(*args: object) -> None:
-    """Never answer, in place of a coroutine function."""
-    await asyncio.Event().wait()
 
 
 def start_upload(page: Page, server: OwnServer, held: HeldUpload) -> Locator:
@@ -1912,11 +1913,7 @@ def test_polls_while_sending_move_nothing(page: Page, status_server: OwnServer, 
 
 def test_refused_cancel_while_sending(page: Page, status_server: OwnServer, held_upload: HeldUpload) -> None:
     """Check that a refused Cancel says why, as the upload goes on, and its polls."""
-
-    def outdate(route: Route) -> None:
-        route.continue_(post_data=re.sub("generation=[0-9]+", "generation=99", route.request.post_data or ""))
-
-    page.route("**/admin/cancel*", outdate)
+    page.route("**/admin/cancel*", outdate_cancel)
     answer_dialogs(page)
     start_upload(page, status_server, held_upload).click()
     refusal = page.locator("#cancel-refused")
@@ -1930,27 +1927,101 @@ def test_refused_cancel_while_sending(page: Page, status_server: OwnServer, held
     expect(page.locator("#job-status .pill")).to_have_text("Ready")
 
 
-@pytest.mark.parametrize("fails", [True, False], ids=["failed", "sent"])
-def test_upload_ends_during_question(
-    page: Page, status_server: OwnServer, held_upload: HeldUpload, fails: bool
+@pytest.mark.parametrize("failure", ["500", "abort"])
+def test_failed_cancel_while_sending(
+    page: Page, status_server: OwnServer, held_upload: HeldUpload, failure: str
 ) -> None:
-    """Check an upload that ends while the question is open, then accepted: it's cancelled, unless it had failed."""
+    """Check that the upload and its polls go on if the request to cancel it fails."""
+    failed: list[Route] = []
+
+    def fail(route: Route) -> None:
+        if failure == "abort":
+            route.abort()
+        else:
+            route.fulfill(status=500, body="Internal Server Error")
+        failed.append(route)
+
+    page.route("**/admin/cancel*", fail)
+    answer_dialogs(page)
+    start_upload(page, status_server, held_upload).click()
+    page_until(page, lambda: bool(failed), "the Cancel to fail")
+    wait_for_swap(page, "job-status")
+    wait_for_swap(page, "job-status")
+    expect(page.locator(".notice")).to_have_text("Uploading - stay on this page")
+    with page.expect_navigation():
+        held_upload.release()
+    expect(page.locator("#job-status .pill")).to_have_text("Ready")
+
+
+@pytest.mark.parametrize("end", ["failed", "sent", "ready"])
+def test_upload_ends_during_question(page: Page, status_server: OwnServer, held_upload: HeldUpload, end: str) -> None:
+    """Check an upload that ends while the question is open, then accepted: it's cancelled, unless its load has ended.
+
+    If that has failed, the page says why; if it's ready, the upload's own response brings the page up to date.
+    """
     jobs = status_server.app.state.jobs
-    jobs.register(JobStage.LOADING, gate(asyncio.Event()))
+    if end == "sent":
+        jobs.register(JobStage.LOADING, never)
 
     def reply(dialog: Dialog) -> None:
-        held_upload.release(UploadError("too odd") if fails else None)
-        ended = (lambda: jobs._work is None) if fails else (lambda: jobs.state.stage is JobStage.LOADING)
+        held_upload.release(UploadError("too odd") if end == "failed" else None)
+        ended = (lambda: jobs.state.stage is JobStage.LOADING) if end == "sent" else (lambda: jobs._work is None)
         until_sync(ended, "the upload to end")
         dialog.accept()
 
     page.on("dialog", reply)
     start_upload(page, status_server, held_upload).click()
-    if fails:
+    if end == "failed":
         expect(page.locator("#upload-error")).to_have_text("The upload was refused: too odd")
         expect(page.locator("#job-status .pill")).to_have_text("Failed")
-    else:
+    elif end == "sent":
         assert_upload_cancelled(page, status_server, 1, "Storing Cancelled")
+    else:
+        expect(page.locator(".notice")).to_have_count(0)
+        expect(page.locator(".upload-progress")).to_be_hidden()
+        expect(page.locator("#job-status .pill")).to_have_text("Ready")
+        expect(page.get_by_role("button", name="Upload")).to_be_enabled()
+
+
+def test_upload_again_during_update(page: Page, status_server: OwnServer, held_upload: HeldUpload) -> None:
+    """Check an upload sent again while the page is updated after the first failed, and then cancelled.
+
+    The update, which is of before the second upload, doesn't replace its notice; and the first's error goes.
+    """
+    held: list[Route] = []
+    posts: list[Route] = []
+
+    def route_upload(route: Route) -> None:
+        if route.request.method == "GET":
+            held.append(route)
+            return
+        posts.append(route)
+        if len(posts) == 1:
+            route.abort()
+        else:
+            route.continue_()
+
+    answer_dialogs(page)
+    watch_policy(page)
+    page.goto(f"{status_server.url}{UPLOAD}")
+    mark(page)
+    copy = page.request.get(f"{status_server.url}{UPLOAD}")
+    page.route(f"{status_server.url}{UPLOAD}", route_upload)
+    page.get_by_role("radio", name="ELK").check()
+    page.set_input_files("#ontology", held_upload.file)
+    button = page.get_by_role("button", name="Upload")
+    button.click()
+    expect(page.locator("#upload-error")).to_have_text("The upload failed: the connection to the server was lost.")
+    page_until(page, lambda: bool(held), "the update")
+    button.click()
+    expect(page.locator(".notice")).to_have_text("Uploading - stay on this page")
+    held[0].fulfill(response=copy)
+    page.unroute(f"{status_server.url}{UPLOAD}")
+    cancel = page.get_by_role("button", name="Cancel load")
+    expect(cancel).to_be_visible()  # shown by a poll, which waited for the update
+    expect(page.locator(".notice")).to_have_text("Uploading - stay on this page")
+    cancel.click()
+    assert_upload_cancelled(page, status_server, 1)
 
 
 def test_own_cancel_not_shown_as_refused(page: Page, status_server: OwnServer, held_upload: HeldUpload) -> None:
@@ -2006,7 +2077,7 @@ def test_earlier_cancel_not_taken_for_upload(page: Page, status_server: OwnServe
         with contextlib.suppress(JobCancelledError):
             async with jobs.upload():
                 jobs.cancel(1, False, False, None)
-                await asyncio.Event().wait()
+                await never()
 
     status_server.call(cancelled_upload())
     posts: list[Route] = []
