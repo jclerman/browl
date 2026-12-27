@@ -563,7 +563,7 @@ def test_preparing(client: TestClient, monkeypatch: pytest.MonkeyPatch, caplog: 
 
     monkeypatch.setattr(browl.usage_tab, "count_usages", three)  # fewer than it lists, which can't happen
     assert preparing(panel(client, "Animal").text) == ("3 usages. Preparing…", POLL)
-    assert "Preparing the usages of http://example.org/axioms#Animal" in caplog.text
+    assert "Can't stream the usages of http://example.org/axioms#Animal" in caplog.text
 
 
 def test_table_pages(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
