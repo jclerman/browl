@@ -4,9 +4,9 @@ import copy
 import pickle
 
 import pytest
-import regress
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from browl.iris import IRI_EXAMPLE
 from browl.rdf import (
     IRI,
     RDF_DIR_LANG_STRING,
@@ -209,30 +209,23 @@ def test_ntriples_terms_rejects() -> None:
     ["", "example.org/a", "http://example.org/a b", "http://example.org/<a>", 'http://example.org/"a"', "1http://a"],
 )
 def test_iri_rejects(value: str) -> None:
-    """Check that an IRI must be absolute, with only characters IRIs allow."""
+    """Check that an IRI must be valid (`tests/test_iris.py` has the grammar's cases)."""
     with pytest.raises(RDFSyntaxError, match="not a valid IRI"):
         IRI(value)
 
 
-IRI_SAMPLES = [
-    *("http://example.org/a", "urn:x", "a:", "ht-tp+a.b:x", "mailto:a@b", "http://x/[1]", "http://x/%"),
-    *("HTTP://x/é/𝄞", "http://x/\u00a0", "http://x/\x7f", "", "http", ":x", "1http:x", "ht_tp:x"),
-    *(f"http://x/{char}" for char in ' <>"{}|^`\\\n\x00'),
-]
-
-
-@pytest.mark.parametrize("value", IRI_SAMPLES)
-def test_iri_json_schema_pattern(value: str) -> None:
-    """Check that the JSON Schema's pattern is ECMA-262, as JSON Schema needs, and matches just what `IRI` accepts."""
+def test_iri_json_schema() -> None:
+    """Check that the JSON Schema gives an IRI's format, not a pattern, and an example that's an IRI."""
     schema = TypeAdapter(IRI).json_schema()
-    assert schema["type"] == "string"
-    try:
-        IRI(value)
-    except RDFSyntaxError:
-        accepted = False
-    else:
-        accepted = True
-    assert (regress.Regex(schema["pattern"], "u").find(value) is not None) == accepted
+    assert schema == {"type": "string", "format": "iri", "examples": [IRI_EXAMPLE]}
+    assert IRI(IRI_EXAMPLE) == IRI_EXAMPLE
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\x85", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e"])
+def test_ntriples_iris_line_separators(separator: str) -> None:
+    """Check that only a line feed ends a triple, not the other separators, which a literal may hold unescaped."""
+    ntriples = f'<x:a> <x:p> "b{separator}c" .\n<x:d> <x:p> <x:e> .\n'
+    assert ntriples_iris(ntriples.encode()) == {"x:a", "x:p", "x:d", "x:e"}
 
 
 @pytest.mark.parametrize("value", ["", "b 0", "-b0", "b0.", "_:b0"])

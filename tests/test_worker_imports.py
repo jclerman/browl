@@ -30,6 +30,7 @@ ALLOWED_BROWL = frozenset(
         # By browl.axioms' fetching code (`fetch_fragment`) and browl.precache.core: a known gap, as a worker doesn't
         # fetch, which P-35's implementation may split out.
         "browl.fuseki",
+        "browl.iris",  # by browl.rdf (standard library only)
         "browl.jobtypes",  # by browl.precache.core
         "browl.logs",  # by browl.render_worker (standard library only)
         "browl.names",  # by browl.owl

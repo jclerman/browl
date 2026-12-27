@@ -8,12 +8,15 @@ as RDF terms or N-Triples.
 import hashlib
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Annotated, Any, ClassVar, Self
 
 from pydantic import AfterValidator, GetCoreSchemaHandler, GetJsonSchemaHandler, WithJsonSchema
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema, core_schema
+
+from browl.iris import IRI_EXAMPLE, is_iri
 
 # Namespaces, and the IRIs of datatypes browl handles by name.
 XSD = "http://www.w3.org/2001/XMLSchema#"
@@ -35,8 +38,9 @@ DIRECTIONS = frozenset({"ltr", "rtl"})
 
 # Patterns from the Turtle and N-Triples grammars (https://www.w3.org/TR/turtle/#sec-grammar-grammar). The pieces
 # first; then the term classes' checks of values, and the parsers' checks of terms' syntax in TSV and N-Triples.
-# `_IRI_CHAR` and `_SCHEME` are also ECMA-262 (`u` flag), as `_IRI_VALUE`, built from them, is the pattern of `IRI`'s
-# JSON Schema: no possessive quantifiers, and in a class, `"` unescaped and `{`, `}` and `|` escaped.
+# They match IRIs as those grammars write them (`IRIREF`), more loosely than `browl.iris.is_iri`, which checks values.
+# `_IRI_CHAR` and `_SCHEME` are also ECMA-262 (`u` flag), as `_CURIE_OR_IRI`'s pattern is in a JSON Schema: no
+# possessive quantifiers, and in a class, `"` unescaped and `{`, `}` and `|` escaped.
 _IRI_CHAR = r'[^\x00-\x20<>"\{\}\|^`\\]'
 _WRITTEN_IRI_CHAR = r'[^\x00-\x13\x20<>"\{\}\|^`\\]'  # as Jena writes IRIs: U+0014–U+001F unescaped
 _SCHEME = r"[A-Za-z][A-Za-z0-9+.\-]*:"  # an absolute IRI's scheme, with its colon
@@ -95,12 +99,11 @@ def _matching(pattern: re.Pattern[str], what: str) -> Any:
 PrefixName = Annotated[str, *_matching(PREFIX_NAME, "a prefix name")]
 """A CURIE prefix name (`PREFIX_NAME`), for settings and the API."""
 CurieOrIRI = Annotated[str, *_matching(_CURIE_OR_IRI, "an IRI or a CURIE")]
-"""An absolute IRI (`IRI`), or a CURIE: a prefix name (`PREFIX_NAME`) and a colon, then characters IRIs allow.
+"""An IRI, or a CURIE: a scheme or a prefix name (`PREFIX_NAME`) and a colon, then characters Turtle allows in IRIs.
 
-Only its syntax is checked: whether its prefix is known depends on the prefixes it's expanded with."""
+Syntax doesn't tell the two apart, so an IRI isn't checked as `IRI` checks one, nor is a prefix known to be one: that
+depends on the prefixes it's expanded with."""
 
-# Not possessive, to be ECMA-262 too; with `fullmatch` it backtracks only linearly, as a scheme has no colon.
-_IRI_VALUE = re.compile(rf"{_SCHEME}{_IRI_CHAR}*")
 _BLANK_NODE_VALUE = re.compile(_BLANK_NODE_LABEL)
 _LOWERCASE_LANGUAGE_TAG = re.compile(r"[a-z]+(?:-[a-z0-9]+)*")
 LanguageTag = Annotated[str, *_matching(_LOWERCASE_LANGUAGE_TAG, "a lowercase language tag")]
@@ -144,8 +147,7 @@ def _nt_triple_pattern(iri_char: str = _IRI_CHAR) -> str:
 
 
 _NT_TRIPLE = re.compile(_nt_triple_pattern())
-# N-Triples as Jena writes them, whose IRIs may hold what IRIs don't allow (`invalid_iris`).
-_NT_WRITTEN_TRIPLE = re.compile(_nt_triple_pattern(_WRITTEN_IRI_CHAR))
+# The ends of N-Triples as Jena writes them, whose IRIs may hold what IRIs don't allow (`invalid_iris_at_start`).
 _NT_WRITTEN_HEAD = re.compile(_nt_head_pattern(_WRITTEN_IRI_CHAR))
 _NT_WRITTEN_TAIL = re.compile(rf"{_iri_pattern('object_iri', _WRITTEN_IRI_CHAR)}[ \t]*\.[ \t]*\Z")
 # An IRI cut off where a long line's kept start or end stops: its start, maybe within an escape, or its end.
@@ -169,7 +171,9 @@ class RDFSyntaxError(ValueError):
 
 
 class _CheckedStr(str):
-    """A string that must match a pattern, checked whenever one is made, inside pydantic models or not.
+    """A string that must be valid, checked whenever one is made, inside pydantic models or not.
+
+    It must match `_pattern`, unless a subclass checks it otherwise (`_is_valid`).
 
     A `str` subclass, not an `Annotated[str, StringConstraints(pattern=...)]` alias, because most are made outside
     pydantic, by the SPARQL and N-Triples parsers, and code tells the kinds of term apart by type (`Term`,
@@ -180,13 +184,17 @@ class _CheckedStr(str):
     __slots__ = ()
     _pattern: ClassVar[re.Pattern[str]]
 
+    @classmethod
+    def _is_valid(cls, value: str) -> bool:
+        return cls._pattern.fullmatch(value) is not None
+
     def __new__(cls, value: str) -> Self:
         """Check the value.
 
         Raises:
-            RDFSyntaxError: The value doesn't match the pattern.
+            RDFSyntaxError: The value isn't valid.
         """
-        if not cls._pattern.fullmatch(value):
+        if not cls._is_valid(value):
             raise RDFSyntaxError(f"not a valid {cls.__name__}: {value[:200]!r}")
         return super().__new__(cls, value)
 
@@ -217,20 +225,18 @@ class _CheckedStr(str):
 
 
 class IRI(_CheckedStr):
-    """An absolute IRI: a scheme, then characters that IRIs allow (no spaces, '<', '>', '"', …)."""
+    """An absolute IRI, as RFC 3987 defines it (`browl.iris.is_iri`)."""
 
     __slots__ = ()
-    _pattern = _IRI_VALUE
+
+    @classmethod
+    def _is_valid(cls, value: str) -> bool:
+        return is_iri(value)
 
     @classmethod
     def __get_pydantic_json_schema__(cls, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
-        r"""Give the JSON Schema the pattern the check uses, which is ECMA-262 too; see `_IRI_CHAR`.
-
-        Only `IRI` has one: `BlankNode`'s pattern uses `\w`, which ECMA-262 limits to ASCII.
-        """
-        json_schema = handler(schema)
-        json_schema["pattern"] = f"^{cls._pattern.pattern}$"
-        return json_schema
+        """Give JSON Schema's format for RFC 3987's IRIs, and an example, as docs make up odd ones otherwise."""
+        return {**handler(schema), "format": "iri", "examples": [IRI_EXAMPLE]}
 
 
 class BlankNode(_CheckedStr):
@@ -324,8 +330,9 @@ def _literal(match: re.Match[str], prefix: str = "") -> Literal:
 def _iri(value: str) -> IRI:
     """Make an IRI from an IRI term's escaped value, once the term's pattern has matched it.
 
-    Without escapes, the match already shows that IRIs allow every character, so only the scheme is left to check. An
-    escape can stand for any character, so then the unescaped value is checked.
+    Without escapes, only the scheme is checked: the IRI comes from a store whose IRIs were all checked as it was loaded
+    (DESIGN.md §2.4), and the match shows it's whole. An escape can stand for any character, so then the unescaped value
+    is checked.
     """
     if "\\" not in value and IRI_SCHEME.match(value):
         return IRI.trusted(value)
@@ -465,25 +472,27 @@ def ntriples_iris(ntriples: bytes) -> set[IRI]:
     except UnicodeDecodeError as error:
         raise RDFSyntaxError(f"N-Triples that aren't UTF-8: {error}") from error
     found: set[IRI] = set()
-    for line in text.splitlines():
+    for line in text.split("\n"):  # not `splitlines`: a literal may hold the other line separators it splits at
         if line:
             found.update(_ntriples_triple(line)[0])
     return found
 
 
-def invalid_iris(line: str) -> list[str]:
-    """Return the IRIs of an N-Triples triple, as Jena writes it, that `IRI` refuses, unescaped, in order.
+def invalid_iris(written: Iterable[str]) -> list[str]:
+    """Return the IRIs that `IRI` refuses, of those given as N-Triples writes them between `<` and `>`, unescaped.
 
-    Jena's N-Triples writer escapes most characters that IRIs don't allow, but writes U+0014 to U+001F as they are, so
-    the line is matched allowing those in IRIs, and then each IRI is checked. A datatype IRI is checked too.
-
-    Raises:
-        RDFSyntaxError: The line isn't a triple.
+    One with an escape that stands for no character is refused too, and returned as written.
     """
-    match = _NT_WRITTEN_TRIPLE.fullmatch(line)
-    if match is None:
-        raise RDFSyntaxError(f"not an N-Triples triple: {line[:200]!r}")
-    return _refused(match)
+    refused = []
+    for value in written:
+        try:
+            unescaped = _unescape(value)
+        except RDFSyntaxError:
+            refused.append(value)
+            continue
+        if not is_iri(unescaped):
+            refused.append(unescaped)
+    return refused
 
 
 def invalid_iris_at_start(start: str) -> list[str] | None:
@@ -520,16 +529,6 @@ def invalid_iris_at_end(end: str) -> list[str] | None:
 
 
 def _refused(match: re.Match[str]) -> list[str]:
-    """Return the IRIs of a triple's match, or part of one, that `IRI` refuses, unescaped."""
-    refused = []
-    for name, value in match.groupdict().items():
-        if name not in _NT_TRIPLE_IRIS or value is None:
-            continue
-        try:
-            unescaped = _unescape(value)
-        except RDFSyntaxError:  # an escape that stands for no character
-            refused.append(value)
-            continue
-        if not _IRI_VALUE.fullmatch(unescaped):
-            refused.append(unescaped)
-    return refused
+    """Return the IRIs of the match of a triple's start or end that `IRI` refuses, unescaped."""
+    groups = match.groupdict()
+    return invalid_iris(value for name in _NT_TRIPLE_IRIS if (value := groups.get(name)) is not None)

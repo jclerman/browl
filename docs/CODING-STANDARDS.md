@@ -23,7 +23,7 @@ instructions specific to coding agents. Requirements and architecture are in [`D
     rdflib (`prepareQuery`/`parseQuery`, whose algebra gives a query's structure) or another dedicated parser.
     Building queries from `.rq` templates is fine, and so is a test fake comparing a query with the exact one it
     expects. The regex parsers of Fuseki's results in `browl/rdf.py` predate this rule; [`DESIGN.md`](DESIGN.md) §2.2
-    says why they, and two regex scans of RDF text, stay.
+    says why they, and three regex scans of RDF text, stay.
 - **True by construction.** In new code, make an invariant hold by the code's structure rather than by care: values
   that must agree come from one source (a constant, a CSS custom property, a shared template), so they can't drift.
   Where existing code would need an invasive refactor for that, a test that guarantees the invariant is an acceptable

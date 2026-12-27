@@ -141,7 +141,10 @@
         "properties": {
           "property": {
             "description": "The annotation property's IRI.",
-            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+            "examples": [
+              "http://purl.obolibrary.org/obo/UBERON_0000955"
+            ],
+            "format": "iri",
             "title": "Property",
             "type": "string"
           },
@@ -282,7 +285,10 @@
             },
             "description": "The name and page of each IRI they mention, properties included, by IRI.",
             "propertyNames": {
-              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$"
+              "examples": [
+                "http://purl.obolibrary.org/obo/UBERON_0000955"
+              ],
+              "format": "iri"
             },
             "title": "Entities",
             "type": "object"
@@ -598,7 +604,10 @@
             "default": [],
             "description": "Under Equivalent To, the IRIs of the equivalent classes that no axiom states, only the class's equivalence group implies, through a chain of equivalences or a cycle of subclass axioms; else empty.",
             "items": {
-              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+              "examples": [
+                "http://purl.obolibrary.org/obo/UBERON_0000955"
+              ],
+              "format": "iri",
               "type": "string"
             },
             "title": "Implied Equivalents",
@@ -1768,7 +1777,10 @@
         "properties": {
           "iri": {
             "description": "Its IRI.",
-            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+            "examples": [
+              "http://purl.obolibrary.org/obo/UBERON_0000955"
+            ],
+            "format": "iri",
             "title": "Iri",
             "type": "string"
           },
@@ -1811,14 +1823,20 @@
             },
             "description": "The name and page of each IRI the sections' axioms, their annotations and implied equivalents mention, by IRI.",
             "propertyNames": {
-              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$"
+              "examples": [
+                "http://purl.obolibrary.org/obo/UBERON_0000955"
+              ],
+              "format": "iri"
             },
             "title": "Entities",
             "type": "object"
           },
           "iri": {
             "description": "The entity's IRI.",
-            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+            "examples": [
+              "http://purl.obolibrary.org/obo/UBERON_0000955"
+            ],
+            "format": "iri",
             "title": "Iri",
             "type": "string"
           },
@@ -1901,7 +1919,10 @@
           },
           "iri": {
             "description": "Its IRI.",
-            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+            "examples": [
+              "http://purl.obolibrary.org/obo/UBERON_0000955"
+            ],
+            "format": "iri",
             "title": "Iri",
             "type": "string"
           },
@@ -1978,7 +1999,10 @@
           },
           "iri": {
             "description": "The entity's IRI.",
-            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+            "examples": [
+              "http://purl.obolibrary.org/obo/UBERON_0000955"
+            ],
+            "format": "iri",
             "title": "Iri",
             "type": "string"
           },
@@ -2200,7 +2224,10 @@
         "properties": {
           "facet": {
             "description": "The facet's IRI, such as `xsd:minInclusive`'s; Manchester syntax writes those OWL 2 names as symbols.",
-            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+            "examples": [
+              "http://purl.obolibrary.org/obo/UBERON_0000955"
+            ],
+            "format": "iri",
             "title": "Facet",
             "type": "string"
           },
@@ -2513,7 +2540,10 @@
           },
           "iri": {
             "description": "Its representative's IRI.",
-            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+            "examples": [
+              "http://purl.obolibrary.org/obo/UBERON_0000955"
+            ],
+            "format": "iri",
             "title": "Iri",
             "type": "string"
           },
@@ -2538,7 +2568,10 @@
             "default": [],
             "description": "The IRIs of the `equivalents` that are such annotation properties; a declared member doesn't make the others declared.",
             "items": {
-              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+              "examples": [
+                "http://purl.obolibrary.org/obo/UBERON_0000955"
+              ],
+              "format": "iri",
               "type": "string"
             },
             "title": "Undeclared Equivalents",
@@ -2561,7 +2594,10 @@
         "properties": {
           "iri": {
             "description": "The IRI.",
-            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+            "examples": [
+              "http://purl.obolibrary.org/obo/UBERON_0000955"
+            ],
+            "format": "iri",
             "title": "Iri",
             "type": "string"
           },
@@ -2593,7 +2629,10 @@
           },
           "iri": {
             "description": "The IRI.",
-            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+            "examples": [
+              "http://purl.obolibrary.org/obo/UBERON_0000955"
+            ],
+            "format": "iri",
             "title": "Iri",
             "type": "string"
           },
@@ -2687,7 +2726,10 @@
           },
           "iri": {
             "description": "Its IRI.",
-            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+            "examples": [
+              "http://purl.obolibrary.org/obo/UBERON_0000955"
+            ],
+            "format": "iri",
             "title": "Iri",
             "type": "string"
           },
@@ -2726,7 +2768,10 @@
         "properties": {
           "iri": {
             "description": "The individual's IRI.",
-            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+            "examples": [
+              "http://purl.obolibrary.org/obo/UBERON_0000955"
+            ],
+            "format": "iri",
             "title": "Iri",
             "type": "string"
           },
@@ -2994,7 +3039,10 @@
           },
           "iri": {
             "description": "Its IRI.",
-            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+            "examples": [
+              "http://purl.obolibrary.org/obo/UBERON_0000955"
+            ],
+            "format": "iri",
             "title": "Iri",
             "type": "string"
           },
@@ -3077,7 +3125,10 @@
           },
           "iri": {
             "description": "Its IRI.",
-            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+            "examples": [
+              "http://purl.obolibrary.org/obo/UBERON_0000955"
+            ],
+            "format": "iri",
             "title": "Iri",
             "type": "string"
           },
@@ -3130,7 +3181,10 @@
         "properties": {
           "datatype": {
             "description": "Its datatype's IRI.",
-            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+            "examples": [
+              "http://purl.obolibrary.org/obo/UBERON_0000955"
+            ],
+            "format": "iri",
             "title": "Datatype",
             "type": "string"
           },
@@ -3180,7 +3234,10 @@
           },
           "datatype": {
             "description": "Its datatype's IRI.",
-            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+            "examples": [
+              "http://purl.obolibrary.org/obo/UBERON_0000955"
+            ],
+            "format": "iri",
             "title": "Datatype",
             "type": "string"
           },
@@ -3261,7 +3318,10 @@
           "ontology_iri": {
             "anyOf": [
               {
-                "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+                "examples": [
+                  "http://purl.obolibrary.org/obo/UBERON_0000955"
+                ],
+                "format": "iri",
                 "type": "string"
               },
               {
@@ -3302,7 +3362,10 @@
           "version_iri": {
             "anyOf": [
               {
-                "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+                "examples": [
+                  "http://purl.obolibrary.org/obo/UBERON_0000955"
+                ],
+                "format": "iri",
                 "type": "string"
               },
               {
@@ -4255,7 +4318,10 @@
           },
           "prefixes": {
             "additionalProperties": {
-              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+              "examples": [
+                "http://purl.obolibrary.org/obo/UBERON_0000955"
+              ],
+              "format": "iri",
               "type": "string"
             },
             "description": "The prefixes the site's CURIEs use, name \u2192 namespace, by name: the first 1,000.",
@@ -4626,7 +4692,10 @@
           },
           "iri": {
             "description": "The entity's IRI.",
-            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+            "examples": [
+              "http://purl.obolibrary.org/obo/UBERON_0000955"
+            ],
+            "format": "iri",
             "title": "Iri",
             "type": "string"
           },
@@ -4658,7 +4727,10 @@
         "properties": {
           "iri": {
             "description": "Its IRI.",
-            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+            "examples": [
+              "http://purl.obolibrary.org/obo/UBERON_0000955"
+            ],
+            "format": "iri",
             "title": "Iri",
             "type": "string"
           },
@@ -4897,7 +4969,10 @@
           },
           "iri": {
             "description": "Its IRI; a punned IRI is one result.",
-            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+            "examples": [
+              "http://purl.obolibrary.org/obo/UBERON_0000955"
+            ],
+            "format": "iri",
             "title": "Iri",
             "type": "string"
           },
@@ -4979,7 +5054,10 @@
           },
           "iri": {
             "description": "Its IRI, which `search` takes as `property=`.",
-            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+            "examples": [
+              "http://purl.obolibrary.org/obo/UBERON_0000955"
+            ],
+            "format": "iri",
             "title": "Iri",
             "type": "string"
           },
@@ -5332,7 +5410,10 @@
             },
             "description": "The name and page of each IRI the page's axioms and their annotations mention, by IRI.",
             "propertyNames": {
-              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$"
+              "examples": [
+                "http://purl.obolibrary.org/obo/UBERON_0000955"
+              ],
+              "format": "iri"
             },
             "title": "Entities",
             "type": "object"
@@ -5568,7 +5649,10 @@
             },
             "description": "The name and page of each IRI the page's axioms and their annotations mention, by IRI.",
             "propertyNames": {
-              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$"
+              "examples": [
+                "http://purl.obolibrary.org/obo/UBERON_0000955"
+              ],
+              "format": "iri"
             },
             "title": "Entities",
             "type": "object"
@@ -5928,7 +6012,10 @@
             "required": true,
             "schema": {
               "description": "The entity's IRI.",
-              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+              "examples": [
+                "http://purl.obolibrary.org/obo/UBERON_0000955"
+              ],
+              "format": "iri",
               "title": "Iri",
               "type": "string"
             }
@@ -6519,7 +6606,10 @@
             "required": true,
             "schema": {
               "description": "The entity's IRI.",
-              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+              "examples": [
+                "http://purl.obolibrary.org/obo/UBERON_0000955"
+              ],
+              "format": "iri",
               "title": "Iri",
               "type": "string"
             }
@@ -6585,7 +6675,10 @@
             "required": true,
             "schema": {
               "description": "The entity's IRI.",
-              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+              "examples": [
+                "http://purl.obolibrary.org/obo/UBERON_0000955"
+              ],
+              "format": "iri",
               "title": "Iri",
               "type": "string"
             }
@@ -6651,7 +6744,10 @@
             "required": true,
             "schema": {
               "description": "The entity's IRI.",
-              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+              "examples": [
+                "http://purl.obolibrary.org/obo/UBERON_0000955"
+              ],
+              "format": "iri",
               "title": "Iri",
               "type": "string"
             }
@@ -6717,7 +6813,10 @@
             "required": true,
             "schema": {
               "description": "The entity's IRI.",
-              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+              "examples": [
+                "http://purl.obolibrary.org/obo/UBERON_0000955"
+              ],
+              "format": "iri",
               "title": "Iri",
               "type": "string"
             }
@@ -6829,7 +6928,10 @@
             "required": true,
             "schema": {
               "description": "The entity's IRI.",
-              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+              "examples": [
+                "http://purl.obolibrary.org/obo/UBERON_0000955"
+              ],
+              "format": "iri",
               "title": "Iri",
               "type": "string"
             }
@@ -6913,7 +7015,10 @@
             "required": true,
             "schema": {
               "description": "The entity's IRI.",
-              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+              "examples": [
+                "http://purl.obolibrary.org/obo/UBERON_0000955"
+              ],
+              "format": "iri",
               "title": "Iri",
               "type": "string"
             }
@@ -7007,7 +7112,10 @@
             "required": true,
             "schema": {
               "description": "The IRI of the entity that's used.",
-              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+              "examples": [
+                "http://purl.obolibrary.org/obo/UBERON_0000955"
+              ],
+              "format": "iri",
               "title": "Iri",
               "type": "string"
             }
@@ -7020,7 +7128,10 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+                  "examples": [
+                    "http://purl.obolibrary.org/obo/UBERON_0000955"
+                  ],
+                  "format": "iri",
                   "type": "string"
                 },
                 {
@@ -7120,7 +7231,10 @@
             "required": true,
             "schema": {
               "description": "The entity's IRI.",
-              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+              "examples": [
+                "http://purl.obolibrary.org/obo/UBERON_0000955"
+              ],
+              "format": "iri",
               "title": "Iri",
               "type": "string"
             }
