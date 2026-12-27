@@ -15,8 +15,8 @@ ontologies of millions of entities in minutes, and serves their pages in millise
   the primary way you share the ontology. Programs that ask the same URLs for RDF get Turtle, RDF/XML, N-Triples or
   JSON-LD, and the ontology's IRI gives them the whole ontology, as `owl:imports` expects.
 - **Very large ontologies, loaded fast**: Without a reasoner, small ontologies load in seconds, and NCBITaxon (3 million
-  classes, 24 million triples) in under 10 minutes. Its entity pages then take 17 ms at the median, and serving it takes
-  about 4 GiB of memory ([Performance and footprint](#performance-and-footprint)).
+  classes, 24 million triples) in about 10 minutes. Its entity pages then take about 20 ms at the median, and serving
+  it takes about 4 GiB of memory ([Performance and footprint](#performance-and-footprint)).
 - **The logic, not just the labels**: Each entity's logical axioms are shown in Manchester syntax, laid out by their
   structure, with every entity in them linked. Other entities' axioms that refer to it are listed on a Usage tab.
 - **Autocomplete search**: By name, synonym, CURIE or IRI, or in any other annotation property, with configurable
@@ -126,9 +126,9 @@ Advanced search, with its filters.
 ## Performance and footprint
 
 browl scales well. NCBITaxon has 36× RadLex's triples (24 million against 0.67 million) and 63× its classes, yet
-hosting it takes 3.6× the memory: about 4.0 GiB in all, against 1.1 GiB. Its autocomplete answers in 9 ms at the
-median, against 13 ms on RadLex, and an entity page in 17 ms, against 11 ms, measured end to end over HTTP on the first
-queries after a load.
+hosting it takes about 2.6× the memory: about 4 GiB in all, against 1.5 GiB. Its autocomplete answers in about 10 ms at
+the median, against 16 ms on RadLex, and an entity page in about 20 ms, against 15 ms. That's with each container
+limited to 2 cores of an Apple M3 Pro, measured end to end over HTTP on the first queries after a load.
 
 A smaller ontology fits a small VM: one site serves RadLex from a 2-core, 4 GB Linode shared with other services, with
 smaller heaps than the defaults, swap, and no reasoner.
