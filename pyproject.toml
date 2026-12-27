@@ -10,7 +10,7 @@ dynamic = ["version", "dependencies"]
 keywords = ["owl", "ontology", "semantic web", "rdf", "sparql", "linked data", "fastapi"]
 # No license classifier: PEP 639 forbids one alongside the license expression above.
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Environment :: Web Environment",
     "Framework :: FastAPI",
     "Intended Audience :: Science/Research",
