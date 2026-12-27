@@ -9,6 +9,7 @@ menu).
 - [Signing in](#signing-in)
 - [Uploading an ontology](#uploading-an-ontology)
 - [Following a load](#following-a-load)
+- [Cancelling a load](#cancelling-a-load)
 - [Imports](#imports)
 - [When a load fails](#when-a-load-fails)
 - [Managing users](#managing-users)
@@ -69,8 +70,7 @@ While a load runs, the page says "Load in progress" by its heading. You can choo
 meanwhile, but not start it: the Upload button is dimmed, and says why if you click it. (With JavaScript turned off, the
 whole form is disabled.) That goes on for a little after the load ends, usually a few seconds and at most about half
 a minute, while browl deletes what's no longer needed: the page says "Removing the previous ontology…", and the button
-works once that's done. The new ontology is already served meanwhile. There's no
-way yet to cancel a load once it has started.
+works once that's done. The new ontology is already served meanwhile.
 
 ![The Upload page: a reasoner chosen (ELK), the option to stop serving the current ontology left unticked, a file chosen, the Upload button, and the last load's status below](screenshots/admin-upload.png)
 
@@ -131,6 +131,23 @@ The site shows "loading" too when the operator has upgraded browl or changed a s
 browl then rebuilds its derived data from the ontology already loaded, which the status page shows as a **Pre-Cache**
 stage. No upload is needed.
 
+## Cancelling a load
+
+While a load runs, the status has a **Cancel load** button, on both the Status and Upload pages. It asks first, saying
+what the site will serve then. The load stops, usually at once, and what it made is deleted. The status then shows who
+cancelled it.
+
+- **The current ontology stays served**, unless you chose to [stop serving
+  it](#stopping-the-current-ontology-during-a-load) and the load has reached **Store Triples**. It's deleted by then, so
+  the site is "not available" until a new upload is loaded.
+- **A rebuild** after an upgrade or a changed setting has **Cancel rebuild**. The site is then "not available" until the
+  operator restarts browl, which tries again, or until a new upload is loaded.
+- **After a load**, **Cancel build** stops the work on the table behind the **Usage** tabs. The site stays up, but the
+  most heavily used entities' Usage tabs go on saying "Preparing…" until browl restarts or another load ends.
+
+If another admin's load is cancelled while they're still sending the file, their page says so, though perhaps only once
+the browser has sent all of it.
+
 ## Imports
 
 browl follows the ontology's `owl:imports`, and their imports in turn, and serves the imported ontologies beside it:
@@ -168,6 +185,7 @@ The common reasons:
 | Stack overflow | The reasoner hit very deeply nested expressions. Try the other reasoner |
 | Disk space | The server's disk filled; ask the operator. If it failed in Store Triples or Pre-Cache, [stopping the current ontology](#stopping-the-current-ontology-during-a-load) during the load may make enough room |
 | An import the reasoner found but browl didn't | See [Imports](#imports) |
+| Cancelled by an admin | See [Cancelling a load](#cancelling-a-load). Upload again when ready |
 | Interrupted by restart, or by shutdown | The server restarted during the load. Upload again |
 
 ## Managing users
