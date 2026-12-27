@@ -322,6 +322,20 @@ class ServedLoad(LoadRecord):
         """Return what tells what's served from what was before: it changes with each load, and with a rebuild."""
         return self.generation, self.ready_at
 
+    @property
+    def job(self) -> "JobState":
+        """Return the state its job ended in, to show it by, whatever the latest job is.
+
+        With no stage's time, as in a load stored before they were recorded, it has only its start and end.
+        """
+        return JobState(
+            stage=JobStage.READY,
+            finished_at=self.ready_at,
+            stage_started_at=self.ready_at if self.stage_seconds else None,
+            served=self,
+            **_shared(self),
+        )
+
 
 @dataclass(frozen=True)
 class JobState(LoadRecord):

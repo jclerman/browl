@@ -14,6 +14,62 @@
   <button type="submit" class="button danger" id="cancel-{{ offer.kind }}">{{ offer.label }}</button>{# the id keeps its focus as polls replace it #}
 </form>
 {% endmacro %}
+{# Which load it is, when it started, and how long it took, or has run so far. #}
+{% macro load_times(job, elapsed, outcome="ready") -%}
+Load {{ job.generation }} · started {{ time_element(job.started_at, seconds=True) }}
+      · {% if job.running %}running for{% elif outcome != "ready" %}{{ outcome }} after{% else %}took{% endif %} {{ elapsed }}
+{%- endmacro %}
+{# A load's file, triples and imports. #}
+{% macro load_details(job) %}
+{% if job.upload_name is not none %}
+<p class="upload-file">
+  File <code>{{ job.upload_name }}</code>, {{ job.upload_syntax }}
+  {%- if job.upload_bytes is not none %},
+  <span title="{{ '{:,}'.format(job.upload_bytes) }} bytes">{{ job.upload_bytes | filesizeformat }}</span>
+  {%- if job.failed_stage == "uploading" %} received before {{ "it was cancelled" if job.cancelled else "the failure" }}
+  {%- elif job.running and job.stage == "uploading" %} received so far{% endif %}
+  {%- endif %}.
+</p>
+{% endif %}
+{% if job.triples is not none %}
+<p>{{ "{:,}".format(job.triples) }} triples loaded{% if job.imports %}, not counting imports{% endif %}.</p>
+{% endif %}
+{% if job.imports %}
+{% set dropped = job.dropped_imports %}
+{% if dropped %}
+<p class="failure" role="alert"><strong>{{ dropped | length }} of the ontology's {{ job.imports | length }} imports
+  couldn't be loaded</strong>, so the site leaves out what {{ "it declares" if dropped | length == 1 else "they declare" }}.</p>
+{% endif %}
+{# Closed unless an import couldn't be loaded. #}
+<details class="imports"{% if dropped %} open{% endif %}>
+  <summary>{{ job.imports | length }} import{{ "s" if job.imports | length != 1 else "" }}</summary>
+  <ul>
+    {% for result in job.imports %}
+    <li{% if result.dropped %} class="failure"{% endif %}><code>{{ result.iri }}</code>
+      {%- if result.imported_by is not none %} (imported by <code>{{ result.imported_by }}</code>){% endif %}:
+      {% if result.dropped %}not loaded: {{ result.reason }}
+      {%- elif result.triples is not none %}{{ "{:,}".format(result.triples) }} triples
+      {%- else %}fetched{% endif %}</li>
+    {% endfor %}
+  </ul>
+</details>
+{% endif %}
+{% endmacro %}
+{# The work in the background on the served load. #}
+{% macro after_publishing(heading) %}
+{% if background is not none or background_failed or background_cancelled %}
+<{{ heading }} class="background-title">After publishing</{{ heading }}>
+{% if background is not none %}{{ activity_panel(background, "background-1") }}{% endif %}
+{% if background_cancel is not none %}{{ cancel_form(background_cancel) }}{% endif %}
+{% if background_cancelled %}
+<p>The usage table's build was cancelled. It's built when browl next starts, or after the next load.</p>
+{% endif %}
+{% if background_failed %}
+<p class="failure">The usage table's build failed, so the Usage tab can't list usages; the app's log says why. It's
+  tried again when the app next starts.</p>
+{% endif %}
+{% endif %}
+{% endmacro %}
 <section id="job-status" class="job-status" aria-live="polite" data-waits-for="{{ 'load' if job.running else finishing or '' }}"
   {%- if uploads_wait or background is not none %} hx-get="{{ url_for('job_status').path }}
   {%- if not uploads_wait %}?{{ background_poll }}{% endif %}" hx-trigger="every {{ poll_s }}s" hx-swap="outerHTML"{% endif %}>
@@ -23,18 +79,11 @@
   {% set outcome = "running" if job.running else "cancelled" if job.cancelled else "failed" if job.failed_stage is not none else "ready" %}
   <p class="job-summary">
     <span class="pill pill-{{ outcome }}">{{ outcome | capitalize }}</span>
-    <span>Load {{ job.generation }} · started
-      {{ time_element(job.started_at, seconds=True) }}
-      · {% if job.running %}running for{% elif outcome != "ready" %}{{ outcome }} after{% else %}took{% endif %} {{ elapsed }}</span>
+    <span>{{ load_times(job, elapsed, outcome) }}</span>
   </p>
   {{ stepper(steps) }}
-  {# What the site serves, if it isn't this load. #}
   {% if job.site != "available" %}
-  <p class="served-load">The site serves no ontology{% if job.running %} until this load is ready{% endif %}.</p>
-  {% elif job.served.generation != job.generation %}
-  <p class="served-load">The site{{ " still" if job.failed_stage is not none }} serves load {{ job.served.generation }}
-    {%- if job.served.upload_name is not none %} (<code>{{ job.served.upload_name }}</code>){% endif %}
-    {%- if job.running %} until this load {{ "starts storing its triples" if job.stop_serving else "is ready" }}{% endif %}.</p>
+  <p>The site serves no ontology{% if job.running %} until this load is ready{% endif %}.</p>
   {% endif %}
   {% if finishing %}
   <p class="finishing">{{ finishing | capitalize }}…</p>
@@ -46,51 +95,21 @@
     {% for step in steps if step.state in ("failed", "cancelled") %}
     <p{% if step.state == "failed" %} class="failure"{% endif %}><strong>{{ step.label }}</strong>: {{ job.reason }}</p>
     {% endfor %}
-    {% if job.upload_name is not none %}
-    <p class="upload-file">
-      File <code>{{ job.upload_name }}</code>, {{ job.upload_syntax }}
-      {%- if job.upload_bytes is not none %},
-      <span title="{{ '{:,}'.format(job.upload_bytes) }} bytes">{{ job.upload_bytes | filesizeformat }}</span>
-      {%- if job.failed_stage == "uploading" %} received before {{ "it was cancelled" if job.cancelled else "the failure" }}
-      {%- elif job.running and job.stage == "uploading" %} received so far{% endif %}
-      {%- endif %}.
-    </p>
-    {% endif %}
-    {% if job.triples is not none %}
-    <p>{{ "{:,}".format(job.triples) }} triples loaded{% if job.imports %}, not counting imports{% endif %}.</p>
-    {% endif %}
-    {% if job.imports %}
-    {% set dropped = job.dropped_imports %}
-    {% if dropped %}
-    <p class="failure" role="alert"><strong>{{ dropped | length }} of the ontology's {{ job.imports | length }} imports
-      couldn't be loaded</strong>, so the site leaves out what {{ "it declares" if dropped | length == 1 else "they declare" }}.</p>
-    {% endif %}
-    {# Closed unless an import couldn't be loaded. #}
-    <details class="imports"{% if dropped %} open{% endif %}>
-      <summary>{{ job.imports | length }} import{{ "s" if job.imports | length != 1 else "" }}</summary>
-      <ul>
-        {% for result in job.imports %}
-        <li{% if result.dropped %} class="failure"{% endif %}><code>{{ result.iri }}</code>
-          {%- if result.imported_by is not none %} (imported by <code>{{ result.imported_by }}</code>){% endif %}:
-          {% if result.dropped %}not loaded: {{ result.reason }}
-          {%- elif result.triples is not none %}{{ "{:,}".format(result.triples) }} triples
-          {%- else %}fetched{% endif %}</li>
-        {% endfor %}
-      </ul>
-    </details>
-    {% endif %}
-    {% if background is not none or background_failed or background_cancelled %}
-    <h2 class="background-title">After publishing</h2>
-    {% if background is not none %}{{ activity_panel(background, "background-1") }}{% endif %}
-    {% if background_cancel is not none %}{{ cancel_form(background_cancel) }}{% endif %}
-    {% if background_cancelled %}
-    <p>The usage table's build was cancelled. It's built when browl next starts, or after the next load.</p>
-    {% endif %}
-    {% if background_failed %}
-    <p class="failure">The usage table's build failed, so the Usage tab can't list usages; the app's log says why. It's
-      tried again when the app next starts.</p>
-    {% endif %}
-    {% endif %}
+    {{ load_details(job) }}
+    {% if served is none %}{{ after_publishing("h2") }}{% endif %}
   </div>
+  {# The load the site serves, if it isn't this one. #}
+  {% if served is not none %}
+  <div class="served-load">
+    <h2 class="served-title">The site {% if job.running %}serves load {{ served.job.generation }} until load {{ job.generation }} {{ "starts storing its triples" if job.stop_serving else "is ready" }}
+      {%- else %}still serves load {{ served.job.generation }}{% endif %}</h2>
+    <p>{{ load_times(served.job, served.elapsed) }}</p>
+    {{ stepper(served.steps, "Stages of load " ~ served.job.generation, "served-step-tip") }}
+    <div class="step-details">
+      {{ load_details(served.job) }}
+      {{ after_publishing("h3") }}
+    </div>
+  </div>
+  {% endif %}
   {% endif %}
 </section>

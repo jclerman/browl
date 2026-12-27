@@ -1,8 +1,10 @@
 """Tests for how the admin status shows a load job's stages."""
 
+import re
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -13,6 +15,7 @@ from browl.jobs import JobState
 from browl.pages import templates
 from browl.precache.usage_table import Progress
 from tests.helpers import served_load
+from tests.test_pages import FakeTables
 
 NOW = datetime.now(UTC)
 
@@ -107,3 +110,105 @@ def test_rebuild_times() -> None:
     assert job_elapsed(rebuilding, later) == "2 min 53 s"  # 8 + 27 + 78, then 60 s of the rebuild
     rebuilt = replace(rebuilding.entering(JobStage.READY, later), finished_at=later)
     assert job_elapsed(rebuilt, later) == "2 min 53 s"
+
+
+def status_page(state: JobState, tables: FakeTables | None = None) -> str:
+    """Return the status fragment of a job state, with whitespace collapsed."""
+    context = status_context(state, tables)  # type: ignore[arg-type]  # a stand-in
+    url_for = lambda name: SimpleNamespace(path=f"/{name}")  # noqa: E731
+    return " ".join(templates.get_template("admin/_job_status.html").render(**context, url_for=url_for).split())
+
+
+STARTED = datetime(2026, 1, 1, tzinfo=UTC)
+SERVED = replace(
+    served_load(1),
+    ready_at=STARTED + timedelta(days=1),  # rebuilt since
+    reasoner=Reasoner.ELK,
+    upload_name="served.ttl",
+    upload_syntax="Turtle",
+    triples=1234,
+    stage_seconds={
+        JobStage.UPLOADING: 3.0,
+        JobStage.IMPORTS: 72.0,
+        JobStage.REASONING: 8.0,
+        JobStage.LOADING: 27.0,
+        JobStage.PRE_CACHING: 60.0,
+    },
+)
+"""A load that's served, which took 2 min 50 s."""
+SERVED_STEPS = 'aria-label="Stages of load 1"'
+
+
+@pytest.mark.parametrize(
+    ("ended", "heading"),
+    [
+        ({}, "The site serves load 1 until load 2 is ready"),
+        ({"stop_serving": True}, "The site serves load 1 until load 2 starts storing its triples"),
+        ({"failed_stage": JobStage.IMPORTS, "reason": "boom", "finished_at": NOW}, "The site still serves load 1"),
+        (
+            {"failed_stage": JobStage.IMPORTS, "reason": "cancelled by an admin", "finished_at": NOW},
+            "The site still serves load 1",
+        ),
+    ],
+    ids=["running", "running-stop-serving", "failed", "cancelled"],
+)
+def test_served_load_shown(ended: dict[str, Any], heading: str) -> None:
+    """Check that the status shows the served load's times, file and triples below the latest one's, if it's another."""
+    state = replace(JobState(2, JobStage.IMPORTS, NOW, stage_started_at=NOW, served=SERVED), **ended)
+    latest, served = status_page(state).split('<div class="served-load">')
+    assert 'aria-label="Load stages"' in latest and "served.ttl" not in latest
+    assert f"{heading}</h2>" in served
+    assert "Load 1 · started" in served and "· took 2 min 50 s</p>" in served
+    assert SERVED_STEPS in served
+    times = re.findall(r"took </span>([^<]+)</span>", served)
+    assert times == ["3 s", "1 min 12 s", "8 s", "27 s", "1 min"]
+    assert '<span class="step-note">ELK</span>' in served
+    assert "File <code>served.ttl</code>, Turtle" in served and "1,234 triples loaded" in served
+    ids = re.findall(r' id="([^"]+)"', latest + served)
+    assert len(ids) == len(set(ids))
+    assert set(re.findall(r'aria-describedby="([^"]+)"', latest + served)) <= set(ids)
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        SERVED.job,
+        JobState(1, JobStage.PRE_CACHING, NOW, served=replace(SERVED, usable=False)),
+        JobState(1, JobStage.PRE_CACHING, NOW, NOW, JobStage.PRE_CACHING, "boom", served=replace(SERVED, usable=False)),
+        JobState(2, JobStage.IMPORTS, NOW, served=replace(SERVED, usable=False)),
+        JobState(2, JobStage.IMPORTS, NOW),
+    ],
+    ids=["ready", "rebuild", "failed-rebuild", "not-usable", "none-served"],
+)
+def test_served_load_not_shown(state: JobState) -> None:
+    """Check that the status shows only the latest job if that's the load served, or the site serves none."""
+    page = status_page(state)
+    assert page.count('class="stepper"') == 1
+    assert "served-load" not in page
+
+
+def test_served_load_without_stage_times() -> None:
+    """Check that a served load stored before stage times were recorded shows the time from its start to its end."""
+    state = JobState(
+        2, JobStage.IMPORTS, NOW, served=replace(SERVED, stage_seconds={}, ready_at=STARTED + timedelta(0, 9))
+    )
+    assert "· took 9 s</p>" in status_page(state)
+
+
+@pytest.mark.parametrize(
+    ("tables", "text"),
+    [
+        (FakeTables(Progress(triples=200, scanned=50)), 'id="cancel-usage-table"'),
+        (FakeTables(failed=True), "The usage table's build failed"),
+        (FakeTables(cancelled=True), "The usage table's build was cancelled"),
+    ],
+    ids=["running", "failed", "cancelled"],
+)
+def test_background_build_with_served_load(tables: FakeTables, text: str) -> None:
+    """Check that the usage table's build is under the load it's of: the served one, if the latest is another."""
+    failed = JobState(2, JobStage.IMPORTS, NOW, NOW, JobStage.IMPORTS, "boom", served=SERVED)
+    latest, served = status_page(failed, tables).split('<div class="served-load">')
+    assert "After publishing" not in latest and text not in latest
+    assert "After publishing</h3>" in served and text in served
+    ready = status_page(SERVED.job, tables)
+    assert "After publishing</h2>" in ready and text in ready

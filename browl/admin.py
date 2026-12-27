@@ -104,7 +104,8 @@ def status_context(
     """Return what the status fragment (`admin/_job_status.html`) renders.
 
     That's the job, its progress, with the IRI a stage is working on (`progress_context`), the background work, and what
-    can be cancelled: the job, or once it's over with, the background work.
+    can be cancelled: the job, or once it's over with, the background work. And the load that's served, if it's another
+    than the job's (`served`): its job, and its progress.
 
     Args:
         job: The job state.
@@ -121,9 +122,13 @@ def status_context(
             background_cancel = None if finishing else usage_table_cancel_offer(job.ready_generation)
         background_failed = tables.failed(job.ready_generation)
         background_cancelled = tables.cancelled(job.ready_generation)
+    served = None
+    if job.site is SiteState.AVAILABLE and job.served is not None and job.served.generation != job.generation:
+        served = {"job": job.served.job, **progress_context(job.served.job)}
     return {
         "job": job,
         **progress_context(job, with_iri=True),
+        "served": served,
         "finishing": finishing,
         "uploads_wait": job.running or finishing is not None,
         "cancel": None if cancelling else job_cancel_offer(job),

@@ -1069,6 +1069,15 @@ code {
   cursor: pointer;
 }
 
+/* The load the site serves, below the latest one. */
+.served-load {
+  margin-top: var(--sp-6);
+}
+
+.served-title {
+  font-size: var(--text-md);
+}
+
 @media (max-width: 40rem) {
   .stepper {
     --step-gap: var(--sp-3);
@@ -1098,6 +1107,21 @@ code {
     left: 0;
     right: auto;
     transform: none;
+  }
+
+  /* The served load's stages are a plain list, so the page isn't twice as long. */
+  .served-load .stepper {
+    gap: 0;
+  }
+
+  .served-load .step {
+    padding: var(--hairline) 0;
+    border: 0;
+    background: none;
+  }
+
+  .served-load .step::after {
+    display: none;
   }
 }
 

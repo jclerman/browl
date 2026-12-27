@@ -17,18 +17,19 @@
 </div>
 {% endmacro %}
 
-{% macro stepper(steps) %}
+{% macro stepper(steps, label="Load stages", id="step-tip") %}
 {# Each stage's box says its state in words as well as colors and an icon; its tooltip says what the stage does,
-   shown on hover or keyboard focus. #}
-<ol class="stepper" aria-label="Load stages">
+   shown on hover or keyboard focus. A page's second stepper needs a label of its own, and an `id` to start its tooltips'
+   ids with. #}
+<ol class="stepper" aria-label="{{ label }}">
   {% for step in steps %}
-  <li class="step step-{{ step.state }}" tabindex="0" aria-describedby="step-tip-{{ step.stage }}"
+  <li class="step step-{{ step.state }}" tabindex="0" aria-describedby="{{ id }}-{{ step.stage }}"
     {%- if step.state in ("current", "failed", "cancelled") %} aria-current="step"{% endif %}>
     <span class="step-icon" aria-hidden="true"></span>
     <span class="step-label">{{ step.label }}</span>
     {% if step.note is not none %}<span class="step-note">{{ step.note }}</span>{% endif %}
     {% if step.time is not none %}<span class="step-time"><span class="visually-hidden">{{ "running for" if step.state == "current" else "took" }} </span>{{ step.time }}</span>{% endif %}
-    <span class="step-tip" id="step-tip-{{ step.stage }}" role="tooltip">{{ step.tooltip }}</span>
+    <span class="step-tip" id="{{ id }}-{{ step.stage }}" role="tooltip">{{ step.tooltip }}</span>
   </li>
   {% endfor %}
 </ol>

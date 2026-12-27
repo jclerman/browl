@@ -13036,6 +13036,43 @@ def open_failed_job(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypat
     expect(page.locator("#job-status .step-failed")).to_have_count(1)
 
 
+def open_job_with_served(
+    page: Page, serve: Callable[[FastAPI], OwnServer], ended: bool, viewport: ViewportSize
+) -> None:
+    """Open the admin status, signed in, with a load that runs or has failed, and the load served, whose build runs."""
+    server = serve_routing(serve)
+    sign_in(page, server)
+    jobs = server.app.state.jobs
+
+    async def fail(context: JobContext) -> None:
+        raise StageError("boom")
+
+    jobs.register(JobStage.LOADING, fail if ended else gate(asyncio.Event()))
+    server.call(jobs.start())
+    if ended:
+        server.call(jobs.wait())
+        server.app.state.usage_tables = FakeTables(Progress(triples=200, scanned=50))
+    page.set_viewport_size(viewport)
+    page.goto(f"{server.url}{STATUS}")
+    expect(page.get_by_role("list", name="Load stages")).to_have_count(1)
+    expect(page.get_by_role("list", name="Stages of load 1")).to_have_count(1)
+    expect(page.locator(".served-load .background-title")).to_have_count(1 if ended else 0)
+
+
+@scans("job failed, another load served")
+def open_failed_with_served(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the status of a failed load and the load served, whose usage table is being built."""
+    open_job_with_served(page, serve, True, WIDE)
+
+
+@scans("job running, another load served, on a phone")
+def open_running_with_served(
+    page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Open the status of a running load and the load served, whose stages are a plain list."""
+    open_job_with_served(page, serve, False, NARROW)
+
+
 @scans("job cancelled")
 def open_cancelled_job(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open the admin status, signed in, after a load that was cancelled; the page says why a second cancel wasn't."""

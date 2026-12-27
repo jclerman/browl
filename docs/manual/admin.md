@@ -116,9 +116,10 @@ failed ("Storing Failed").
 
 ![The Status page of a finished load: six stages, each done, with ELK as the reasoner](screenshots/admin-status.png)
 
-Meanwhile, the site goes on serving the current ontology, perhaps more slowly, and the status page says which load that
-is. Only a download in [another format](user.md#downloading-the-ontology) that hasn't been converted yet has to wait
-until the load ends. If there's no ontology to serve, as during the first load, or once the load has [taken it
+Meanwhile, the site goes on serving the current ontology, perhaps more slowly; the status page shows that load too,
+below the new one, with the time each of its stages took. Only a download in [another
+format](user.md#downloading-the-ontology) that hasn't been converted yet has to wait until the load ends. If there's no
+ontology to serve, as during the first load, or once the load has [taken it
 down](#stopping-the-current-ontology-during-a-load), every page shows a "loading" page with the load's progress, for
 visitors and search engines alike; the admin pages stay available. Small ontologies load in seconds, Uberon included,
 and NCBITaxon (3 million classes) several minutes. Reasoning can take much longer.
@@ -135,7 +136,7 @@ stage. No upload is needed.
 
 While a load runs, the status has a **Cancel load** button, on both the Status and Upload pages. It asks first, saying
 what the site will serve then. The load stops, usually at once, and what it made is deleted. The status then shows who
-cancelled it.
+cancelled it and, below, the load that's still served.
 
 - **The current ontology stays served**, unless you chose to [stop serving
   it](#stopping-the-current-ontology-during-a-load) and the load has reached **Store Triples**. It's deleted by then, so
@@ -165,9 +166,9 @@ The home page lists every import with its triple count, or why it was dropped.
 
 ## When a load fails
 
-The status page says which stage failed and why. The site goes on serving the ontology it served before, which the
-status page names, and browl deletes what the failed load made. Fix the problem and upload again, perhaps with another
-reasoner.
+The status page says which stage failed and why. The site goes on serving the ontology it served before, whose load the
+status page shows below the failed one, and browl deletes what the failed load made. Fix the problem and upload again,
+perhaps with another reasoner.
 
 The site shows "not available" only if there was no ontology before, or if the load had [taken it
 down](#stopping-the-current-ontology-during-a-load). It does until an upload succeeds: upload the new ontology again, or
