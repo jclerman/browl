@@ -475,6 +475,8 @@ def test_special_path_link(page: Page, server: LiveServer) -> None:
 STATUS = "/_browl/admin/status"
 UPLOAD = "/_browl/admin/upload"
 POLL_S = scaled(0.25)
+LOAD_PROGRESS = "/_browl/load-progress"
+"""What the "loading" page polls."""
 """How often the status polls in these tests, more often than the app's."""
 REFRESH_S = 1
 """How often the no-JS pages refresh in these tests: a meta refresh reads only whole seconds."""
@@ -488,9 +490,17 @@ def wait_for_swap(page: Page, element_id: str) -> None:
 
 
 def assert_polls_stopped(page: Page) -> None:
-    """Check that the page sends no request, a poll's included, for three of the tests' poll intervals."""
+    """Check that the page sends no poll for three of the tests' poll intervals.
+
+    Only polls count: a request for something else, such as the logo, may still be on its way in a page just loaded.
+    """
     polls: list[str] = []
-    page.on("request", lambda request: polls.append(request.url))
+
+    def record(request: Request) -> None:
+        if urllib.parse.urlsplit(request.url).path in {STATUS, LOAD_PROGRESS}:
+            polls.append(request.url)
+
+    page.on("request", record)
     page.wait_for_timeout(POLL_S * 3 * 1000)
     assert polls == []
 
