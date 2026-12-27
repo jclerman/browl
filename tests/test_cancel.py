@@ -7,6 +7,7 @@ import asyncio
 import functools
 import http.client
 import re
+import shutil
 import stat
 import sys
 import urllib.parse
@@ -104,8 +105,9 @@ class Deployment:
         monkeypatch.setenv("JAVA_HOME", str(java_home))
         self.tools = {"java": java_home / "bin" / "java"}
         self.tools |= {name: self.jena_home / "bin" / name for name in ("riot", "tdb2.tdbloader", "tdb2.tdbquery")}
-        for name in self.tools:
-            self.tool(name, "exit 0")
+        for path in self.tools.values():  # not scripts, whose first run macOS can hold up for seconds
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.symlink_to(shutil.which("true") or "")
         self.settings = {
             **AUTH_ON,
             "FUSEKI_BASE": str(self.fuseki_base),
@@ -125,7 +127,7 @@ class Deployment:
     def tool(self, name: str, script: str) -> None:
         """Make a tool a shell script."""
         path = self.tools[name]
-        path.parent.mkdir(parents=True, exist_ok=True)
+        path.unlink()
         path.write_text(f"#!/bin/sh\n{script}\n")
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
