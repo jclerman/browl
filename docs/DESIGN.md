@@ -4014,7 +4014,8 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
   Cancel is answered or upload is sent. If a load was still running, it goes once that load ends; if not, once a poll
   shows another load running.
 - **Pressing Cancel as a poll comes** (P-36): a click counts only if the button pressed is still there on release. So
-  while a control in the status is pressed, a poll's response isn't swapped in (`static/job-status.js`).
+  while a control in the status is pressed, a poll's response isn't swapped in (`static/job-status.js`). In Safari, its
+  text has to be the same node too, so the button beside Upload is changed only if its label is.
 - **The status while sending** (P-36): it shows the upload's job, so Cancel is offered as for the rest of the load. The
   script has it poll `admin/status` with `?uploading`, whose responses go on polling so and never redirect, so a poll
   that finds the job ended can't update the page and lose why the upload was refused. Until the job starts, once the

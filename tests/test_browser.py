@@ -1517,10 +1517,11 @@ def test_cancel_asks_right_after_poll(page: Page, status_server: OwnServer, path
         assert marked(page)
 
 
+@pytest.mark.parametrize("path", [STATUS, UPLOAD])
 @pytest.mark.parametrize("key", [False, True], ids=["mouse", "space"])
-def test_cancel_pressed_across_polls(page: Page, status_server: OwnServer, key: bool) -> None:
+def test_cancel_pressed_across_polls(page: Page, status_server: OwnServer, path: str, key: bool) -> None:
     """Check that a click on Cancel counts if polls are answered while the button is pressed, and that they resume."""
-    questions = open_cancellable(page, status_server, STATUS)
+    questions = open_cancellable(page, status_server, path)
     button = page.get_by_role("button", name="Cancel load")
     if key:
         button.focus()

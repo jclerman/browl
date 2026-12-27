@@ -54,7 +54,9 @@
     const button = document.getElementById("cancel-button");
     const offer = document.querySelector("#cancel-job button");
     if (offer) {
-      button.textContent = offer.textContent;
+      if (button.textContent !== offer.textContent) {
+        button.textContent = offer.textContent; // Safari loses a click if the text is replaced as it's pressed
+      }
     } else if (document.activeElement === button) {
       uploadButton().focus({ preventScroll: true }); // rather than lose the keyboard's place
     }
