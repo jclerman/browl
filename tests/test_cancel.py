@@ -540,7 +540,7 @@ def test_cancel_needs_admin(client: TestClient, app: FastAPI) -> None:
     start_job(client, app, JobStage.LOADING)
     fields, _ = offered(client)
     assert cancel(client, fields, **{"Sec-Fetch-Site": "cross-site"}).status_code == 403
-    assert cancel(client, {**fields, "kind": "x" * 2000}).status_code == 413
+    assert cancel(client, {**fields, "kind": "x" * 5000}).status_code == 413
     client.cookies.clear()
     assert cancel(client, fields).status_code == 401
     assert app.state.jobs.state.running and not app.state.jobs.cancelling

@@ -30,7 +30,7 @@ from browl.accounts import AccountStore, NotAllowedError, NotAUserError, OwnerIs
 from browl.auth import RoleNeededError, require_role, sign_in_required
 from browl.emails import canonical_email, parse_email
 from browl.enums import Role, TokenType
-from browl.pages import route_href, same_origin, templates
+from browl.pages import FORM_LIMITS, route_href, same_origin, templates
 from browl.settings import Settings
 from browl.token_labels import MAX_LABEL_CHARS, parse_label
 
@@ -47,9 +47,6 @@ LAST_USED_STEP = timedelta(minutes=1)
 
 MAX_TOKEN_ID = 2**63 - 1
 """The largest token number the revoke form takes: SQLite's largest integer, past which a lookup would fail."""
-
-MAX_FORM_BYTES = 4096
-"""The largest request body the API tokens page's forms accept: an address and a label, with room to spare."""
 
 bearer = HTTPBearer(
     auto_error=False,
@@ -593,12 +590,11 @@ router = APIRouter(
     prefix="/admin",
     dependencies=[Depends(require_role)],
     include_in_schema=False,
-    max_body_size=MAX_FORM_BYTES,
-    form_limits={"max_files": 0},
+    **FORM_LIMITS,
 )
 """The API tokens page's routes, the only pages that users who aren't admins may use too.
 
-So what only an admin may do here is checked in the store, with the write. Form bodies are capped, as on the users page.
+So what only an admin may do here is checked in the store, with the write.
 """
 
 

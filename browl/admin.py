@@ -24,7 +24,7 @@ from browl.job_view import (
     usage_table_cancel_offer,
 )
 from browl.jobs import JobCancelledError, JobFinishingError, JobRunner, JobRunningError, JobState, NotCancelledError
-from browl.pages import API_PATH, is_htmx, link_root, route_href, same_origin, templates
+from browl.pages import API_PATH, FORM_LIMITS, is_htmx, link_root, route_href, same_origin, templates
 from browl.routes import router_path
 from browl.swagger_ui import swagger_ui_html
 from browl.upload import FORMATS, StorageError, UploadError, receive_upload
@@ -41,10 +41,6 @@ BACKGROUND_POLL = "background"
 
 UPLOADING_POLL = "uploading"
 """The query parameter of the status fragment's polls while the upload page sends its form (`job_status`)."""
-
-MAX_FORM_BYTES = 1024
-"""The largest request body the Cancel form accepts, with room to spare: its body is parsed before `require_admin` runs,
-as `browl.users_page.router`'s are."""
 
 router = APIRouter(prefix="/admin", dependencies=[Depends(require_admin)])
 """The admin routes; every one needs an admin signed in."""
@@ -181,8 +177,7 @@ def _polling_page(request: Request) -> str:
     "/cancel",
     response_class=HTMLResponse,
     dependencies=[Depends(same_origin)],
-    max_body_size=MAX_FORM_BYTES,
-    form_limits={"max_files": 0},
+    **FORM_LIMITS,
 )
 async def cancel(
     request: Request,

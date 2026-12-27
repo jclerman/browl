@@ -16,7 +16,7 @@ from browl.api_tokens import TokenStore
 from browl.emails import canonical_email, parse_email
 from browl.enums import Role, TokenType
 from browl.jobs import STATE_DB, JobStore
-from browl.users_page import MAX_FORM_BYTES
+from browl.pages import FORM_LIMITS
 from tests.helpers import AUTH_ON, TestClient, make_app, sign_in_as
 
 USERS = "/_browl/admin/users"
@@ -482,7 +482,7 @@ def test_body_capped_before_sign_in(data_dir: Path, path: str) -> None:
     Someone not signed in, from another site, gets 413 for a body over the cap, with or without a Content-Length, and
     400 for a file part, rather than the server reading it all and then refusing them.
     """
-    big = b"email=" + b"x" * MAX_FORM_BYTES
+    big = b"email=" + b"x" * FORM_LIMITS["max_body_size"]
     form = {"Content-Type": "application/x-www-form-urlencoded", "Sec-Fetch-Site": "cross-site"}
     with TestClient(make_app(settings=AUTH_ON), follow_redirects=False) as client:
         assert client.post(path, content=big, headers=form).status_code == 413

@@ -3782,7 +3782,8 @@ The **users page** (P-23, P-72; `browl.users_page`, `admin/users`) delivers A-7 
   redirect, not htmx, so a refusal or error shows as a page like any other.
 - All are POSTs refused from another site's page (`Sec-Fetch-Site`), like the upload. FastAPI parses a form's body
   before the routes' dependencies run, so before the admin and cross-site checks; so the router caps it (FastAPI's
-  `max_body_size` and `form_limits`), whoever sends it.
+  `max_body_size` and `form_limits`), whoever sends it, as the API tokens page and Cancel do
+  (`browl.pages.FORM_LIMITS`).
 - The admin pages link to each other (Upload · Status · Users · API tokens) above their titles, for admins only; the
   navigation bar's Admin link goes to the upload page.
 

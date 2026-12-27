@@ -22,13 +22,10 @@ from browl.api_tokens import TokenStore
 from browl.auth import RoleNeededError, require_admin
 from browl.emails import canonical_email, parse_email
 from browl.enums import Role
-from browl.pages import route_href, same_origin, templates
+from browl.pages import FORM_LIMITS, route_href, same_origin, templates
 from browl.settings import Settings
 
 logger = logging.getLogger(__name__)
-
-MAX_FORM_BYTES = 4096
-"""The largest request body the users page's forms accept: one email address and a role, with room to spare."""
 
 ROLE_LABELS = {Role.USER: "User", Role.ADMIN: "Admin"}
 """What the page calls each role."""
@@ -36,14 +33,11 @@ ROLE_LABELS = {Role.USER: "User", Role.ADMIN: "Admin"}
 _WITH_ARTICLE = {Role.USER: "a user", Role.ADMIN: "an admin"}
 """Each role in a sentence."""
 
-# FastAPI parses a `Form()` body before the dependencies run, so before `require_admin` and `same_origin`; the caps
-# bound what anyone, signed in or not, can make it read: a body over `MAX_FORM_BYTES` gets 413, and a file part 400.
 router = APIRouter(
     prefix="/admin",
     dependencies=[Depends(require_admin)],
     include_in_schema=False,
-    max_body_size=MAX_FORM_BYTES,
-    form_limits={"max_files": 0},
+    **FORM_LIMITS,
 )
 """The users page's routes; every one needs an admin signed in."""
 
