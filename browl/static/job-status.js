@@ -39,6 +39,38 @@
     }
   });
 
+  // A press on a control in the status, such as Cancel, clicks it only if it's still there on release. So a poll's
+  // response that comes meanwhile isn't swapped in; the next poll's is. `:active` doesn't tell of a press of Space.
+  let spaced = null; // the element Space is being pressed on
+  document.addEventListener("keydown", (event) => {
+    spaced = event.key === " " ? event.target : null;
+  });
+  for (const end of ["keyup", "focusout"]) {
+    document.addEventListener(end, () => {
+      spaced = null;
+    });
+  }
+  // What's open or closed in the status, such as a help box or the imports, stays so as a poll or a Cancel replaces it.
+  let shown = new Map(); // whether each was open, by its id
+  document.addEventListener("htmx:beforeSwap", (event) => {
+    const { target, requestConfig, shouldSwap } = event.detail;
+    if (!shouldSwap || !target.matches(POLLED)) {
+      return;
+    }
+    const polled = requestConfig.elt === target;
+    if (polled && (target.contains(spaced) || target.querySelector(":is(button, summary):active"))) {
+      event.detail.shouldSwap = false;
+      return;
+    }
+    shown = new Map(Array.from(target.querySelectorAll("details[id]"), (each) => [each.id, each.open]));
+  });
+  document.addEventListener("htmx:afterSwap", () => {
+    for (const [id, open] of shown) {
+      document.getElementById(id)?.toggleAttribute("open", open);
+    }
+    shown = new Map();
+  });
+
   document.addEventListener("htmx:beforeRequest", (event) => {
     if (leaving && event.target.closest?.(POLLED)) {
       event.preventDefault();

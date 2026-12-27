@@ -9,11 +9,12 @@ import sqlite3
 import sys
 import threading
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import httpx2
 import pytest
@@ -74,6 +75,7 @@ from tests.helpers import (
     VERSION,
     VERSION_INFO,
     VERSION_IRI,
+    EndlessStatement,
     TestClient,
     algebra_nodes,
     answer,
@@ -91,6 +93,7 @@ from tests.helpers import (
     new_dataset,
     query_name,
     sent_query,
+    until,
     until_sync,
     values_of,
 )
@@ -319,6 +322,92 @@ async def test_stage_hook_query_fails(settings: Settings) -> None:
             await pre_caching_stage(job(settings, 5), http, hooks=[entities])
     assert derived_files(settings) == ["4.sqlite3"]
     assert is_current(settings, 4)
+
+
+@pytest.fixture
+def limits(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> list[asyncio.Timeout]:
+    """Return pre-caching's time limits, each once it's set, so a test can end one itself (`Timeout.reschedule`)."""
+    timeout = asyncio.timeout
+    limits = []
+
+    def recorded(delay: float | None) -> asyncio.Timeout:
+        limit = timeout(delay)
+        if delay == settings.pre_caching_timeout_s:
+            limits.append(limit)
+        return limit
+
+    monkeypatch.setattr(asyncio, "timeout", recorded)
+    return limits
+
+
+@pytest.mark.parametrize("run", [pre_caching_stage, rebuild])
+@pytest.mark.parametrize("how", ["canceled", "time limit"])
+async def test_stage_stopped_during_statement(
+    settings: Settings, limits: list[asyncio.Timeout], how: str, run: Callable[..., Coroutine[Any, Any, None]]
+) -> None:
+    """Check that a cancel, or the time limit, interrupts pre-caching's statement, and leaves no file (P-36).
+
+    So it is for a load and for a rebuild.
+    """
+    make_previous(settings, 1)
+    with EndlessStatement() as statement:
+
+        @hook()
+        async def slow(context: PreCacheContext) -> None:
+            await context.db.run(statement.run)
+
+        async with fuseki() as http:
+            task = asyncio.create_task(run(job(settings, 2), http, hooks=[slow]))
+            await until(statement.running.is_set, "the statement to run")
+            assert "2.sqlite3.tmp" in derived_files(settings)
+            if how == "canceled":
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            else:
+                [limit] = limits
+                limit.reschedule(asyncio.get_running_loop().time())
+                reason = r"^time limit: pre-caching took longer than PRE_CACHING_TIMEOUT_S \(3600 s\)$"
+                with pytest.raises(StageError, match=reason):
+                    await task
+    assert derived_files(settings) == ["1.sqlite3"]
+
+
+async def test_stage_cancelled_during_last_indexes(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a cancel interrupts the last indexes too, those no hook creates, once the hooks have run (P-36)."""
+    monkeypatch.setattr(derived, "INDEXES", {"slow": (f"CREATE TABLE slow AS {EndlessStatement.sql}",)})
+    with EndlessStatement() as statement:
+
+        @hook()
+        async def watch(context: PreCacheContext) -> None:
+            await context.db.run(statement.watch)
+
+        async with fuseki() as http:
+            task = asyncio.create_task(pre_caching_stage(job(settings, 2), http, hooks=[watch]))
+            await until(statement.running.is_set, "the statement to run")
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+    assert derived_files(settings) == []
+
+
+async def test_rebuild_time_limit_without_wait(
+    settings: Settings, limits: list[asyncio.Timeout], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Check that a rebuild's wait for Fuseki, which has a limit of its own, doesn't count in pre-caching's (P-36)."""
+    monkeypatch.setattr(browl.precache.stage, "FUSEKI_RETRY_S", (0, 0))
+    set_at_ping = []
+
+    async def handle(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/$/ping":
+            set_at_ping.append(len(limits))
+            return httpx2.Response(503 if len(set_at_ping) == 1 else 200)
+        return httpx2.Response(200, headers={"Content-Type": TSV}, content=answer(sent_query(request)[0]))
+
+    async with httpx2.AsyncClient(base_url="http://fuseki:3030", transport=httpx2.MockTransport(handle)) as http:
+        await rebuild(job(settings, 2), http, hooks=[])
+    assert (set_at_ping, len(limits)) == ([0, 0], 1)
+    assert derived_files(settings) == ["2.sqlite3"]
 
 
 @pytest.mark.parametrize(

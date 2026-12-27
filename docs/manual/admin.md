@@ -9,6 +9,7 @@ menu).
 - [Signing in](#signing-in)
 - [Uploading an ontology](#uploading-an-ontology)
 - [Following a load](#following-a-load)
+- [Canceling a load](#canceling-a-load)
 - [Imports](#imports)
 - [When a load fails](#when-a-load-fails)
 - [Managing users](#managing-users)
@@ -69,8 +70,7 @@ While a load runs, the page says "Load in progress" by its heading. You can choo
 meanwhile, but not start it: the Upload button is dimmed, and says why if you click it. (With JavaScript turned off, the
 whole form is disabled.) That goes on for a little after the load ends, usually a few seconds and at most about half
 a minute, while browl deletes what's no longer needed: the page says "Removing the previous ontology…", and the button
-works once that's done. The new ontology is already served meanwhile. There's no
-way yet to cancel a load once it has started.
+works once that's done. The new ontology is already served meanwhile.
 
 ![The Upload page: a reasoner chosen (ELK), the option to stop serving the current ontology left unticked, a file chosen, the Upload button, and the last load's status below](screenshots/admin-upload.png)
 
@@ -116,20 +116,39 @@ failed ("Storing Failed").
 
 ![The Status page of a finished load: six stages, each done, with ELK as the reasoner](screenshots/admin-status.png)
 
-Meanwhile, the site goes on serving the current ontology, perhaps more slowly, and the status page says which load that
-is. Only a download in [another format](user.md#downloading-the-ontology) that hasn't been converted yet has to wait
-until the load ends. If there's no ontology to serve, as during the first load, or once the load has [taken it
+Meanwhile, the site goes on serving the current ontology, perhaps more slowly; the status page shows that load too,
+below the new one, with the time each of its stages took. Only a download in [another
+format](user.md#downloading-the-ontology) that hasn't been converted yet has to wait until the load ends. If there's no
+ontology to serve, as during the first load, or once the load has [taken it
 down](#stopping-the-current-ontology-during-a-load), every page shows a "loading" page with the load's progress, for
 visitors and search engines alike; the admin pages stay available. Small ontologies load in seconds, Uberon included,
 and NCBITaxon (3 million classes) several minutes. Reasoning can take much longer.
 
-After a load, browl keeps working in the background on the table behind each entity's **Usage** tab; the status
-page's **After publishing** panel shows its progress. Until it's done, the Usage tabs of the most heavily used entities
-say "Preparing…"; everything else works.
+After a load, browl keeps working in the background on the usage table, which counts and lists what uses each entity;
+the status page's **After publishing** panel shows its progress. Until it's done, the property trees show no usage
+counts, and the **Usage** tabs of the most used entities say "Preparing…"; everything else works.
 
 The site shows "loading" too when the operator has upgraded browl or changed a setting that changes how pages are built:
 browl then rebuilds its derived data from the ontology already loaded, which the status page shows as a **Pre-Cache**
 stage. No upload is needed.
+
+## Canceling a load
+
+While a load runs, there's a **Cancel load** button beside **Upload** on the Upload page, and on the Status page. It
+asks first, saying what the site will serve then. The load stops, usually at once, and what it made is deleted. The
+status then shows who canceled it and, below, the load that's still served.
+
+- **The current ontology stays served**, unless you chose to [stop serving
+  it](#stopping-the-current-ontology-during-a-load) and the load has reached **Store Triples**. It's deleted by then, so
+  the site is "not available" until a new upload is loaded.
+- **A rebuild** after an upgrade or a changed setting has **Cancel rebuild**. The site is then "not available" until the
+  operator restarts browl, which tries again, or until a new upload is loaded.
+- **After a load**, **Cancel usage table** stops the work on the usage table; the **?** beside it says what that costs.
+  The site stays up, but until browl restarts or a new ontology is loaded, the property trees have no usage counts, and
+  the most used entities' **Usage** tabs say that the usages can't be shown just now.
+
+You can cancel while the file is still being sent, too: the browser stops sending it, and the file stays chosen in the
+form. If someone else cancels it, your page says who.
 
 ## Imports
 
@@ -148,9 +167,9 @@ The home page lists every import with its triple count, or why it was dropped.
 
 ## When a load fails
 
-The status page says which stage failed and why. The site goes on serving the ontology it served before, which the
-status page names, and browl deletes what the failed load made. Fix the problem and upload again, perhaps with another
-reasoner.
+The status page says which stage failed and why. The site goes on serving the ontology it served before, whose load the
+status page shows below the failed one, and browl deletes what the failed load made. Fix the problem and upload again,
+perhaps with another reasoner.
 
 The site shows "not available" only if there was no ontology before, or if the load had [taken it
 down](#stopping-the-current-ontology-during-a-load). It does until an upload succeeds: upload the new ontology again, or
@@ -163,11 +182,12 @@ The common reasons:
 | Parse error | The file isn't valid in its syntax; the message quotes the parser. Check it with ROBOT or Protégé |
 | Inconsistent ontology | The reasoner found the ontology inconsistent. Fix it, or upload without a reasoner |
 | Unsatisfiable classes | The reasoner found classes that can have no members; the message lists them. Fix them, or upload without a reasoner |
-| Time limit | The reasoner ran past the operator's time limit. Try ELK, or ask the operator to raise `REASONER_TIMEOUT_S` |
+| Time limit | The stage ran past the operator's time limit. For reasoning, try ELK, or ask the operator to raise `REASONER_TIMEOUT_S`; for Pre-Cache, `PRE_CACHING_TIMEOUT_S` |
 | Memory limit, or killed | The reasoner ran out of memory. Try ELK, or ask the operator to raise `REASONER_MAX_HEAP` |
 | Stack overflow | The reasoner hit very deeply nested expressions. Try the other reasoner |
 | Disk space | The server's disk filled; ask the operator. If it failed in Store Triples or Pre-Cache, [stopping the current ontology](#stopping-the-current-ontology-during-a-load) during the load may make enough room |
 | An import the reasoner found but browl didn't | See [Imports](#imports) |
+| Canceled by an admin | See [Canceling a load](#canceling-a-load). Upload again when ready |
 | Interrupted by restart, or by shutdown | The server restarted during the load. Upload again |
 
 ## Managing users

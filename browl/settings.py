@@ -86,6 +86,7 @@ class Settings(BaseSettings):
         conversion_timeout_s: Time limit in seconds for Jena's `riot` to convert a download to another RDF format
             (`browl.download._convert`).
         conversion_max_heap: `riot`'s heap limit for such a conversion (DESIGN.md §2.4, Downloads, Formats).
+        pre_caching_timeout_s: Time limit in seconds for pre-caching, a load's or a rebuild's.
         materialize_properties: Object property IRIs, or CURIEs with ROBOT's default prefixes, whose inferred
             `SubClassOf(C, P some D)` axioms reasoning adds.
         render_workers: How many render workers render pages' axioms, each a process with its own JVM (P-35,
@@ -133,6 +134,7 @@ class Settings(BaseSettings):
     reasoner_max_heap: str = "8g"
     conversion_timeout_s: int = Field(default=600, gt=0)
     conversion_max_heap: str = "6g"
+    pre_caching_timeout_s: int = Field(default=3600, gt=0)
     materialize_properties: list[CurieOrIRI] = []
     render_workers: int = Field(default=3, gt=0)
     render_wait_s: float = Field(default=1.0, gt=0, allow_inf_nan=False)

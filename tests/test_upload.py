@@ -43,7 +43,7 @@ from browl.upload import (
     sniff_syntax,
     upload_path,
 )
-from tests.helpers import TestClient, make_app, make_settings, static_href, until
+from tests.helpers import TestClient, endless, make_app, make_settings, static_href, until
 
 UPLOAD = routes.route_path("upload")
 UPLOAD_WAIT = "A load is running; you can upload once it ends. You can leave this page meanwhile."
@@ -92,11 +92,7 @@ def loading(app: FastAPI) -> threading.Event:
     """Register a loading stage that never ends; return an event set once it has started."""
     started = threading.Event()
 
-    async def forever(context: JobContext) -> None:
-        started.set()
-        await asyncio.Event().wait()
-
-    app.state.jobs.register(JobStage.LOADING, forever)
+    app.state.jobs.register(JobStage.LOADING, endless(started))
     return started
 
 

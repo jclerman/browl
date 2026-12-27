@@ -42,6 +42,7 @@ from tests.helpers import (
     TestClient,
     derived_stage,
     empty_fuseki,
+    endless,
     make_app,
     served_load,
     until,
@@ -298,7 +299,7 @@ def test_failed_load(client: TestClient, data_dir: Path, disk: DiskFuseki, stage
     left = {} if down else {1: EVERYTHING}
     assert on_disk(data_dir, disk) == left
     assert list((data_dir / "uploads" / OUTBOX_DIR).iterdir()) == []
-    line = "The site serves no ontology." if down else "The site still serves load 1 (<code>o.ttl</code>)."
+    line = "The site serves no ontology." if down else "The site still serves load 1</h2>"
     assert line in status(client)
     assert client.get(PAGE).status_code == (503 if down else 200)
     with TestClient(loading_app(disk)) as restarted:
@@ -353,7 +354,7 @@ def test_stop_serving(client: TestClient, data_dir: Path, disk: DiskFuseki) -> N
     for stage in (JobStage.IMPORTS, JobStage.REASONING):
         files, code, text = seen[stage]
         assert (files, code) == ({1: EVERYTHING, 2: {"uploads"}}, 200)
-        assert "The site serves load 1 (<code>o.ttl</code>) until this load starts storing its triples." in text
+        assert "The site serves load 1 until load 2 starts storing its triples</h2>" in text
     for stage, own in ((JobStage.LOADING, {"uploads"}), (JobStage.PRE_CACHING, {"uploads", "stores"})):
         files, code, text = seen[stage]
         assert (files, code) == ({2: own}, 503)
@@ -405,11 +406,7 @@ def test_shutdown_during_load(data_dir: Path, disk: DiskFuseki, stage: JobStage)
         load(client)
         reached = threading.Event()
 
-        async def hang(context: JobContext) -> None:
-            reached.set()
-            await asyncio.Event().wait()
-
-        client.app.state.jobs.register(stage, hang)
+        client.app.state.jobs.register(stage, endless(reached))
         client.post(UPLOAD, data={"reasoner": "none"}, files={"ontology": ("o.ttl", TURTLE)})
         assert reached.wait(WAIT_S)
         make_files(data_dir, disk, 2, {"derived"})
@@ -430,7 +427,7 @@ def test_status_while_loading(client: TestClient) -> None:
         texts.append(await asyncio.to_thread(status, client))
 
     load(client, {JobStage.IMPORTS: look})
-    assert "The site serves load 1 (<code>o.ttl</code>) until this load is ready." in texts[0]
+    assert "The site serves load 1 until load 2 is ready</h2>" in texts[0]
     assert "The site serves" not in status(client)
 
 
@@ -758,11 +755,7 @@ def test_usage_table_build(
     disk: DiskFuseki, data_dir: Path, monkeypatch: pytest.MonkeyPatch, stop_serving: bool
 ) -> None:
     """Check that the served load's usage table goes on building during a load, unless the load is taken down."""
-
-    async def endless(*args: object) -> None:
-        await asyncio.Event().wait()
-
-    monkeypatch.setattr(browl.usage_tables, "fill_usage_table", endless)
+    monkeypatch.setattr(browl.usage_tables, "fill_usage_table", endless())
     app = make_app(disk.transport, usage_tables=True, settings={"FUSEKI_BASE": str(disk.databases.parent)})
     app.state.stand_ins = {JobStage.PRE_CACHING: derived_stage()}
     with TestClient(app) as client:

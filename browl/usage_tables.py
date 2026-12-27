@@ -26,7 +26,7 @@ from browl.database_file import DatabaseFile
 from browl.durable import replace_durably
 from browl.enums import EntityType
 from browl.fuseki import FusekiClient
-from browl.jobs import JobLock
+from browl.jobs import JobLock, NotCancelledError
 from browl.loading import dataset_name
 from browl.precache.keys import usage_table_key
 from browl.precache.stage import on_thread
@@ -55,6 +55,10 @@ SCRATCH_CACHE_KIB = 64 * 1024
 
 BUILD_THREADS = 4
 """How many helper threads SQLite may use to sort, as the derived database's build does."""
+
+type _Ended = Literal["ready", "failed", "canceled", "unreadable"]
+"""What became of a generation's table, once its build has ended: `failed` is the build's failure, `canceled` is an
+admin's choice (`UsageTables.cancel_build`), and `unreadable` a ready table's that then couldn't be read."""
 
 _SUFFIX = ".sqlite3"
 _TEMP_SUFFIX = ".tmp"
@@ -85,8 +89,8 @@ class TableStuckError(Exception):
 
 type TableState = Literal["ready", "preparing", "failed"]
 """Whether a generation's usage table is ready, as this process knows it (`UsageTables.state`): `preparing` if it isn't
-known to be, as it's being built, or about to be, or another process has built it; `failed` if its build failed, or if
-it was ready but then couldn't be read.
+known to be, as it's being built, or about to be, or another process has built it; `failed` if its build failed or was
+canceled, or if it was ready but then couldn't be read.
 
 Not an enum, which would be in `browl.enums`, as other modules use it: a change there makes every derived database out
 of date."""
@@ -301,8 +305,7 @@ class UsageTables:
         self.key = usage_table_key(derived_keys)
         self._sparql = sparql
         self._build: _Build | None = None
-        # What became of each generation's table, once its build has ended; `failed` is the build's failure
-        self._ended: dict[int, Literal["ready", "failed", "unreadable"]] = {}
+        self._ended: dict[int, _Ended] = {}
         self._late: dict[asyncio.Task[Any], int] = {}  # the reads still running past their time, and their generations
         self._starting = asyncio.Lock()  # so a start or cancel sees no other's half done
         self._closing = False
@@ -335,6 +338,31 @@ class UsageTables:
         """Cancel the running build, if any, and wait for it to end."""
         async with self._starting:
             await self._cancel()
+
+    async def cancel_build(self, generation: int) -> bool:
+        """Cancel a generation's build for an admin, and wait for it to end.
+
+        Until browl restarts or a new ontology is loaded, pages then show what they do after a build that failed.
+
+        Returns:
+            Whether this canceled it; if not, another admin had.
+
+        Raises:
+            NotCancelledError: It had ended, or ended first.
+        """
+        ended = "The build had already ended, so nothing was canceled."
+        async with self._starting:
+            if self.cancelled(generation):
+                return False
+            if not self.building(generation):
+                raise NotCancelledError(ended)
+            self._ended[generation] = "canceled"  # first, in case this is itself canceled
+            await self._cancel()
+            if await to_thread_shielded(is_current, self.data_dir, generation, self.key):  # it was in place already
+                await self._set_ready(generation)
+            if not self.cancelled(generation):
+                raise NotCancelledError(ended)
+            return True
 
     async def _cancel(self) -> None:
         build, self._build = self._build, None
@@ -382,6 +410,10 @@ class UsageTables:
     def failed(self, generation: int) -> bool:
         """Return whether a generation's build failed in this process, not whether its table became unreadable."""
         return self._ended.get(generation) == "failed"
+
+    def cancelled(self, generation: int) -> bool:
+        """Return whether an admin canceled a generation's build in this process (`cancel_build`)."""
+        return self._ended.get(generation) == "canceled"
 
     def state(self, generation: int) -> TableState:
         """Return whether a generation's table is ready, as this process knows it, without reading the file."""
@@ -433,20 +465,19 @@ class UsageTables:
 
         It's logged once, not for each read, until `set_readable`.
         """
-        ended = self._ended.get(generation)
-        if ended in ("failed", "unreadable"):
+        if self.state(generation) == "failed":
             return
         logger.warning("The usage table of generation %d can't be read", generation, exc_info=error)
-        if ended == "ready":  # else a build may be about to replace it
+        if self.state(generation) == "ready":  # else a build may be about to replace it
             self._ended[generation] = "unreadable"
 
     async def set_readable(self, generation: int) -> None:
-        """Record that a generation's table was read, so it's ready, if it couldn't be before, or its build failed.
+        """Record that a generation's table was read, so it's ready, though its `state` was `failed`.
 
         E.g. the disk's fault has passed, or another process has built it.
         """
         ended = self._ended.get(generation)
-        if ended in ("failed", "unreadable"):
+        if self.state(generation) == "failed":
             await to_thread_shielded(self._warm_up, generation)
             if self._ended.get(generation) == ended:  # not being built again meanwhile
                 self._ended[generation] = "ready"
@@ -533,7 +564,7 @@ class UsageTables:
                 start = time.perf_counter()
                 logger.info("Building the usage table of generation %d", generation)
                 manager = build_file(self.data_dir, generation, self.key)
-                async with on_thread(manager, "usage-table", interrupt=True) as db:
+                async with on_thread(manager, "usage-table") as db:
                     await fill_usage_table(self._sparql, dataset_name(generation), default_graphs, db, progress)
                 await self._set_ready(generation)
                 logger.info("Built the usage table of generation %d in %.0f s", generation, time.perf_counter() - start)

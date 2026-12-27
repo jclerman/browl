@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from time import monotonic
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, TypedDict
 
 import idna.core
 import jinja2
@@ -38,6 +38,28 @@ from browl.tabs import with_query
 from browl.urls import FALLBACK_PATH
 
 logger = logging.getLogger(__name__)
+
+
+class _FormParts(TypedDict, total=False):
+    """The parts allowed in a form, with the types of FastAPI's own `_FormLimits`, which is private."""
+
+    max_fields: int
+    max_files: int
+    max_part_size: int
+
+
+class FormLimits(TypedDict):
+    """FastAPI's limits on a request's body, as a router or a route takes them (`FORM_LIMITS`)."""
+
+    max_body_size: int
+    form_limits: _FormParts
+
+
+FORM_LIMITS = FormLimits(max_body_size=4096, form_limits={"max_files": 0})
+"""The limits of the admin pages' small forms, with room to spare: a larger body gets 413, and a file part 400.
+
+FastAPI parses a `Form()` body before the dependencies run, so before `require_admin` and `same_origin`; the limits
+bound what anyone, signed in or not, can make it read."""
 
 
 class TreePage(NamedTuple):

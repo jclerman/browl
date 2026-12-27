@@ -39,6 +39,7 @@ from tests.helpers import (
     TEST_URL,
     TestClient,
     derived_stage,
+    endless,
     make_app,
     session_cookie,
     static_href,
@@ -110,11 +111,7 @@ def start_job(client: TestClient, app: FastAPI) -> None:
     """Start a load job, and return once it's in its loading stage, where it stays until the app shuts down."""
     loading = threading.Event()
 
-    async def forever(context: JobContext) -> None:
-        loading.set()
-        await asyncio.Event().wait()
-
-    app.state.jobs.register(JobStage.LOADING, forever)
+    app.state.jobs.register(JobStage.LOADING, endless(loading))
     client.call(app.state.jobs.start)
     assert loading.wait(timeout=5)
 
@@ -521,7 +518,7 @@ def test_status_running(client: TestClient, app: FastAPI) -> None:
     shown = f"{started:%Y-%m-%d %H:%M:%S} UTC"
     assert f'Load 1 · started <time datetime="{started.isoformat()}" data-time="seconds">{shown}</time>' in html
     assert "· running for " in html
-    assert 'hx-get="/_browl/admin/status" hx-trigger="every 2s" hx-swap="outerHTML"' in html
+    assert 'hx-get="/_browl/admin/status" hx-trigger="every 2s" hx-swap="outerHTML settle:0ms"' in html
     assert steps(html) == [
         ("done", "", "Uploaded"),
         ("done", "", "Ontology Read"),
@@ -608,16 +605,19 @@ def test_status_running_no_detail(client: TestClient, app: FastAPI) -> None:
 
 
 class FakeTables:
-    """Usage tables whose build of the ready generation's table is running with some progress, or failed."""
+    """Usage tables whose build of the ready generation's table is running with some progress, failed or canceled."""
 
-    def __init__(self, progress: Progress | None = None, failed: bool = False) -> None:  # noqa: D107
-        self._progress, self._failed = progress, failed
+    def __init__(self, progress: Progress | None = None, failed: bool = False, cancelled: bool = False) -> None:  # noqa: D107
+        self._progress, self._failed, self._cancelled = progress, failed, cancelled
 
     def progress(self, generation: int) -> Progress | None:  # noqa: D102
         return self._progress
 
     def failed(self, generation: int) -> bool:  # noqa: D102
         return self._failed
+
+    def cancelled(self, generation: int) -> bool:  # noqa: D102
+        return self._cancelled
 
 
 def test_status_background_build(client: TestClient, app: FastAPI) -> None:
@@ -630,7 +630,7 @@ def test_status_background_build(client: TestClient, app: FastAPI) -> None:
     response = client.get(f"{STATUS}?background", headers=HTMX)
     assert "HX-Redirect" not in response.headers
     html = " ".join(response.text.split())
-    assert f'hx-get="{STATUS}?background" hx-trigger="every 2s" hx-swap="outerHTML"' in html
+    assert f'hx-get="{STATUS}?background" hx-trigger="every 2s" hx-swap="outerHTML settle:0ms"' in html
     assert '<h2 class="background-title">After publishing</h2>' in html
     assert '<strong id="background-1">Building the usage table</strong> · running for 0 s</p>' in html
     assert '<p class="step-detail"><span>Step 2 of 3: Scanned 50 of 200 triples (25%)</span></p>' in html
@@ -640,6 +640,24 @@ def test_status_background_build(client: TestClient, app: FastAPI) -> None:
     html = fragment(client)
     assert "hx-trigger" not in html
     assert "After publishing" not in html
+
+
+def test_status_while_uploading(client: TestClient, app: FastAPI) -> None:
+    """Check that the upload page's polls while it sends its form go on, without a redirect, whatever the job does."""
+    upload = f"{STATUS}?uploading"
+    polls = f'hx-get="{upload}" hx-trigger="every 2s"'
+    states = [client.get(upload, headers=HTMX)]
+    assert "No ontology has been loaded yet." in states[0].text
+    run_job(client, app)
+    states.append(client.get(upload, headers=HTMX))
+    start_job(client, app)
+    states.append(client.get(upload, headers=HTMX))
+    assert 'cancel?uploading"' in states[-1].text
+    for response in states:
+        assert "HX-Redirect" not in response.headers
+        assert polls in " ".join(response.text.split())
+        assert "data-refused" not in response.text
+    assert "?uploading" not in client.get(upload).text.partition('id="job-status"')[2]  # a page, not a poll
 
 
 def test_status_background_build_failed(client: TestClient, app: FastAPI) -> None:

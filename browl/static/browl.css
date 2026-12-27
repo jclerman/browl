@@ -864,13 +864,15 @@ code {
   color: var(--done-fg);
 }
 
+/* A skipped stage's line is done only once the stage before it is: the load may not have got that far. */
 .step-done:not(:last-child)::after,
-.step-skipped:not(:last-child)::after {
+.step-done + .step-skipped:not(:last-child)::after {
   background: var(--done-fg);
 }
 
 .step-current,
-.step-failed {
+.step-failed,
+.step-canceled {
   border-width: 2px;
 }
 
@@ -886,6 +888,13 @@ code {
   color: var(--failed-fg);
 }
 
+/* An admin's choice, not an error. */
+.pill-canceled,
+.step-canceled {
+  background: var(--bar-bg);
+  color: var(--fg);
+}
+
 .step-skipped {
   border-style: dashed;
 }
@@ -895,7 +904,8 @@ code {
 }
 
 .step-current .step-label,
-.step-failed .step-label {
+.step-failed .step-label,
+.step-canceled .step-label {
   font-weight: 700;
 }
 
@@ -928,7 +938,8 @@ code {
   content: "✓";
 }
 
-.step-failed .step-icon::before {
+.step-failed .step-icon::before,
+.step-canceled .step-icon::before {
   content: "✕";
 }
 
@@ -1059,6 +1070,15 @@ code {
   cursor: pointer;
 }
 
+/* The load the site serves, below the latest one. */
+.served-load {
+  margin-top: var(--sp-6);
+}
+
+.served-title {
+  font-size: var(--text-md);
+}
+
 @media (max-width: 40rem) {
   .stepper {
     --step-gap: var(--sp-3);
@@ -1088,6 +1108,21 @@ code {
     left: 0;
     right: auto;
     transform: none;
+  }
+
+  /* The served load's stages are a plain list, so the page isn't twice as long. */
+  .served-load .stepper {
+    gap: 0;
+  }
+
+  .served-load .step {
+    padding: var(--hairline) 0;
+    border: 0;
+    background: none;
+  }
+
+  .served-load .step::after {
+    display: none;
   }
 }
 
@@ -1194,6 +1229,29 @@ code {
   display: block;
   max-width: 100%; /* its button and "No file chosen" fit a phone at a raised font size */
   margin-top: var(--sp-1);
+}
+
+/* Upload and Cancel, and why nothing was canceled, beside them if there's room. */
+.upload-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  margin: var(--sp-4) 0;
+}
+
+.upload-actions p {
+  margin: 0;
+}
+
+/* Cancel's place is kept for it, so that nothing moves, though it goes under Upload on a phone with a large font. */
+.upload-actions .button[hidden] {
+  display: inline-flex;
+  visibility: hidden;
+}
+
+.upload ~ .job-status #cancel-job {
+  display: none; /* its button is beside Upload */
 }
 
 .upload-progress {
@@ -1673,6 +1731,15 @@ a.pager-arrow:focus-visible,
   display: inline-block;
   margin-inline-start: calc(-1 * var(--sp-5));
   vertical-align: top;
+}
+
+/* After a button, which has no line of its own to keep room in. */
+.with-help > .cancel {
+  display: inline-block;
+}
+
+.with-help > .cancel + .help {
+  margin-inline-start: var(--sp-1);
 }
 
 /* Larger than the "?", as a touch target, but no taller than the line, so it doesn't push lines apart. */

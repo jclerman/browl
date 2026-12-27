@@ -6903,7 +6903,7 @@
     },
     "/_browl/api/v1/entity/usage": {
       "get": {
-        "description": "Return a page of an entity's Usage tab: the axioms of other entities that mention it, by subject.\n\nA page holds `page_size` subjects, by name, those with no single subject as one, each with how many usages it has\nand the axioms of its first `PAGE_USAGES`; `more` says if it has others, which `entity/usage/subject` gives. An\nentity with very many usages may wait for the usage table's build after a load: 503, with `Retry-After`.",
+        "description": "Return a page of an entity's Usage tab: the axioms of other entities that mention it, by subject.\n\nA page holds `page_size` subjects, by name, those with no single subject as one, each with how many usages it has\nand the axioms of its first `PAGE_USAGES`; `more` says if it has others, which `entity/usage/subject` gives. An\nentity with very many usages may wait for the usage table's build after a load: 503, with `Retry-After`. If there's\nno table to wait for, they can't be listed: 500.",
         "operationId": "entity_usage__browl_api_v1_entity_usage_get",
         "parameters": [
           {

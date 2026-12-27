@@ -127,7 +127,16 @@ class Work(StrEnum):
     JOB = "running a load"
     REMOVING_PREVIOUS = "removing the previous ontology"
     REMOVING_FAILED = "removing what the failed load left"
+    REMOVING_CANCELLED = "removing what the canceled load left"
     FINISHING = "finishing the last load"
+
+
+class Cancellable(StrEnum):
+    """What an admin can cancel: the running load or rebuild, or the build of the served load's usage table (A-10)."""
+
+    LOAD = "load"
+    REBUILD = "rebuild"
+    USAGE_TABLE = "usage-table"
 
 
 class EntityKind(StrEnum):

@@ -35,7 +35,7 @@ from concurrent.futures import Future
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, overload
+from typing import Any, Self, overload
 
 import httpx2
 import itsdangerous
@@ -520,6 +520,66 @@ RACE_DELAY_S = stress.scaled(0.2)
 """How long `CancelInMove`'s move waits for its output's removal, which a cleanup that waits for the move never does."""
 
 
+def endless(entered: asyncio.Event | threading.Event | None = None) -> Callable[..., Coroutine[Any, Any, None]]:
+    """Return a stand-in, for a stage or other work, that sets the event, if given, once it's called, and never ends."""
+
+    async def work(*args: object, **kwargs: object) -> None:
+        if entered is not None:
+            entered.set()
+        await asyncio.Event().wait()
+
+    return work
+
+
+class EndlessStatement:
+    """A context manager with an SQL statement that never ends, for checking that a build interrupts it.
+
+    If nothing does, `WAIT_S` after it starts it's stopped, and the block's exit fails.
+
+    Attributes:
+        sql: The statement, a `SELECT`.
+        running: Set once it runs on a watched connection.
+    """
+
+    sql = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n"
+
+    def __init__(self) -> None:
+        """Start nothing yet."""
+        self.running = threading.Event()
+        self._gave_up = False
+        self._timer: threading.Timer | None = None
+
+    def __enter__(self) -> Self:
+        """Return the statement."""
+        return self
+
+    def __exit__(self, *error: object) -> None:
+        """Check that it was interrupted, if it ran."""
+        if self._timer is not None:
+            self._timer.cancel()
+        assert not self._gave_up, "nothing interrupted the statement"
+
+    def watch(self, connection: sqlite3.Connection) -> None:
+        """Notice when the statement, or one that contains it, starts on a connection."""
+
+        def give_up() -> None:
+            self._gave_up = True
+            connection.interrupt()
+
+        def started(sql: str) -> None:
+            if self.sql in sql and self._timer is None:
+                self._timer = threading.Timer(WAIT_S, give_up)
+                self._timer.start()
+                self.running.set()
+
+        connection.set_trace_callback(started)
+
+    def run(self, connection: sqlite3.Connection) -> None:
+        """Run the statement; it leaves the build's progress handler, which may stop it."""
+        self.watch(connection)
+        connection.execute(self.sql).fetchone()
+
+
 def cancel_from_thread(loop: asyncio.AbstractEventLoop, task: asyncio.Task[Any]) -> None:
     """Cancel a task from another thread, such as a patched function's it awaits; return once the cancel is requested.
 
@@ -867,6 +927,8 @@ def fuseki(
     answers = list(bodies)
 
     async def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/$/ping":
+            return httpx2.Response(200)
         query, sent_graphs = sent_query(request)
         _check_no_dataset(query)
         if queries is not None:

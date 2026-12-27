@@ -5,9 +5,10 @@
    the form is disabled, as the server would refuse it; with JS, only its Upload button is blocked, and a click on it
    says why. The other fields come before the file: the server reads the form as it streams in, and needs the choices
    when the file starts. With JS, `static/upload.js` sends the form from the page, showing how much of the file has
-   been sent below it (P-31). #}
+   been sent below it (P-31), and has the status show the upload's job meanwhile, with its Cancel button (P-36). #}
 {% block head %}{% if uploads_wait %}<noscript><meta http-equiv="refresh" content="{{ poll_s }}; url={{ url_for('upload_page').path }}"></noscript>{% endif %}
   <script src="{{ static_url('job-status.js') }}" defer></script>
+  <script src="{{ static_url('confirm.js') }}" defer></script>
   <script src="{{ static_url('upload.js') }}" defer></script>{% endblock %}
 {% block title %}Upload an ontology{% endblock %}
 {% block content %}
@@ -36,7 +37,8 @@
 {% if error %}
 <p id="upload-error" class="failure" role="alert">The upload was refused: {{ error }}</p>
 {% endif %}
-<form class="upload" method="post" action="{{ url_for('upload').path }}" enctype="multipart/form-data">
+<form class="upload" method="post" action="{{ url_for('upload').path }}" enctype="multipart/form-data"
+      data-status="{{ url_for('job_status').path }}?{{ uploading_poll }}" data-poll-s="{{ poll_s }}">
   <fieldset class="upload-controls"{% if uploads_wait %} disabled aria-describedby="upload-wait"{% endif %}>
     <fieldset>
       <legend>Reasoner</legend>
@@ -60,8 +62,14 @@
       <label for="ontology">Ontology file (RDF/XML, Turtle or OWL Functional Syntax, optionally gzipped)</label>
       <input type="file" id="ontology" name="ontology" accept="{{ accept }}" required>
     </p>
-    <p><button type="submit" class="button primary">Upload</button></p>
   </fieldset>
+  {# Cancel is of the status's form for the running load, outside the fieldset, which would disable it without JS.
+     `static/upload.js` keeps it in step with that form as polls replace it. #}
+  <div class="upload-actions">
+    <button type="submit" class="button primary" id="upload-button"{% if uploads_wait %} disabled aria-describedby="upload-wait"{% endif %}>Upload</button>
+    <button type="submit" class="button danger" id="cancel-button" form="cancel-job"{% if cancel is none %} hidden{% endif %}>{{ "Cancel load" if cancel is none else cancel.label }}</button>
+    {% include "admin/_cancel_refused.html" %}
+  </div>
   <div class="upload-progress" hidden>
     <progress class="step-progress" max="100" aria-labelledby="upload-progress-text"></progress>
     <p id="upload-progress-text"></p>

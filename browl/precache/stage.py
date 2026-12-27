@@ -20,7 +20,7 @@ import httpx2
 from browl import derived
 from browl.derived import Meta
 from browl.fuseki import BulkSelectStream, FusekiClient, NamedQuery, SparqlError, ping
-from browl.jobs import PROGRESS_S, JobContext
+from browl.jobs import PROGRESS_S, JobContext, time_limit
 from browl.jobtypes import StageError
 from browl.loading import dataset_name, read_upload_prefixes
 from browl.precache.axiom_counts import axiom_counts
@@ -36,6 +36,7 @@ from browl.precache.names import names
 from browl.precache.owner_map import owner_map
 from browl.precache.search import search
 from browl.precache.values import annotation_values
+from browl.process import time_limit_reason
 from browl.progress_text import format_duration
 from browl.rdf import IRI, Term
 from browl.tasks import wait_to_end
@@ -49,7 +50,7 @@ FUSEKI_RETRY_S = (0.5, 5.0)
 """The first and the longest wait between pings while waiting for Fuseki; each wait doubles the last."""
 
 INTERRUPT_CHECK_STEPS = 10_000
-"""How many SQLite virtual machine steps an interruptible build's statements take between checks for an interrupt."""
+"""How many SQLite virtual machine steps a build's statements take between checks for an interrupt."""
 
 HOOKS: tuple[Hook, ...] = (
     entities,
@@ -103,8 +104,15 @@ async def pre_cache(context: JobContext, http: httpx2.AsyncClient, hooks: Sequen
         hooks: The hooks that fill the tables, run in order.
 
     Raises:
-        StageError: A query failed or returned an incomplete result, or the header query too many rows.
+        StageError: A query failed or returned an incomplete result, the header query returned too many rows, or it all
+            took longer than `PRE_CACHING_TIMEOUT_S`.
     """
+    limit = context.settings.pre_caching_timeout_s
+    async with time_limit(limit, time_limit_reason("pre-caching", f"PRE_CACHING_TIMEOUT_S ({limit} s)")):
+        await _pre_cache(context, http, hooks)
+
+
+async def _pre_cache(context: JobContext, http: httpx2.AsyncClient, hooks: Sequence[Hook]) -> None:
     sparql = _CountingClient(http)
     dataset = dataset_name(context.generation)
     keys = build_keys(context.settings, hooks)
@@ -123,7 +131,9 @@ async def pre_cache(context: JobContext, http: httpx2.AsyncClient, hooks: Sequen
                         await hook(hook_context)
                 except SparqlError as error:
                     raise StageError(f"pre-caching query failed ({hook.name}): {error}") from error
-            context.report(FINISHING)  # the build's end: its last indexes, ANALYZE, and the swap
+            context.report(FINISHING)  # its last indexes, then the build's end: ANALYZE, and the swap
+            for group in derived.INDEXES:  # here, not in the build's end, which a cancel can't interrupt
+                await built.create_indexes(group)
     except SparqlError as error:
         raise StageError(f"pre-caching query failed: {error}") from error
 
@@ -297,24 +307,22 @@ class _PhasedWriter(DerivedWriter):
 
 
 @asynccontextmanager
-async def on_thread(
-    manager: AbstractContextManager[sqlite3.Connection], name: str, interrupt: bool = False
-) -> AsyncIterator[DerivedWriter]:
+async def on_thread(manager: AbstractContextManager[sqlite3.Connection], name: str) -> AsyncIterator[DerivedWriter]:
     """Enter a database build's context manager on a thread of its own, yielding a writer for its connection.
 
     The build's end, the manager's exit, runs on the connection's thread after any work still queued there, and is
     waited for, even if this is cancelled meanwhile: the end, e.g. the rename into place, mustn't outlive the job
-    lock. A cancellation then propagates once the end is done, even if the database was swapped in.
+    lock. A cancellation then propagates once the end is done, even if the database was swapped in. One before the end
+    interrupts the statement running on the connection (`sqlite3.Connection.interrupt`), and any the work queued starts
+    after, so the end needn't wait for them. A time limit around this cancels it too.
 
     Args:
         manager: The build, e.g. `browl.derived.build`, which yields a connection.
         name: The thread's name's prefix, which names the build in the log, e.g. "derived-build".
-        interrupt: Whether a cancellation interrupts the statement running on the connection
-            (`sqlite3.Connection.interrupt`), and any the work queued starts after, so the end needn't wait for them.
     """
     loop = asyncio.get_running_loop()
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=name)
-    building = _Build(manager, interrupt)
+    building = _Build(manager)
     error: BaseException | None = None
     try:
         yield DerivedWriter(executor, await loop.run_in_executor(executor, building.enter))
@@ -322,10 +330,10 @@ async def on_thread(
         error = caught
         raise
     finally:
+        if isinstance(error, asyncio.CancelledError):
+            building.interrupt()  # before the end is queued, which closes the connection
         end = loop.run_in_executor(executor, building.exit, error)
         executor.shutdown(wait=False)
-        if interrupt and isinstance(error, asyncio.CancelledError):
-            building.interrupt()
         try:
             await wait_to_end(end)
         except asyncio.CancelledError:
@@ -337,9 +345,8 @@ async def on_thread(
 class _Build:
     """`derived.build`'s context manager, entered and exited by calls on the connection's thread."""
 
-    def __init__(self, manager: AbstractContextManager[sqlite3.Connection], interruptible: bool) -> None:
+    def __init__(self, manager: AbstractContextManager[sqlite3.Connection]) -> None:
         self._manager = manager
-        self._interruptible = interruptible
         self._interrupted = False
         self._entered = False
         self._connection: sqlite3.Connection | None = None
@@ -347,8 +354,8 @@ class _Build:
     def enter(self) -> sqlite3.Connection:
         connection = self._connection = self._manager.__enter__()
         self._entered = True
-        if self._interruptible:  # so a statement that starts after `interrupt` stops too
-            connection.set_progress_handler(lambda: self._interrupted, INTERRUPT_CHECK_STEPS)
+        # So a statement that starts after `interrupt` stops too.
+        connection.set_progress_handler(lambda: self._interrupted, INTERRUPT_CHECK_STEPS)
         return connection
 
     def interrupt(self) -> None:
