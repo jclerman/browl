@@ -18,8 +18,10 @@
   const START_MS = 500; // time for the server to start the upload's job, before the status is first asked for it
   let sending = null; // the upload whose form is being sent (`send`)
   let updating = false; // the page is being updated
+  let refusedInLoad = false; // a load was running when the server last answered a Cancel
 
   const uploadButton = () => document.getElementById("upload-button");
+  const loadRuns = () => document.getElementById("job-status").dataset.waitsFor === "load";
   const blocked = () => uploadButton().getAttribute("aria-disabled") === "true";
 
   // Block the Upload button while the page has a notice of why uploads wait, with the notice's reason, or unblock it.
@@ -87,7 +89,10 @@
       }
       if (!fresh.querySelector(".load-notice")) {
         document.querySelector("#upload-error:not([data-ended])")?.remove(); // it can be tried again now
-        document.getElementById("cancel-refused").hidden = true; // of the load that has ended
+      }
+      // Why nothing was cancelled stays until the load that was running has ended, or if none was, until one starts.
+      if (loadRuns() !== refusedInLoad) {
+        document.getElementById("cancel-refused").hidden = true;
       }
       document.title = fresh.title;
       document.querySelector(".site-name")?.remove();
@@ -150,7 +155,7 @@
     }
   });
 
-  // Whether an htmx event is of the status's form to cancel a load, rather than a background build.
+  // Whether an htmx event is of the status's form to cancel a load, rather than a rebuild or the usage table's build.
   function cancelsLoad(event) {
     const form = event.detail.requestConfig.elt;
     return form.id === "cancel-job" && form.elements.kind.value === "load";
@@ -163,6 +168,9 @@
     }
   });
   document.addEventListener("htmx:afterRequest", (event) => {
+    if (event.detail.successful && event.detail.requestConfig.elt.matches("form.cancel")) {
+      refusedInLoad = loadRuns();
+    }
     if (sending?.cancelling && cancelsLoad(event)) {
       sending.cancelled(event.detail.successful && document.getElementById("cancel-refused").hidden);
     }

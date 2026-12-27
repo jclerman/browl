@@ -1561,6 +1561,60 @@ def test_cancel_asks_once_during_poll(page: Page, status_server: OwnServer, path
     assert questions == [CANCEL_QUESTION]
 
 
+@pytest.mark.parametrize("next_job", ["load", "upload"])
+def test_refusal_outlasts_ended_load(page: Page, status_server: OwnServer, next_job: str) -> None:
+    """Check that, if the load ends during the question, the upload page goes on saying that nothing was cancelled.
+
+    It stays as the load is finished, until an upload is sent, or someone else's load starts.
+    """
+    jobs = status_server.app.state.jobs
+    loaded, removed = open_during_replacement(page, status_server, UPLOAD)
+    status_server.app.state.usage_tables = FakeTables(Progress(triples=200, scanned=50))  # so the status polls
+
+    def reply(dialog: Dialog) -> None:
+        status_server.call(release(loaded))
+        until_sync(lambda: not jobs.state.running, "the load to end")
+        dialog.accept()
+
+    page.on("dialog", reply)
+    page.get_by_role("button", name="Cancel load").click()
+    refusal = page.locator("#cancel-refused")
+    expect(page.locator(".notice")).to_have_text("Load finishing")
+    expect(refusal).to_have_text("The load had already ended, so nothing was cancelled.")
+    status_server.call(release(removed))
+    expect(page.get_by_role("button", name="Upload")).to_be_enabled()
+    wait_for_swap(page, "job-status")
+    expect(refusal).to_be_visible()
+    if next_job == "load":
+        jobs.register(JobStage.LOADING, gate(asyncio.Event()))
+        status_server.call(jobs.start())
+        expect(page.locator(".notice")).to_have_text("Load in progress")
+    else:
+        page.route(f"{status_server.url}{UPLOAD}", lambda route: None)  # it's never answered
+        page.set_input_files("#ontology", DATA / "routing.ttl")
+        page.get_by_role("button", name="Upload").click()
+        expect(page.locator(".notice")).to_have_text("Uploading - stay on this page")
+    expect(refusal).to_be_hidden()
+
+
+def outdate_cancel(route: Route) -> None:
+    """Send a Cancel as if the form had been shown for a load that has ended, so it's refused."""
+    route.continue_(post_data=re.sub("generation=[0-9]+", "generation=99", route.request.post_data or ""))
+
+
+def test_refusal_goes_with_load(page: Page, status_server: OwnServer) -> None:
+    """Check that why a running load wasn't cancelled goes from the upload page once that load ends."""
+    loaded, removed = open_during_replacement(page, status_server, UPLOAD)
+    page.route("**/admin/cancel*", outdate_cancel)
+    answer_dialogs(page)
+    page.get_by_role("button", name="Cancel load").click()
+    expect(page.locator("#cancel-refused")).to_be_visible()
+    status_server.call(release(removed))
+    status_server.call(release(loaded))
+    expect(page.get_by_role("button", name="Upload")).to_be_enabled()
+    expect(page.locator("#cancel-refused")).to_be_hidden()
+
+
 @pytest.mark.parametrize("path", [STATUS, UPLOAD])
 def test_cancel_keeps_focus(page: Page, status_server: OwnServer, path: str) -> None:
     """Check that the Cancel button keeps the keyboard's focus as polls replace the status."""

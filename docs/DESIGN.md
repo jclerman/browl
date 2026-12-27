@@ -4010,7 +4010,9 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
   form is hidden on this page, and the button is its submit button (`form="cancel-job"`), so the form's fields and
   question are always the server's latest. `static/upload.js` shows or hides the button as each poll replaces the form.
   Its place is kept, so it moves nothing; on a narrow phone with a large font, that's a line of its own. It's no submit
-  button of the upload form, so Enter there never cancels. Why nothing was cancelled shows beside it.
+  button of the upload form, so Enter there never cancels. Why nothing was cancelled shows beside it, until the next
+  Cancel is answered or upload is sent. If a load was still running, it goes once that load ends; if not, once a poll
+  shows another load running.
 - **Pressing Cancel as a poll comes** (P-36): a click counts only if the button pressed is still there on release. So
   while a control in the status is pressed, a poll's response isn't swapped in (`static/job-status.js`).
 - **The status while sending** (P-36): it shows the upload's job, so Cancel is offered as for the rest of the load. The
