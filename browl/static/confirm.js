@@ -12,7 +12,18 @@
 
   // htmx sends its forms (`hx-post`) from a listener of its own, before a submission gets here, but asks this first. It
   // prevents the submission itself, so one that isn't is sent by the browser, even of such a form, and is asked about.
-  document.addEventListener("htmx:confirm", (event) => ask(event, event.target.closest?.("form[data-confirm]")));
+  // In Safari, htmx may ask twice about one submission, if it has to wait for a poll that it replaces to be aborted.
+  const accepted = new WeakSet(); // the submissions whose question was accepted
+  document.addEventListener("htmx:confirm", (event) => {
+    const submission = event.detail.triggeringEvent; // none, if a script sends the request
+    if (accepted.has(submission)) {
+      return;
+    }
+    ask(event, event.target.closest?.("form[data-confirm]"));
+    if (submission && !event.defaultPrevented) {
+      accepted.add(submission);
+    }
+  });
   document.addEventListener("submit", (event) => {
     if (!event.defaultPrevented) {
       ask(event, event.target.closest?.("form[data-confirm]"));

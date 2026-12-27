@@ -1535,8 +1535,8 @@ def test_cancel_pressed_across_polls(page: Page, status_server: OwnServer, key: 
 
 
 def test_cancel_during_slow_poll(page: Page, status_server: OwnServer) -> None:
-    """Check that Cancel is sent though a poll is under way, and others have come due since."""
-    open_cancellable(page, status_server, UPLOAD)
+    """Check that Cancel is sent, having asked once, though a poll is under way, and others have come due since."""
+    questions = open_cancellable(page, status_server, UPLOAD)
     polls: list[Route] = []
     page.route(f"**{STATUS}*", lambda route: polls.append(route))
     page_until(page, lambda: bool(polls), "a poll")
@@ -1545,6 +1545,20 @@ def test_cancel_during_slow_poll(page: Page, status_server: OwnServer) -> None:
         page.get_by_role("button", name="Cancel load").click()
     page.unroute(f"**{STATUS}*")
     expect(page.locator("#job-status .pill")).to_have_text("Cancelled")
+    assert questions == [CANCEL_QUESTION]
+
+
+@pytest.mark.parametrize("path", [STATUS, UPLOAD])
+def test_cancel_asks_once_during_poll(page: Page, status_server: OwnServer, path: str) -> None:
+    """Check that a Cancel sent just after a poll asks once, though WebKit reports the poll's abort only later."""
+    questions = open_cancellable(page, status_server, path)
+    page.evaluate(
+        """() => document.addEventListener("htmx:beforeSend", () => setTimeout(() =>
+            document.getElementById("cancel-job").requestSubmit()
+        ), { once: true })"""
+    )
+    expect(page.locator("#job-status .pill")).to_have_text("Cancelled")
+    assert questions == [CANCEL_QUESTION]
 
 
 @pytest.mark.parametrize("path", [STATUS, UPLOAD])
