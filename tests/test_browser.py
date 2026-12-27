@@ -1512,6 +1512,28 @@ def test_cancel_asks_right_after_poll(page: Page, status_server: OwnServer, path
         assert marked(page)
 
 
+@pytest.mark.parametrize("key", [False, True], ids=["mouse", "space"])
+def test_cancel_pressed_across_polls(page: Page, status_server: OwnServer, key: bool) -> None:
+    """Check that a click on Cancel counts if polls are answered while the button is pressed, and that they resume."""
+    questions = open_cancellable(page, status_server, STATUS)
+    button = page.get_by_role("button", name="Cancel load")
+    if key:
+        button.focus()
+        page.keyboard.down("Space")
+    else:
+        button.hover()
+        page.mouse.down()
+    for _ in range(2):
+        with page.expect_response(lambda response: response.request.method == "GET"):
+            pass
+    if key:
+        page.keyboard.up("Space")
+    else:
+        page.mouse.up()
+    expect(page.locator("#job-status .pill")).to_have_text("Cancelled")  # shown by a poll
+    assert questions == [CANCEL_QUESTION]
+
+
 def test_cancel_during_slow_poll(page: Page, status_server: OwnServer) -> None:
     """Check that Cancel is sent though a poll is under way, and others have come due since."""
     open_cancellable(page, status_server, UPLOAD)

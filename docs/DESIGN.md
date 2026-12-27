@@ -4007,6 +4007,8 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
   question are always the server's latest. `static/upload.js` shows or hides the button as each poll replaces the form.
   Its place is kept, so it moves nothing; on a narrow phone with a large font, that's a line of its own. It's no submit
   button of the upload form, so Enter there never cancels. Why nothing was cancelled shows beside it.
+- **Pressing Cancel as a poll comes** (P-36): a click counts only if the button pressed is still there on release. So
+  while a control in the status is pressed, a poll's response isn't swapped in (`static/job-status.js`).
 - **The status while sending** (P-36): it shows the upload's job, so Cancel is offered as for the rest of the load. The
   script has it poll `admin/status` with `?uploading`, whose responses go on polling so and never redirect, so a poll
   that finds the job ended can't update the page and lose why the upload was refused. Until the job starts, once the
@@ -4343,7 +4345,6 @@ flowchart LR
         P25["P-25 Accessibility pass"]
         P29["P-29 Compressed uploads and load files"]
         P32["P-32 Reasoner progress"]
-        P36["P-36 Cancel a load"]
         P50["P-50 Load step history"]
     end
     S5b["S-5b OLS4 comparison"]
@@ -4457,7 +4458,7 @@ go into this document.
 | P-29 | Accept gzip-compressed uploads and imports, decompressed up to `MAX_UPLOAD_BYTES` and compressed up to a fifth of it (P-29a); then store the upload, fetched imports and ROBOT's output compressed at rest (gzip shrank Uberon 13–16×, P-8), measuring the cost first (P-29b) | A-2 | P-8 | To do | [#71](https://github.com/jclerman/browl/issues/71) (sub-issues [#207](https://github.com/jclerman/browl/issues/207), [#208](https://github.com/jclerman/browl/issues/208)) |
 | P-31 | Show load progress: each stage's elapsed time, ROBOT's current step, triples loaded of the total, the import being handled; for pre-caching, each hook's name, elapsed time and phase, with the rows received while a query streams and the database changes made; and background builds after a load (P-27c's usage table), with their progress | A-5 | P-8 | Done | [#73](https://github.com/jclerman/browl/issues/73) |
 | P-32 | Show the reasoner's own progress (per task, as Protégé does), running ROBOT's reasoning through its Java API with a progress monitor | A-5 | P-31, P-30 | To do | [#74](https://github.com/jclerman/browl/issues/74) |
-| P-36 | Cancel from the admin status page: a running load (the job stops, what it made is removed, and the served ontology stays so, unless the load had taken it down), a rebuild (its store stays, and the site serves nothing until a restart or a new upload) or a background build after a load; and a time limit on pre-caching (2.4) | A-10 | P-22, P-31, P-86 | To do | [#111](https://github.com/jclerman/browl/issues/111) |
+| P-36 | Cancel from the admin status page: a running load (the job stops, what it made is removed, and the served ontology stays so, unless the load had taken it down), a rebuild (its store stays, and the site serves nothing until a restart or a new upload) or a background build after a load; and a time limit on pre-caching (2.4) | A-10 | P-22, P-31, P-86 | Done | [#111](https://github.com/jclerman/browl/issues/111) |
 | P-50 | Load step history on the admin status page: each stage's sub-steps kept with their times, in expandable stage boxes, and a box for the background builds after a load, with how long they took (2.13) | A-5 | P-31 | To do | [#155](https://github.com/jclerman/browl/issues/155) |
 | P-37 | Axioms broken across lines by their structure, where they have more than one set of parentheses: `and` and `or` leading their lines, opening parentheses ending theirs, indented by depth; axiom keywords and constructors each semibold in a color of its own; on the Overview's Logical axioms panel and the Usage tab (2.8, 2.9); amends U-32 | U-32 | P-15, P-16, P-27 | Done | [#114](https://github.com/jclerman/browl/issues/114) |
 | P-55 | Automated accessibility scan: axe-core's WCAG 2.1 A and AA rules on every page and interactive state, in both themes, in the browser tests and so in CI, with a reviewed list of exceptions (empty); fixes what it found: the hierarchy column's resize handle without `aria-valuenow` at the default width, autocomplete options that held links, and the "loading" page's timed refresh, now only without JS (it polls its progress instead) | U-17 | P-34 | Done | [#279](https://github.com/jclerman/browl/issues/279) |
