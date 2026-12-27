@@ -42,6 +42,7 @@ from tests.helpers import (
     TestClient,
     derived_stage,
     empty_fuseki,
+    endless,
     make_app,
     served_load,
     until,
@@ -405,11 +406,7 @@ def test_shutdown_during_load(data_dir: Path, disk: DiskFuseki, stage: JobStage)
         load(client)
         reached = threading.Event()
 
-        async def hang(context: JobContext) -> None:
-            reached.set()
-            await asyncio.Event().wait()
-
-        client.app.state.jobs.register(stage, hang)
+        client.app.state.jobs.register(stage, endless(reached))
         client.post(UPLOAD, data={"reasoner": "none"}, files={"ontology": ("o.ttl", TURTLE)})
         assert reached.wait(WAIT_S)
         make_files(data_dir, disk, 2, {"derived"})
@@ -758,11 +755,7 @@ def test_usage_table_build(
     disk: DiskFuseki, data_dir: Path, monkeypatch: pytest.MonkeyPatch, stop_serving: bool
 ) -> None:
     """Check that the served load's usage table goes on building during a load, unless the load is taken down."""
-
-    async def endless(*args: object) -> None:
-        await asyncio.Event().wait()
-
-    monkeypatch.setattr(browl.usage_tables, "fill_usage_table", endless)
+    monkeypatch.setattr(browl.usage_tables, "fill_usage_table", endless())
     app = make_app(disk.transport, usage_tables=True, settings={"FUSEKI_BASE": str(disk.databases.parent)})
     app.state.stand_ins = {JobStage.PRE_CACHING: derived_stage()}
     with TestClient(app) as client:

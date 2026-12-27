@@ -799,12 +799,10 @@ class NotCancelledError(Exception):
 
 
 @asynccontextmanager
-async def time_limit(seconds: float, operation: str, reason: str | None = None) -> AsyncIterator[None]:
-    """Fail the stage if the block takes longer than `seconds`, with a reason that names the operation (A-6).
+async def time_limit(seconds: float, reason: str) -> AsyncIterator[None]:
+    """Fail the stage if the block takes longer than `seconds`, with a reason that says what did (A-6).
 
-    Stage code wraps each step that can hang in one, e.g. `time_limit(60, "Fuseki HTTP request POST /$/datasets")`,
-    whose reason would be "Fuseki HTTP request POST /$/datasets timed out after 60 s", unless `reason` is given. Other
-    timeouts get a generic reason (see `_reason`).
+    `browl.process.time_limit_reason` words it. Other timeouts get a generic reason (see `_reason`).
 
     Raises:
         StageError: The block took too long.
@@ -816,7 +814,7 @@ async def time_limit(seconds: float, operation: str, reason: str | None = None) 
     except TimeoutError as error:
         if not timeout.expired():
             raise
-        raise StageError(reason or f"{operation} timed out after {seconds:g} s") from error
+        raise StageError(reason) from error
 
 
 def _reason(error: BaseException) -> str:

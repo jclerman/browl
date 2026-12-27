@@ -50,7 +50,7 @@ from browl.jobs import (
 from browl.jobtypes import ImportResult, StageError
 from browl.progress_text import format_duration
 from tests import stress
-from tests.helpers import WAIT_S, make_settings, served_load, state_at_version, until, with_served
+from tests.helpers import WAIT_S, endless, make_settings, served_load, state_at_version, until, with_served
 
 pytestmark = pytest.mark.anyio
 
@@ -706,12 +706,12 @@ async def test_upload_cancelled(data_dir: Path, scope: str) -> None:
 
 
 async def test_upload_time_limit(data_dir: Path) -> None:
-    """Check that a time limit inside the upload block names the operation that timed out."""
+    """Check that a time limit inside the upload block gives its reason."""
     runner = await open_runner(data_dir)
     with pytest.raises(StageError):
-        async with runner.upload(), time_limit(0.05, "Reading the upload"):
+        async with runner.upload(), time_limit(0.05, "reading took too long"):
             await asyncio.sleep(1)
-    assert runner.state.reason == "Reading the upload timed out after 0.05 s"
+    assert runner.state.reason == "reading took too long"
 
 
 async def fuseki_timeout() -> None:
@@ -726,13 +726,13 @@ async def fuseki_timeout() -> None:
 
 async def other_timeout() -> None:
     """Raise a timeout from inside a time limit that isn't reached."""
-    async with time_limit(10, "Building the store"):
+    async with time_limit(10, "building took too long"):
         raise TimeoutError("lock wait")
 
 
 async def time_limit_reached() -> None:
     """Exceed a time limit."""
-    async with time_limit(0.01, "Fuseki HTTP request POST /$/datasets"):
+    async with time_limit(0.01, "storing took too long"):
         await asyncio.sleep(1)
 
 
@@ -744,7 +744,7 @@ async def time_limit_reached() -> None:
         (KeyError(), "internal error: KeyError"),
         (TimeoutError(), "timed out; the app's log shows where"),
         (other_timeout, "timed out: lock wait"),
-        (time_limit_reached, "Fuseki HTTP request POST /$/datasets timed out after 0.01 s"),
+        (time_limit_reached, "storing took too long"),
         (fuseki_timeout, "HTTP request POST http://fuseki:3030/$/datasets timed out after 7.5 s (ReadTimeout)"),
         (httpx2.ConnectTimeout("no route"), "HTTP request timed out (ConnectTimeout)"),
     ],
@@ -850,11 +850,7 @@ async def test_close_cancels_job(data_dir: Path) -> None:
     """Check that closing the runner cancels a running job's task and records the job as interrupted."""
     entered = asyncio.Event()
 
-    async def forever(context: JobContext) -> None:
-        entered.set()
-        await asyncio.Event().wait()
-
-    runner = await open_runner(data_dir, {JobStage.PRE_CACHING: forever})
+    runner = await open_runner(data_dir, {JobStage.PRE_CACHING: endless(entered)})
     await runner.start()
     async with asyncio.timeout(5):
         await entered.wait()
@@ -985,11 +981,7 @@ async def test_close_cancelled(data_dir: Path, monkeypatch: pytest.MonkeyPatch) 
     runner = await open_recording(kept)
     entered = asyncio.Event()
 
-    async def forever(context: JobContext) -> None:
-        entered.set()
-        await asyncio.Event().wait()
-
-    runner.register(JobStage.IMPORTS, forever)
+    runner.register(JobStage.IMPORTS, endless(entered))
     await runner.start()
     async with asyncio.timeout(WAIT_S):
         await entered.wait()
@@ -1021,16 +1013,6 @@ async def cancel_and_wait(runner: JobRunner, by: str | None = ADMIN) -> JobState
     assert not runner.cancelling
     assert runner._store.read() == runner.state
     return runner.state
-
-
-def endless(entered: asyncio.Event) -> StageFunction:
-    """Return a stage that says when it has started, and never ends."""
-
-    async def stage(context: JobContext) -> None:
-        entered.set()
-        await asyncio.Event().wait()
-
-    return stage
 
 
 @pytest.mark.parametrize("stop_serving", [False, True])
@@ -1711,7 +1693,7 @@ async def test_rebuild_cancelled_at_close(data_dir: Path) -> None:
         await asyncio.Event().wait()
 
     runner = await open_runner(data_dir)
-    assert await runner.rebuild(forever, not_current)
+    assert await runner.rebuild(endless(entered), not_current)
     async with asyncio.timeout(5):
         await entered.wait()
     await runner.close()
@@ -1720,7 +1702,7 @@ async def test_rebuild_cancelled_at_close(data_dir: Path) -> None:
         JobStage.PRE_CACHING,
         f"{REBUILDING}: {INTERRUPTED_BY_SHUTDOWN}",
     )
-    assert not await runner.rebuild(forever, not_current)  # closed
+    assert not await runner.rebuild(endless(entered), not_current)  # closed
     restarted = await open_runner(data_dir)
     assert await restarted.rebuild(lambda context: asyncio.sleep(0), not_current)
     await restarted.wait()

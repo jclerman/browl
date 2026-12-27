@@ -98,10 +98,19 @@ class Completed:
             time_limit: Its time limit, e.g. "REASONER_TIMEOUT_S (3600 s)".
         """
         if self.timed_out:
-            return f"time limit: {activity} took longer than {time_limit}"
+            return time_limit_reason(activity, time_limit)
         if self.out_of_space:
             return f"disk space: a volume fell below {FREE_SPACE_MARGIN_BYTES:,} bytes free while {activity} ran"
         return None
+
+
+def time_limit_reason(activity: str, time_limit: str) -> str:
+    """Return the reason of a stage stopped at its time limit, worded alike for all (A-6), as `Completed.limit_reason`.
+
+    >>> time_limit_reason("reasoning", "REASONER_TIMEOUT_S (3600 s)")
+    'time limit: reasoning took longer than REASONER_TIMEOUT_S (3600 s)'
+    """
+    return f"time limit: {activity} took longer than {time_limit}"
 
 
 def java() -> str:

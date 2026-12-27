@@ -1,6 +1,5 @@
 """Tests for the page frame (P-14a, DESIGN.md §2.9): the navigation bar, stylesheet and security headers."""
 
-import asyncio
 import html.parser
 import logging
 import os
@@ -23,7 +22,6 @@ import browl.static
 from browl.auth import SESSION_COOKIE
 from browl.derived import NotCurrentError
 from browl.enums import EntityType, JobStage, Reasoner
-from browl.jobs import JobContext
 from browl.pages import CONTENT_SECURITY_POLICY, MAX_NAME_CHARS, PROJECT_URL, SECURITY_HEADERS, TREES, templates
 from browl.static import IMMUTABLE, REVALIDATE, STATIC_DIR, VERSION_CHARS, VERSION_PARAM, file_version
 from tests.helpers import (
@@ -39,6 +37,7 @@ from tests.helpers import (
     contents,
     css_text,
     derived_stage,
+    endless,
     make_app,
     rule_declarations,
     session_cookie,
@@ -243,14 +242,10 @@ def test_frame_on_unavailable_pages(app: FastAPI, loaded: bool) -> None:
 
     Neither has the ontology's name.
     """
-
-    async def stall(context: JobContext) -> None:
-        await asyncio.Event().wait()
-
     with TestClient(app) as client:
         if loaded:
             run(client, app)
-            app.state.jobs.register(JobStage.LOADING, stall)
+            app.state.jobs.register(JobStage.LOADING, endless())
             client.call(app.state.jobs.start, Reasoner.NONE, True)
             until_sync(lambda: app.state.jobs.state.stage is JobStage.LOADING, "the ontology to be taken down")
         response = client.get("/onto")
@@ -519,11 +514,7 @@ def test_static_links_versioned(data_dir: Path) -> None:
         not_available = client.get("/onto")
         loading = threading.Event()
 
-        async def forever(context: JobContext) -> None:
-            loading.set()
-            await asyncio.Event().wait()
-
-        client.app.state.jobs.register(JobStage.LOADING, forever)
+        client.app.state.jobs.register(JobStage.LOADING, endless(loading))
         client.call(client.app.state.jobs.start)
         assert loading.wait(timeout=5)
         loading_page = client.get("/onto")

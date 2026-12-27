@@ -36,6 +36,7 @@ from browl.precache.names import names
 from browl.precache.owner_map import owner_map
 from browl.precache.search import search
 from browl.precache.values import annotation_values
+from browl.process import time_limit_reason
 from browl.progress_text import format_duration
 from browl.rdf import IRI, Term
 from browl.tasks import wait_to_end
@@ -107,8 +108,7 @@ async def pre_cache(context: JobContext, http: httpx2.AsyncClient, hooks: Sequen
             took longer than `PRE_CACHING_TIMEOUT_S`.
     """
     limit = context.settings.pre_caching_timeout_s
-    too_long = f"time limit: pre-caching took longer than PRE_CACHING_TIMEOUT_S ({limit} s)"
-    async with time_limit(limit, "pre-caching", too_long):
+    async with time_limit(limit, time_limit_reason("pre-caching", f"PRE_CACHING_TIMEOUT_S ({limit} s)")):
         await _pre_cache(context, http, hooks)
 
 
@@ -330,10 +330,10 @@ async def on_thread(manager: AbstractContextManager[sqlite3.Connection], name: s
         error = caught
         raise
     finally:
+        if isinstance(error, asyncio.CancelledError):
+            building.interrupt()  # before the end is queued, which closes the connection
         end = loop.run_in_executor(executor, building.exit, error)
         executor.shutdown(wait=False)
-        if isinstance(error, asyncio.CancelledError):
-            building.interrupt()
         try:
             await wait_to_end(end)
         except asyncio.CancelledError:

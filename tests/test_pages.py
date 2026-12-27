@@ -39,6 +39,7 @@ from tests.helpers import (
     TEST_URL,
     TestClient,
     derived_stage,
+    endless,
     make_app,
     session_cookie,
     static_href,
@@ -110,11 +111,7 @@ def start_job(client: TestClient, app: FastAPI) -> None:
     """Start a load job, and return once it's in its loading stage, where it stays until the app shuts down."""
     loading = threading.Event()
 
-    async def forever(context: JobContext) -> None:
-        loading.set()
-        await asyncio.Event().wait()
-
-    app.state.jobs.register(JobStage.LOADING, forever)
+    app.state.jobs.register(JobStage.LOADING, endless(loading))
     client.call(app.state.jobs.start)
     assert loading.wait(timeout=5)
 

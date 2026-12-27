@@ -9,7 +9,8 @@ import sqlite3
 import threading
 import time
 from collections import defaultdict
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import asynccontextmanager, closing
 from pathlib import Path
 
@@ -56,6 +57,7 @@ from browl.usages import (
 from tests.helpers import (
     LONG_STATEMENT,
     WAIT_S,
+    EndlessStatement,
     LocalRenderer,
     app_request,
     loaded,
@@ -832,6 +834,33 @@ async def test_cancel_stops_later_statements(tmp_path: Path, monkeypatch: pytest
         await task
     assert time.monotonic() - cancelled < 2
     assert list((tmp_path / "usages").iterdir()) == []
+
+
+async def test_cancel_as_build_ends(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a cancelled build is interrupted before its end can close the connection, else the interrupt fails."""
+
+    class AtOnce(ThreadPoolExecutor):
+        """Runs what it's given at once, as a thread may before the submitter goes on."""
+
+        def submit[**P, T](self, function: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs) -> Future[T]:
+            future: Future[T] = Future()
+            future.set_result(function(*args, **kwargs))
+            return future
+
+    monkeypatch.setattr(browl.precache.stage, "ThreadPoolExecutor", AtOnce)
+    with pytest.raises(asyncio.CancelledError):
+        async with on_thread(closing(sqlite3.connect(":memory:")), "test"):
+            raise asyncio.CancelledError
+
+
+def test_cancel_while_entered() -> None:
+    """Check that a build interrupted while it's still being entered runs no statement to its end."""
+    building = browl.precache.stage._Build(closing(sqlite3.connect(":memory:")))
+    building.interrupt()
+    connection = building.enter()
+    with EndlessStatement() as statement, pytest.raises(sqlite3.OperationalError, match="interrupted"):
+        statement.run(connection)
+    building.exit(asyncio.CancelledError())
 
 
 def test_scan_rows_checked() -> None:

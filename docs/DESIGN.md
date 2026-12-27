@@ -818,10 +818,10 @@ cancel it.
 On failure the job records the stage and reason (A-6), everything it made is deleted, and the site goes on serving the
 ontology it served. It's "not available", until an upload succeeds, only if there was none, or the load had taken it
 down (Replacing the served load, above). Q14a had accepted downtime during every replace, and after a failed one; P-86
-replaced that. A timeout's reason names what timed out and the limit (e.g. "Fuseki HTTP request POST /$/datasets timed
-out after 60 s"); a job cancelled at shutdown records "interrupted by shutdown", one an admin cancelled "cancelled by"
-their email address (below), and any other cancellation "cancelled". A job that stops without recording why is still
-marked failed, so the status never shows it running for good, nor the site "loading" (P-5).
+replaced that. A timeout's reason names what timed out and the limit (e.g. "HTTP request POST …
+timed out after 60 s (ReadTimeout)"); a job cancelled at shutdown records "interrupted by shutdown", one an admin
+cancelled "cancelled by" their email address (below), and any other cancellation "cancelled". A job that stops without
+recording why is still marked failed, so the status never shows it running for good, nor the site "loading" (P-5).
 
 **Cancelling** (P-36, A-10). While a load or rebuild runs, there's a Cancel button: in the status, or on the upload
 page, beside Upload. Once a load is over with, there's one for a background build, in its panel. It asks first, saying
