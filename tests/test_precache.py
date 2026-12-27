@@ -23,9 +23,10 @@ from rdflib import Graph
 import browl.precache.stage
 from browl import derived, durable, usage_tables
 from browl.annotation_properties import ANNOTATION_PROPERTY
-from browl.derived import Meta, NotCurrentError, derived_path, entities_at, read_meta
+from browl.derived import DerivedReader, Meta, NotCurrentError, derived_path, entities_at, read_meta
 from browl.enums import EntityType, JobStage, Reasoner, SiteState
 from browl.fuseki import END_VARIABLE, TSV, UNION_GRAPHS, FusekiClient, SparqlError
+from browl.generations import Generations
 from browl.jobs import (
     INTERRUPTED_BY_SHUTDOWN,
     JOB_LOCK,
@@ -48,10 +49,12 @@ from browl.precache.header import OntologyHeader, ontology_header
 from browl.precache.keys import build_keys
 from browl.precache.lists import lists
 from browl.precache.search import search
-from browl.precache.stage import HOOKS, build, pre_cache, pre_caching_stage, rebuild, remove_previous
+from browl.precache.stage import HOOKS, build, pre_cache, pre_caching_stage, rebuild
 from browl.precache.values import annotation_values
 from browl.rdf import IRI, RDFS
+from browl.requests_in_progress import RequestsInProgress
 from browl.settings import Settings
+from browl.usage_tables import UsageTables
 from tests.conftest import DATA
 from tests.helpers import (
     CANNED_ANSWERS,
@@ -579,7 +582,7 @@ async def upload_stage(context: JobContext) -> None:
 
 
 async def test_runner_cleanup_after_ready(settings: Settings) -> None:
-    """Check jobs end to end: a failed pre-caching keeps the previous database; a job that reaches ready removes it."""
+    """Check jobs end to end: a failed pre-caching leaves the previous load served; a ready one removes it."""
     fail = False
 
     @hook()
@@ -592,7 +595,10 @@ async def test_runner_cleanup_after_ready(settings: Settings) -> None:
             JobStage.IMPORTS: upload_stage,
             JobStage.PRE_CACHING: functools.partial(pre_caching_stage, http=http, hooks=[flaky]),
         }
-        runner = await JobRunner.open(settings, stages, on_ready=remove_previous)
+        requests = RequestsInProgress()
+        reader, tables = DerivedReader(settings.data_dir, {}), UsageTables(settings.data_dir, FusekiClient(http), {})
+        generations = Generations(settings, http, reader, tables, requests)
+        runner = await JobRunner.open(settings, stages, remove_unserved=generations.remove_unserved)
         try:
             await runner.start()
             await runner.wait()
@@ -606,7 +612,7 @@ async def test_runner_cleanup_after_ready(settings: Settings) -> None:
             assert (state.failed_stage, state.ready_generation, state.site) == (
                 JobStage.PRE_CACHING,
                 1,
-                SiteState.NOT_AVAILABLE,
+                SiteState.AVAILABLE,
             )
             assert state.reason == "pre-caching query failed (flaky): Fuseki answered 500: boom"
             assert derived_files(settings) == ["1.sqlite3"]
@@ -618,14 +624,6 @@ async def test_runner_cleanup_after_ready(settings: Settings) -> None:
             assert derived_files(settings) == ["3.sqlite3"]
         finally:
             await runner.close()
-
-
-async def test_remove_previous(settings: Settings) -> None:
-    """Check that the after-ready work keeps only the ready generation's database."""
-    make_previous(settings, 1)
-    make_previous(settings, 2)
-    await remove_previous(JobContext(2, settings))
-    assert derived_files(settings) == ["2.sqlite3"]
 
 
 @pytest.fixture
@@ -811,11 +809,9 @@ READY = JobState(
     generation=2,
     stage=JobStage.READY,
     started_at=STARTED,
-    finished_at=STARTED + timedelta(minutes=1),
-    ready_generation=2,
     reasoner=Reasoner.ELK,
     triples=5,
-)
+).ready(STARTED + timedelta(minutes=1))
 """A job that reached ready before a restart."""
 
 
@@ -953,7 +949,7 @@ def test_restart_rebuild_keeps_prefixes(
 
     The job state then stores them, and the entities get their CURIEs.
     """
-    JobStore(settings.data_dir / STATE_DB).write(replace(READY, prefixes=stored))
+    JobStore(settings.data_dir / STATE_DB).write(replace(READY, prefixes=stored).ready(STARTED))
     if upload is not None:
         path = settings.data_dir / "uploads" / "2" / "ontology.ttl"
         path.parent.mkdir(parents=True)
@@ -961,7 +957,8 @@ def test_restart_rebuild_keeps_prefixes(
     app = restart(StubFuseki())
     with TestClient(app) as client:
         client.call(app.state.jobs.wait)
-    assert JobStore(settings.data_dir / STATE_DB).read().prefixes == expected
+    served = JobStore(settings.data_dir / STATE_DB).read().served
+    assert served is not None and served.prefixes == expected
     with closing(connect(settings, 2)) as connection:
         assert connection.execute("SELECT curie FROM entity WHERE iri = ?", (f"{EX}onto#A",)).fetchone() == (
             f"{next(iter(expected))}:A" if expected else None,
@@ -1014,7 +1011,7 @@ async def test_restart_rebuild_shutdown_during_swap(settings: Settings, monkeypa
     current = functools.partial(derived.is_current, settings.data_dir, keys=build_keys(settings, HOOKS))
     async with fuseki() as http:
         function = functools.partial(pre_cache, http=http)
-        runner = await JobRunner.open(settings, on_ready=remove_previous)
+        runner = await JobRunner.open(settings)
         assert await runner.rebuild(function, current)
         assert await asyncio.to_thread(renaming.wait, 10)
         closed = asyncio.create_task(runner.close())
@@ -1027,7 +1024,7 @@ async def test_restart_rebuild_shutdown_during_swap(settings: Settings, monkeypa
         assert (state.failed_stage, state.reason) == (JobStage.PRE_CACHING, f"{REBUILDING}: {INTERRUPTED_BY_SHUTDOWN}")
         assert derived_files(settings) == ["2.sqlite3"]
         monkeypatch.undo()
-        restarted = await JobRunner.open(settings, on_ready=remove_previous)
+        restarted = await JobRunner.open(settings)
         assert restarted.state.site == SiteState.NOT_AVAILABLE
         assert not await restarted.rebuild(function, current)
     assert (restarted.state.stage, restarted.state.ready_generation, restarted.state.site) == (

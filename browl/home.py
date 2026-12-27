@@ -13,7 +13,7 @@ from fastapi import Request
 from pydantic import BaseModel, ConfigDict, NonNegativeInt, PositiveInt
 
 from browl.annotations import value_uris
-from browl.derived import Meta, read_axiom_counts, read_type_counts
+from browl.derived import Meta, read_axiom_counts, read_type_counts, served_load
 from browl.download import Download, read_downloads
 from browl.enums import AxiomCountKind, EntityType
 from browl.jobs import JobState
@@ -160,19 +160,17 @@ async def read_home(request: Request, state: JobState, meta: Meta) -> Home:
         )
 
     counts, axioms, (prefixes, prefix_count), kept, links, uri_links = await read_derived(request, read, state)
-    downloads = await read_downloads(request, meta, state)
+    served = served_load(state)
+    downloads = await read_downloads(request, meta, served)
     counts.pop(EntityType.ONTOLOGY, None)
-    # The job state's counts and imports are the latest job's: the ready generation's unless another job has started
-    # since the page read the state (`browl.usages.ready_store`), when they're left out rather than shown wrongly.
-    current = state.generation == generation
     return Home(
         meta=meta,
         entity_counts=counts,
         axiom_counts=axioms,
         prefixes=prefixes,
         prefix_count=prefix_count,
-        triples=state.triples if current else None,
-        imports=state.imports if current else None,
+        triples=served.triples,
+        imports=served.imports,
         annotations=annotations_panel(kept, uri_links | links, settings, WELL_KNOWN_FIRST),
         links=links,
         uri_links=uri_links,

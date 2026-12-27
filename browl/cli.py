@@ -375,13 +375,13 @@ def multipart(boundary: str, reasoner: str, filename: str) -> tuple[bytes, bytes
     return head.encode(), f"\r\n--{boundary}--\r\n".encode()
 
 
-def upload(port: int, ontology: Path, reasoner: str) -> None:
-    """Upload `ontology` to the demo's app, streamed from the file, to load with `reasoner`.
+def upload(port: int, ontology: Path, reasoner: str) -> int:
+    """Upload `ontology` to the demo's app, streamed from the file, to load with `reasoner`; return the load's number.
 
-    It asks for JSON, for a refusal's reason (`browl.admin.refusal`).
+    It asks for JSON, for that number or a refusal's reason (`browl.admin.upload`).
 
     Raises:
-        CliError: The app refused it, or couldn't be reached.
+        CliError: The app refused it, couldn't be reached, or is an older browl's, which doesn't give the number.
     """
     boundary = uuid.uuid4().hex
     head, tail = multipart(boundary, reasoner, ontology.name)
@@ -412,24 +412,33 @@ def upload(port: int, ontology: Path, reasoner: str) -> None:
         except (ValueError, KeyError, TypeError):
             reason = f"the upload was refused (HTTP {response.status})"
         raise CliError(reason)
+    try:
+        return int(json.loads(body)["generation"])
+    except (ValueError, KeyError, TypeError) as error:
+        raise CliError(
+            "the demo's images are an older browl's, whose load this command can't follow: "
+            "set BROWL_IMAGE_TAG to a newer release's version, or install the images' own version of browl"
+        ) from error
 
 
-def wait_for_load(port: int) -> None:
-    """Wait for the demo's load job to end, polling the API's ontology metadata.
+def wait_for_load(port: int, generation: int) -> None:
+    """Wait until the demo's app serves the load `generation`, polling the load status (`browl.admin.status_json`).
 
-    That's 200 once an ontology is ready, 503 with `Retry-After` while a load runs, and 503 without it once a load has
-    failed.
+    That the site serves an ontology doesn't say so, as it goes on serving an earlier load's meanwhile, and if this
+    one fails.
 
     Raises:
-        CliError: The load failed, or the app stopped answering (`MAX_UNANSWERED_POLLS`).
+        CliError: The load failed, another replaced it, its status can't be read, or the app stopped answering
+            (`MAX_UNANSWERED_POLLS`).
     """
+    see = f"see http://127.0.0.1:{port}{route_path('status')}"
     unanswered = 0
     while True:
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=HTTP_TIMEOUT_S)
         try:
-            connection.request("GET", route_path("ontology"))
+            connection.request("GET", route_path("status"), headers={"Accept": "application/json"})
             response = connection.getresponse()
-            response.read()
+            body = response.read()
         except (OSError, http.client.HTTPException) as error:  # e.g. the app restarting
             unanswered += 1
             if unanswered >= MAX_UNANSWERED_POLLS:
@@ -438,10 +447,16 @@ def wait_for_load(port: int) -> None:
                 ) from error
         else:
             unanswered = 0
-            if response.status == http.client.OK:
+            if response.status != http.client.OK:
+                raise CliError(f"couldn't read the load's status (HTTP {response.status}): {see}")
+            job = json.loads(body)
+            if job["served_generation"] == generation:
                 return
-            if response.status != http.client.SERVICE_UNAVAILABLE or response.getheader("Retry-After") is None:
-                raise CliError(f"the load failed: see http://127.0.0.1:{port}{route_path('status')}")
+            if job["generation"] != generation:
+                raise CliError(f"another load has started since: {see}")
+            if not job["running"]:
+                still = "" if job["served_generation"] is None else "; the demo still serves the ontology it had"
+                raise CliError(f"the load failed: {job['reason']}{still}: {see}")
         finally:
             connection.close()
         time.sleep(POLL_S)
@@ -996,8 +1011,7 @@ def demo(file: Path | None, port: int, reasoner: str, no_browser: bool, remove: 
         raise CliError(f"the demo didn't start: `docker compose -p {DEMO_PROJECT} logs` may say why")
     click.echo(f"Loading {ontology.name}…")
     try:
-        upload(port, ontology, reasoner)
-        wait_for_load(port)
+        wait_for_load(port, upload(port, ontology, reasoner))
     except KeyboardInterrupt:
         click.echo("Stopped waiting; the demo is still running. Remove it with `browl demo --down`.", err=True)
         raise click.exceptions.Exit(130) from None

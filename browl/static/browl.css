@@ -27,6 +27,8 @@
   --axiom-keyword: light-dark(#8a4a12, #e0a46a);
   /* An expression's constructor (some, and): 6.4 / 7.4:1 on --bg, 7.0 / 6.4:1 on --surface. */
   --constructor: light-dark(#7b3f98, #c39be0);
+  /* A help control's "?": a purple grayer and bluer than --constructor. 5.0 / 6.7:1 on --bg, 5.5 / 5.8:1 on --surface. */
+  --help: light-dark(#6e6296, #a79bcb);
   /* A tree page's bars, its descendants' blue and its usages' amber: --tree-bar-count, the counts' on them, is 4.9 /
      4.5:1 on the blue, 5.1 / 4.6:1 on the amber, and --fg 10.0 / 7.9:1 and 10.4 / 8.0:1. */
   --tree-descendants-bar: light-dark(#cbdbe7, #1b405c);
@@ -115,6 +117,7 @@
     --annotation-border: #4f8f88;
     --axiom-keyword: #8a4a12;
     --constructor: #7b3f98;
+    --help: #6e6296;
     --tree-descendants-bar: #cbdbe7;
     --tree-usages-bar: #f2dab5;
     --tree-bar-count: #5a5a55;
@@ -293,7 +296,9 @@ input[type="file"]:hover::file-selector-button {
   background: color-mix(in srgb, var(--danger) 12%, var(--surface)); /* the danger text 4.7:1 on it, dark */
 }
 
+/* Blocked: disabled, or `aria-disabled` where a click says why (`static/upload.js`). */
 .button:disabled,
+.button[aria-disabled="true"],
 fieldset:disabled .button {
   opacity: 0.5;
   cursor: not-allowed;
@@ -1162,7 +1167,7 @@ code {
   max-width: var(--measure);
 }
 
-/* Groups the form's controls so they can be disabled together while a job runs; not shown as a box. */
+/* Groups the form's controls so they can be disabled together while a job runs, without JS; not shown as a box. */
 .upload .upload-controls {
   border: 0;
   padding: 0;
@@ -1172,6 +1177,17 @@ code {
 
 .upload fieldset label {
   margin-right: var(--sp-4);
+}
+
+/* Without JS, the whole form is disabled while uploads wait, and dimmed alike. */
+@media (scripting: none) {
+  .upload-controls:disabled :is(label, legend, input, #stop-serving-label) {
+    opacity: 0.5;
+  }
+
+  .upload-controls:disabled label input {
+    opacity: 1; /* its label is dimmed */
+  }
 }
 
 .upload input[type="file"] {
@@ -1602,7 +1618,8 @@ a.pager-arrow:focus-visible,
 }
 
 .entity-iri dl,
-.entity-rdf-panel {
+.entity-rdf-panel,
+.help-panel {
   position: absolute;
   inset-block-start: 100%;
   inset-inline-start: 0;
@@ -1639,6 +1656,107 @@ a.pager-arrow:focus-visible,
 
 .entity-rdf-heading {
   color: var(--muted);
+}
+
+/* A help control (`help.html`): a small raised "?" after what it explains, whose box opens below their line. */
+.with-help {
+  position: relative; /* the box's place */
+  margin-block: 1em; /* a paragraph's */
+}
+
+/* What's explained keeps room for the "?" after its last word, so the "?" never wraps to a line of its own. */
+.with-help > span {
+  padding-inline-end: var(--sp-5);
+}
+
+.help {
+  display: inline-block;
+  margin-inline-start: calc(-1 * var(--sp-5));
+  vertical-align: top;
+}
+
+/* Larger than the "?", as a touch target, but no taller than the line, so it doesn't push lines apart. */
+.help summary {
+  width: var(--sp-5);
+  height: var(--sp-5);
+  margin-block: calc(-1 * var(--sp-1));
+  padding-inline-start: var(--hairline);
+  color: var(--help);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.25rem;
+  list-style: none; /* no triangle */
+  cursor: pointer;
+}
+
+.help summary::-webkit-details-marker {
+  display: none;
+}
+
+.help summary:hover,
+.help[open] summary {
+  color: var(--fg);
+}
+
+.help-panel {
+  max-width: min(32rem, 100%);
+}
+
+/* A heading with a notice at its right, e.g. "Load in progress": no taller than the heading, so nothing moves. */
+.heading-line {
+  display: flex;
+  align-items: center;
+  column-gap: var(--sp-4);
+  position: relative; /* the help box's place */
+}
+
+.heading-line .with-help {
+  display: flex;
+  flex: 1; /* what the heading leaves */
+  position: static;
+  margin-block: calc(-1 * var(--sp-3)) calc(1em - var(--sp-3)); /* level with the heading, over the space around it */
+}
+
+.notice {
+  display: block;
+  border: 1px solid currentcolor;
+}
+
+/* On a phone, there's no room beside the heading, so the notice is below it, in a space always kept for it: that of the
+   longest notice, laid out unseen, so nothing moves whatever the fonts, or however many lines it takes. */
+@media (width < 40rem) {
+  .heading-line {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--sp-2);
+    margin-block-end: var(--sp-3);
+  }
+
+  .heading-line h1 {
+    margin-block-end: 0;
+  }
+
+  .heading-line::after {
+    grid-area: 2 / 1;
+    justify-self: start;
+    margin-inline-end: var(--sp-5); /* the "?"'s room */
+    padding: var(--hairline) var(--sp-3);
+    border: 1px solid;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    content: attr(data-longest-notice);
+    visibility: hidden;
+  }
+
+  .heading-line .with-help {
+    grid-area: 2 / 1;
+    align-self: start;
+    margin-block: 0;
+  }
+
+  .notice {
+    border-radius: var(--sp-3); /* round ends on one line, which leave the text clear on more */
+  }
 }
 
 /* On a phone, the header's width, below it, rather than the narrower column from where the name starts. */

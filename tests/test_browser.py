@@ -21,7 +21,7 @@ import threading
 import time
 import urllib.parse
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, TypedDict
@@ -44,11 +44,12 @@ import browl.individuals
 import browl.lookup
 import browl.overview
 import browl.pages
+import tests.helpers
 from browl import owl
 from browl.annotations import AnnotationValue, IRIValue, LiteralValue
 from browl.auth import SESSION_COOKIE
 from browl.derived import Meta
-from browl.enums import EntityKind, EntityType, JobStage, Reasoner, Role, TokenType
+from browl.enums import EntityKind, EntityType, JobStage, Reasoner, Role, SiteState, TokenType
 from browl.hierarchy import CHILD_PAGE
 from browl.hierarchy_column import MAX_COLUMN_DEPTH, SELF_TYPED, IndividualTypes
 from browl.home import Home
@@ -81,6 +82,8 @@ from tests.helpers import (
     service_tokens,
     session_cookie,
     tokens_of,
+    until_sync,
+    with_served,
     write_usage_counts,
 )
 from tests.stress import scaled
@@ -119,6 +122,20 @@ HASH_ROUTE = re.compile(r"/_browl/hash\?")
 
 NO_JS = pytest.mark.browser_context_args(java_script_enabled=False)
 """Run a test's `page` with JavaScript disabled; its parser then shows `<noscript>`'s content."""
+
+PHONE_FONTS = [
+    pytest.param(16, id="default-font"),
+    pytest.param(
+        24,
+        marks=pytest.mark.not_in(
+            "webkit",
+            reason="WebKit can't set its default font size, and a root font size doesn't move media queries' "
+            "breakpoints",
+        ),
+        id="large-font",
+    ),
+]
+"""Font sizes to check pages at: the browser's default, and a raised one (`font_page`)."""
 
 ColorScheme = Literal["light", "dark"]
 """A color scheme the tests emulate (`page.emulate_media`), and a theme chosen on the switch other than "auto"."""
@@ -169,7 +186,10 @@ async def release(event: asyncio.Event) -> None:
 
 
 def start_endless_job(server: OwnServer) -> None:
-    """Start a load job, and return once it's in its loading stage, where it stays until the app shuts down."""
+    """Start a load job, and return once it's in its loading stage, where it stays until the app shuts down.
+
+    It took down the ontology served, so the site shows "loading".
+    """
     reached = threading.Event()
 
     async def stage(context: JobContext) -> None:
@@ -177,7 +197,7 @@ def start_endless_job(server: OwnServer) -> None:
         await asyncio.Event().wait()
 
     server.app.state.jobs.register(JobStage.LOADING, stage)
-    server.call(server.app.state.jobs.start())
+    server.call(server.app.state.jobs.start(stop_serving=True))
     assert reached.wait(WAIT_S)
 
 
@@ -205,13 +225,13 @@ def own_server(live_server: Callable[[FastAPI], OwnServer]) -> OwnServer:
 
 
 def fail_next_load(server: OwnServer) -> None:
-    """Run a load job that fails, so the site is "not available"."""
+    """Run a load job that fails, having taken down the ontology served, so the site is "not available"."""
 
     async def fail(context: JobContext) -> None:
         raise StageError("boom")
 
     server.app.state.jobs.register(JobStage.LOADING, fail)
-    server.call(server.app.state.jobs.start())
+    server.call(server.app.state.jobs.start(stop_serving=True))
     server.call(server.app.state.jobs.wait())
 
 
@@ -376,7 +396,7 @@ def test_stale_response_ignored(page: Page, server: LiveServer, new: str) -> Non
 
 
 def test_loading_reloads(page: Page, own_server: OwnServer) -> None:
-    """Check that a fragment change while a load job runs reloads the page, which then shows "loading" (#87, C1)."""
+    """Check that a fragment change while a load job runs, none served, reloads the page to "loading" (#87, C1)."""
     page.goto(f"{own_server.url}/example.org/onto")
     mark(page)
     start_endless_job(own_server)
@@ -388,7 +408,7 @@ def test_loading_reloads(page: Page, own_server: OwnServer) -> None:
 
 
 def test_not_available_reloads(page: Page, own_server: OwnServer) -> None:
-    """Check that a fragment change once a later load has failed reloads the page, which then shows "not available"."""
+    """Check that a fragment change once a later load has failed with none served reloads the page."""
     page.goto(f"{own_server.url}/example.org/onto")
     mark(page)
     fail_next_load(own_server)
@@ -455,6 +475,8 @@ def test_special_path_link(page: Page, server: LiveServer) -> None:
 
 STATUS = "/_browl/admin/status"
 UPLOAD = "/_browl/admin/upload"
+LOAD_PROGRESS = "/_browl/load-progress"
+"""What the "loading" page polls."""
 POLL_S = scaled(0.25)
 """How often the status polls in these tests, more often than the app's."""
 REFRESH_S = 1
@@ -469,9 +491,17 @@ def wait_for_swap(page: Page, element_id: str) -> None:
 
 
 def assert_polls_stopped(page: Page) -> None:
-    """Check that the page sends no request, a poll's included, for three of the tests' poll intervals."""
+    """Check that the page sends no poll for three of the tests' poll intervals.
+
+    Only polls count: a request for something else, such as the logo, may still be on its way in a page just loaded.
+    """
     polls: list[str] = []
-    page.on("request", lambda request: polls.append(request.url))
+
+    def record(request: Request) -> None:
+        if urllib.parse.urlsplit(request.url).path in {STATUS, LOAD_PROGRESS}:
+            polls.append(request.url)
+
+    page.on("request", record)
     page.wait_for_timeout(POLL_S * 3 * 1000)
     assert polls == []
 
@@ -533,17 +563,16 @@ def test_status_polls_while_running(page: Page, status_server: OwnServer) -> Non
     assert violations(page) == []  # htmx works under the Content-Security-Policy
 
 
-@pytest.mark.parametrize("path", [STATUS, UPLOAD])
-def test_slow_fresh_page_not_aborted(page: Page, status_server: OwnServer, path: str) -> None:
+def test_slow_fresh_page_not_aborted(page: Page, status_server: OwnServer) -> None:
     """Check that once a poll finds the job ended, no later poll redirects, aborting a slow fresh page (#203)."""
     jobs = status_server.app.state.jobs
     loaded = asyncio.Event()
     jobs.register(JobStage.LOADING, gate(loaded))
     jobs.register(JobStage.PRE_CACHING, derived_stage())
     status_server.call(jobs.start())
-    page.goto(f"{status_server.url}{path}")
+    page.goto(f"{status_server.url}{STATUS}")
     expect(page.locator("#job-status .step-current .step-label")).to_have_text("Storing Triples")
-    assert_one_reload(page, f"{status_server.url}{path}", lambda: status_server.call(release(loaded)))
+    assert_one_reload(page, f"{status_server.url}{STATUS}", lambda: status_server.call(release(loaded)))
     expect(page.locator("#job-status .step-label").last).to_have_text("Published")
     assert not marked(page)
 
@@ -584,6 +613,135 @@ def test_header_shows_new_ontology(page: Page, status_server: OwnServer, path: s
     expect(page.locator("main h1")).to_have_text("New ontology")
 
 
+def hold_removal(server: OwnServer) -> asyncio.Event:
+    """Hold the deletion after a job's end, once a load has been replaced; return the gate that lets it go on."""
+    jobs = server.app.state.jobs
+    remove, removed = jobs._remove_unserved, asyncio.Event()
+
+    async def held(state: JobState, retired: bool) -> None:
+        if retired:
+            await removed.wait()
+        await remove(state, False)  # without the wait for requests
+
+    jobs._remove_unserved = held
+    return removed
+
+
+def open_during_replacement(page: Page, server: OwnServer, path: str) -> tuple[asyncio.Event, asyncio.Event]:
+    """Open a page while a load that replaces another runs; return the gate that lets it end, and `hold_removal`'s."""
+    jobs = server.app.state.jobs
+    load_stage(server, derived_stage())
+    removed, loaded = hold_removal(server), asyncio.Event()
+    jobs.register(JobStage.LOADING, gate(loaded))
+    server.call(jobs.start())
+    page.goto(f"{server.url}{path}")
+    expect(page.locator("#job-status .pill")).to_have_text("Running")
+    mark(page)
+    return loaded, removed
+
+
+def replace_load(page: Page, server: OwnServer, path: str) -> asyncio.Event:
+    """Open a page while a load that replaces another runs, and let that load end; return `hold_removal`'s gate."""
+    loaded, removed = open_during_replacement(page, server, path)
+    server.call(release(loaded))
+    return removed
+
+
+@pytest.mark.parametrize("path", [STATUS, UPLOAD])
+def test_status_polls_while_removing(page: Page, status_server: OwnServer, path: str) -> None:
+    """Check that the pages say the previous ontology is being removed, and are then up to date.
+
+    The status page loads anew, once; the upload page is updated in place, keeping what's chosen.
+    """
+    removed = replace_load(page, status_server, path)
+    expect(page.locator("#job-status .pill")).to_have_text("Ready")
+    expect(page.locator("#job-status .finishing")).to_have_text("Removing the previous ontology…")
+    button = page.get_by_role("button", name="Upload")
+    if path == UPLOAD:
+        expect(button).to_be_disabled()
+    wait_for_swap(page, "job-status")
+    assert marked(page)
+    page.goto(f"{status_server.url}{path}")  # a page opened meanwhile
+    if path == UPLOAD:
+        expect(button).to_be_disabled()
+        expect(page.locator("#upload-wait")).to_contain_text("browl is removing the previous ontology")
+    if path == UPLOAD:
+        mark(page)
+        status_server.call(release(removed))
+    else:
+        assert_one_reload(page, f"{status_server.url}{path}", lambda: status_server.call(release(removed)))
+    expect(page.locator("#job-status .finishing")).to_have_count(0)
+    expect(page.locator("#job-status .pill")).to_have_text("Ready")
+    assert marked(page) == (path == UPLOAD)  # which is updated in place
+    if path == UPLOAD:
+        expect(button).to_be_enabled()
+        expect(page.locator("#upload-wait")).to_have_count(0)
+    assert_polls_stopped(page)
+
+
+def test_load_finishing_noticed(page: Page, status_server: OwnServer) -> None:
+    """Check that an open upload page's notice, help and Upload button say when the load is ready but still finishing.
+
+    The page is updated in place, keeping what's chosen, and the polls leave the open help box open.
+    """
+    loaded, removed = open_during_replacement(page, status_server, UPLOAD)
+    page.set_input_files("#ontology", DATA / "routing.ttl")
+    notice, help_text = page.locator(".notice"), page.locator("#upload-wait")
+    page.locator(".heading-line .help summary").click()
+    wait_for_swap(page, "job-status")
+    expect(help_text).to_be_visible()
+    expect(help_text).to_have_text(REASON)
+    status_server.call(release(loaded))
+    expect(notice).to_have_text("Load finishing")
+    finishing = "browl is removing the previous ontology; you can upload once that's done."
+    expect(help_text).to_have_text(finishing)
+    wait_for_swap(page, "job-status")
+    expect(help_text).to_be_visible()
+    button = page.get_by_role("button", name="Upload")
+    button.click(force=True)
+    assert bubble(page) == finishing
+    expect(button).to_have_accessible_description(finishing)
+    status_server.call(release(removed))
+    expect(button).to_be_enabled()
+    expect(notice).to_have_count(0)
+    assert marked(page)
+    assert chosen_files(page) == ["routing.ttl"]
+
+
+def test_uploading_notice_kept(page: Page, status_server: OwnServer) -> None:
+    """Check that a status that comes while the form is being sent doesn't replace the notice to stay on the page."""
+    page.goto(f"{status_server.url}{UPLOAD}")
+    start_endless_job(status_server)
+    requests: list[Route] = []
+    page.route(f"{status_server.url}{UPLOAD}", lambda route: requests.append(route))
+    page.set_input_files("#ontology", DATA / "routing.ttl")
+    page.get_by_role("button", name="Upload").click()
+    # As the response to a poll sent before the click would.
+    page.evaluate("(url) => htmx.ajax('GET', url, { target: '#job-status', swap: 'outerHTML' })", STATUS)
+    expect(page.locator("#job-status .pill")).to_have_text("Running")
+    page.wait_for_timeout(POLL_S * 1000)
+    expect(page.locator(".notice")).to_have_text("Uploading - stay on this page")
+    assert [route.request.method for route in requests] == ["POST"]
+    requests[0].abort()
+
+
+@NO_JS
+@pytest.mark.parametrize("path", [STATUS, UPLOAD])
+def test_status_refreshes_while_removing_without_javascript(
+    page: Page, status_server: OwnServer, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """Check that, without JavaScript, the pages refresh while the previous ontology is removed, and then stop."""
+    monkeypatch.setattr(browl.admin, "STATUS_POLL_S", REFRESH_S)
+    removed = replace_load(page, status_server, path)
+    expect(page.locator("#job-status .finishing")).to_have_text("Removing the previous ontology…")
+    page.wait_for_event("request", lambda request: request.is_navigation_request())
+    status_server.call(release(removed))
+    expect(page.locator("#job-status .finishing")).to_have_count(0)
+    expect(page.locator('meta[http-equiv="refresh"]')).to_have_count(0)
+    if path == UPLOAD:
+        expect(page.get_by_role("button", name="Upload")).to_be_enabled()
+
+
 def record_navigations(page: Page) -> list[tuple[str, str]]:
     """Return a list that records the page's navigations from now on, as (method, URL)."""
     navigations: list[tuple[str, str]] = []
@@ -616,20 +774,205 @@ def refuse_upload(page: Page, server: OwnServer) -> tuple[asyncio.Event, list[tu
     return loaded, record_navigations(page)
 
 
-def test_refused_upload_page_loads_afresh(page: Page, status_server: OwnServer) -> None:
-    """Check that a refused upload's page, once the running job ends, is fetched afresh, not re-posted (#101).
+def test_refused_upload_page_updated(page: Page, status_server: OwnServer) -> None:
+    """Check that a refused upload's page, once the running job ends, is brought up to date, not re-posted (#101).
 
     Reloading the page would re-send the form, which starts another upload (headless Chromium re-posts without asking).
     """
     loaded, navigations = refuse_upload(page, status_server)
-    with page.expect_navigation():
-        status_server.call(release(loaded))
+    status_server.call(release(loaded))
     nav = page.get_by_role("navigation", name="Site")
     expect(nav.get_by_role("link", name="New ontology")).to_be_visible()
     expect(page.get_by_role("alert")).to_have_count(0)
     page.wait_for_timeout(POLL_S * 3 * 1000)
-    assert navigations == [("GET", f"{status_server.url}{UPLOAD}")]
+    assert navigations == []
     assert status_server.call(status_server.app.state.jobs.current()).generation == 1
+
+
+REASON = "A load is running; you can upload once it ends. You can leave this page meanwhile."
+"""Why the Upload button is blocked while a load runs."""
+
+
+def chosen_files(page: Page) -> list[str]:
+    """Return the names of the files chosen in the upload form."""
+    names: list[str] = page.evaluate("Array.from(document.getElementById('ontology').files, (file) => file.name)")
+    return names
+
+
+def bubble(page: Page) -> str:
+    """Return the browser's validation message on the element in focus, which its bubble shows."""
+    message: str = page.evaluate("document.activeElement.validationMessage ?? ''")
+    return message
+
+
+def test_next_upload_prepared_during_load(page: Page, status_server: OwnServer) -> None:
+    """Check that, with JS, the next upload can be prepared while a load runs, and sent once it ends.
+
+    Only the Upload button is blocked: a click on it, or Enter, says why, in the browser's bubble, and sends nothing.
+    Once the load ends, the page is updated in place, keeping what's chosen.
+    """
+    jobs = status_server.app.state.jobs
+    loaded = asyncio.Event()
+    jobs.register(JobStage.LOADING, gate(loaded))
+    jobs.register(JobStage.PRE_CACHING, derived_stage([], f"{EX}/new", title="New ontology"))
+    status_server.call(jobs.start())
+    watch_policy(page)
+    page.goto(f"{status_server.url}{UPLOAD}")
+    mark(page)
+    navigations = record_navigations(page)
+    button, elk = page.get_by_role("button", name="Upload"), page.get_by_role("radio", name="ELK")
+    option = page.locator("[name=stop_serving]")
+    expect(button).to_have_accessible_description(REASON)
+    button.click(force=True)  # Playwright waits for an aria-disabled button to be enabled
+    assert bubble(page) == REASON  # not the missing file's
+    elk.check()
+    option.check()
+    page.set_input_files("#ontology", DATA / "routing.ttl")
+    elk.press("Enter")
+    assert bubble(page) == REASON
+    expect(button).to_be_focused()
+    status_server.call(release(loaded))
+    expect(button).to_be_enabled()
+    expect(page.locator(".notice")).to_have_count(0)
+    expect(page.get_by_role("navigation", name="Site").get_by_role("link", name="New ontology")).to_be_visible()
+    expect(page).to_have_title(re.compile("New ontology"))
+    expect(page.locator("#job-status .pill")).to_have_text("Ready")
+    assert_polls_stopped(page)
+    assert marked(page)
+    assert navigations == []
+    expect(elk).to_be_checked()
+    expect(option).to_be_checked()
+    with page.expect_navigation():
+        button.click()
+    state = status_server.call(jobs.current())
+    assert (state.generation, state.reasoner, state.stop_serving) == (2, Reasoner.ELK, True)
+    assert state.upload_name == "routing.ttl"
+
+
+def test_upload_page_update_retried(page: Page, status_server: OwnServer) -> None:
+    """Check that, if the upload page can't be updated once a load ends, it tries again at the next poll."""
+    loaded = asyncio.Event()
+    status_server.app.state.jobs.register(JobStage.LOADING, gate(loaded))
+    status_server.call(status_server.app.state.jobs.start())
+    page.goto(f"{status_server.url}{UPLOAD}")
+    page.set_input_files("#ontology", DATA / "routing.ttl")
+    tries: list[Route] = []
+
+    def fail_twice(route: Route) -> None:
+        tries.append(route)
+        if len(tries) == 1:
+            route.abort()
+        elif len(tries) == 2:
+            route.fulfill(status=503, body="")
+        else:
+            route.continue_()
+
+    page.route(f"{status_server.url}{UPLOAD}", fail_twice)
+    status_server.call(release(loaded))
+    expect(page.get_by_role("button", name="Upload")).to_be_enabled()
+    assert len(tries) == 3
+    assert chosen_files(page) == ["routing.ttl"]
+
+
+def test_polls_wait_for_page_update(page: Page, status_server: OwnServer) -> None:
+    """Check that no poll is sent while the upload page is updated after a load, however slowly.
+
+    A poll would find the load ended too, and update the page again, or load it anew, which loses what's chosen.
+    """
+    loaded = asyncio.Event()
+    status_server.app.state.jobs.register(JobStage.LOADING, gate(loaded))
+    status_server.call(status_server.app.state.jobs.start())
+    page.goto(f"{status_server.url}{UPLOAD}")
+    page.set_input_files("#ontology", DATA / "routing.ttl")
+    mark(page)
+    held: list[Route] = []
+    page.route(f"{status_server.url}{UPLOAD}", lambda route: held.append(route))
+    with page.expect_request(f"{status_server.url}{UPLOAD}"):
+        status_server.call(release(loaded))
+    assert_polls_stopped(page)
+    held[0].continue_()
+    expect(page.get_by_role("button", name="Upload")).to_be_enabled()
+    assert_polls_stopped(page)
+    assert len(held) == 1
+    assert marked(page)
+    assert chosen_files(page) == ["routing.ttl"]
+
+
+def test_update_ties_filters_to_new_load(page: Page, status_server: OwnServer, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that the upload page's update gives the search form the new load, so older saved filters don't apply."""
+    load_stage(status_server, derived_stage())
+    jobs = status_server.app.state.jobs
+    loaded = asyncio.Event()
+    jobs.register(JobStage.LOADING, gate(loaded))
+    status_server.call(jobs.start())
+    page.goto(f"{status_server.url}{UPLOAD}")
+    search = page.locator("#site-search")
+    before = search.get_attribute("data-load")
+    mark(page)
+    monkeypatch.setattr(tests.helpers, "LOADED_AT", tests.helpers.LOADED_AT + timedelta(days=1))
+    status_server.call(release(loaded))
+    expect(page.get_by_role("button", name="Upload")).to_be_enabled()
+    after = search.get_attribute("data-load")
+    assert marked(page)
+    assert None not in {before, after}
+    assert after != before
+    page.reload()
+    expect(search).to_have_attribute("data-load", after or "")
+
+
+def test_refused_upload_page_blocks_only_button(page: Page, status_server: OwnServer) -> None:
+    """Check that a refused upload's page, while a load runs, blocks only the Upload button, which says why."""
+    refuse_upload(page, status_server)
+    expect(page.get_by_role("radio", name="ELK")).to_be_enabled()
+    button = page.get_by_role("button", name="Upload")
+    expect(button).to_be_disabled()
+    button.click(force=True)
+    assert bubble(page) == REASON
+
+
+def test_refusal_shown_until_uploads_can_start(page: Page, status_server: OwnServer) -> None:
+    """Check that why an upload was refused still shows while the load is finishing, and goes once uploads can start."""
+    load_stage(status_server, derived_stage())
+    removed = hold_removal(status_server)
+    loaded, _ = refuse_upload(page, status_server)
+    status_server.call(release(loaded))
+    expect(page.locator(".notice")).to_have_text("Load finishing")
+    expect(page.locator("#upload-error")).to_be_visible()
+    status_server.call(release(removed))
+    expect(page.get_by_role("button", name="Upload")).to_be_enabled()
+    expect(page.locator("#upload-error")).to_have_count(0)
+
+
+def test_signed_out_during_load(page: Page, status_server: OwnServer) -> None:
+    """Check that, if the upload page isn't there once a load ends, as when signed out, what's there instead shows."""
+    loaded = asyncio.Event()
+    status_server.app.state.jobs.register(JobStage.LOADING, gate(loaded))
+    status_server.call(status_server.app.state.jobs.start())
+    page.goto(f"{status_server.url}{UPLOAD}")
+    sign_in_page = "<!DOCTYPE html><title>Sign in</title><h1>Sign in</h1>"
+    page.route(f"{status_server.url}{UPLOAD}", lambda route: route.fulfill(content_type="text/html", body=sign_in_page))
+    status_server.call(release(loaded))
+    expect(page.locator("h1")).to_have_text("Sign in")
+    assert page.url == f"{status_server.url}{UPLOAD}"
+
+
+@NO_JS
+def test_upload_form_dimmed_without_javascript(
+    page: Page, status_server: OwnServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Check that, without JavaScript, the whole form is disabled while a load runs, all of it dimmed alike."""
+    monkeypatch.setattr(browl.admin, "STATUS_POLL_S", 60)  # no refresh while it's checked
+    start_endless_job(status_server)
+    page.goto(f"{status_server.url}{UPLOAD}")
+    for control in (
+        page.get_by_role("radio", name="ELK"),
+        page.locator("[name=stop_serving]"),
+        page.locator("#ontology"),
+        page.get_by_role("button", name="Upload"),
+    ):
+        expect(control).to_be_disabled()
+    for dimmed in ("label:has([value=elk])", "#stop-serving-label", "[name=stop_serving]", "#ontology", ".button"):
+        expect(page.locator(f".upload {dimmed}")).to_have_css("opacity", "0.5")
 
 
 @NO_JS
@@ -648,6 +991,169 @@ def test_refused_upload_page_refreshes_without_javascript(
     assert navigations
     assert set(navigations) == {("GET", f"{status_server.url}{UPLOAD}")}
     assert status_server.call(status_server.app.state.jobs.current()).generation == 1
+
+
+def test_stop_serving_ticked_only_by_its_box(page: Page, status_server: OwnServer) -> None:
+    """Check that clicking the text of the option to stop serving, or its help, doesn't tick its box."""
+    page.goto(f"{status_server.url}{UPLOAD}")
+    text = "Stop serving the current ontology during the load"
+    box = page.get_by_role("checkbox", name=text, exact=True)
+    page.get_by_text(text, exact=True).click()
+    page.locator(".help summary").click()
+    page.locator("#stop-serving-note").click()
+    expect(box).not_to_be_checked()
+    page.keyboard.press("Escape")
+    box.click()
+    expect(box).to_be_checked()
+
+
+@pytest.mark.parametrize("width", [1280, 375])
+@pytest.mark.parametrize("running", [False, True], ids=["idle", "running"])
+def test_upload_help(page: Page, status_server: OwnServer, width: int, running: bool) -> None:
+    """Check that the option's help is folded away, opens within the page, also during a load, and closes as menus do.
+
+    Folded or not, it describes the checkbox to screen readers.
+    """
+    if running:
+        start_endless_job(status_server)
+    page.set_viewport_size({"width": width, "height": 800})
+    page.goto(f"{status_server.url}{UPLOAD}")
+    summary, note = page.locator(".upload .help summary"), page.locator("#stop-serving-note")
+    expect(note).to_be_hidden()
+    expect(page.locator("[name=stop_serving]")).to_have_accessible_description(re.compile("there isn't room for both"))
+    summary.click()
+    expect(note).to_be_visible()
+    shown = box(note)
+    assert shown["x"] >= 0
+    assert shown["x"] + shown["width"] <= width
+    note.click()
+    expect(note).to_be_visible()
+    page.locator("main h1").click()
+    expect(note).to_be_hidden()
+    summary.click()
+    page.keyboard.press("Escape")
+    expect(note).to_be_hidden()
+    expect(summary).to_be_focused()
+
+
+def widen_text(page: Page) -> None:
+    """Space out the letters of the page's content, as a font wider than macOS's would.
+
+    The upload page's heading is then about as wide as in CI's Linux font, a quarter wider.
+    """
+    page.evaluate(
+        """() => {
+            const sheet = new CSSStyleSheet(); // a <style> would break the Content-Security-Policy
+            sheet.replaceSync("main * { letter-spacing: 0.15em; }");
+            document.adoptedStyleSheets = [sheet];
+        }"""
+    )
+
+
+def place(locator: Locator) -> FloatRect:
+    """Return an element's bounding box in the page, wherever it's scrolled to."""
+    shown = box(locator)
+    return {**shown, "y": shown["y"] + locator.page.evaluate("scrollY")}
+
+
+def upload_layout(page: Page) -> list[FloatRect]:
+    """Return where the parts of the upload page around its notice are: the admin links, the heading and the form."""
+    parts = ("main nav[aria-label=Admin]", "main h1", ".upload-controls > fieldset")
+    return [place(page.locator(part)) for part in parts]
+
+
+def assert_nothing_moved(page: Page, before: list[FloatRect]) -> None:
+    """Check that `upload_layout` is as before, but for the browser's rounding."""
+    for part, was in zip(upload_layout(page), before, strict=True):
+        assert part == pytest.approx(was, abs=0.1)
+
+
+def assert_notice_fits(page: Page, before: list[FloatRect], width: int) -> None:
+    """Check that the upload page's notice has moved nothing, and covers nothing, and that its help box fits.
+
+    Args:
+        page: The upload page, with a notice.
+        before: `upload_layout` without one.
+        width: The window's width.
+    """
+    assert_nothing_moved(page, before)
+    links, heading, form = before
+    summary = page.locator(".heading-line .help summary")
+    for part in (place(page.locator(".notice")), place(summary)):
+        assert part["x"] + part["width"] <= width
+        assert part["y"] >= links["y"] + links["height"]
+        assert part["y"] + part["height"] <= form["y"]
+        beside = part["x"] >= heading["x"] + heading["width"]
+        assert beside or part["y"] >= heading["y"] + heading["height"]
+        assert beside or width < 640
+    summary.click()
+    shown = place(page.locator("#upload-wait"))
+    assert shown["x"] >= 0
+    assert shown["x"] + shown["width"] <= width
+    assert shown["y"] >= heading["y"] + heading["height"]
+    assert_nothing_moved(page, before)
+
+
+@pytest.mark.parametrize("font", PHONE_FONTS)
+@pytest.mark.parametrize("width", [1280, 375, 320])
+def test_load_notice_moves_nothing(font_page: Page, status_server: OwnServer, width: int, font: int) -> None:
+    """Check that the notice of a running load is beside the heading, or on a phone below it, moving nothing."""
+    page = font_page
+    page.set_viewport_size({"width": width, "height": 800})
+    page.goto(f"{status_server.url}{UPLOAD}")
+    widen_text(page)
+    before = upload_layout(page)
+    start_endless_job(status_server)
+    page.reload()
+    widen_text(page)
+    expect(page.locator(".notice")).to_have_text("Load in progress")
+    assert_notice_fits(page, before, width)
+    expect(page.locator("#upload-wait")).to_have_text(REASON)
+
+
+@pytest.mark.parametrize("font", PHONE_FONTS)
+@pytest.mark.parametrize("width", [1280, 375, 320])
+def test_uploading_notice_moves_nothing(font_page: Page, status_server: OwnServer, width: int, font: int) -> None:
+    """Check that the longest notice, shown while the form is sent, is where a load's is, moving nothing either."""
+    page = font_page
+    page.set_viewport_size({"width": width, "height": 800})
+    page.goto(f"{status_server.url}{UPLOAD}")
+    widen_text(page)
+    posts: list[Route] = []
+    page.route(f"{status_server.url}{UPLOAD}", lambda route: posts.append(route))
+    page.set_input_files("#ontology", DATA / "routing.ttl")
+    before = upload_layout(page)
+    page.get_by_role("button", name="Upload").click()
+    expect(page.locator(".notice")).to_have_text("Uploading - stay on this page")
+    assert_notice_fits(page, before, width)
+    posts[0].abort()
+
+
+def test_help_stays_with_text(page: Page, status_server: OwnServer) -> None:
+    """Check that the help's "?" is right after the last word it explains, at any width, never alone on a line."""
+    page.goto(f"{status_server.url}{UPLOAD}")
+    for width in range(320, 440, 4):
+        page.set_viewport_size({"width": width, "height": 800})
+        gap, drop = page.evaluate(
+            """() => {
+                const word = [...document.getElementById("stop-serving-label").getClientRects()].at(-1);
+                const mark = document.querySelector(".help summary").getBoundingClientRect();
+                return [mark.left - word.right, mark.top - word.top];
+            }"""
+        )
+        assert abs(gap) < 2, width
+        assert abs(drop) < 10, width
+
+
+@NO_JS
+def test_upload_help_without_javascript(page: Page, status_server: OwnServer) -> None:
+    """Check that, without JavaScript, the help's "?" opens and closes it."""
+    page.goto(f"{status_server.url}{UPLOAD}")
+    summary, note = page.locator(".help summary"), page.locator("#stop-serving-note")
+    summary.click()
+    expect(note).to_be_visible()
+    summary.click()
+    expect(note).to_be_hidden()
 
 
 @NO_JS
@@ -684,6 +1190,7 @@ def loading_server(
 ) -> tuple[OwnServer, asyncio.Event]:
     """Return `serve_routing`'s server, whose "loading" page polls every `POLL_S`, with a load held at storing.
 
+    The load has taken down the ontology served before.
     Also returns the gate that lets the load go on (`release`). Its pre-caching builds the same entities, so the
     ontology's page shows again once the load ends.
     """
@@ -691,7 +1198,8 @@ def loading_server(
     server = serve_routing(live_server)
     loaded = asyncio.Event()
     server.app.state.jobs.register(JobStage.LOADING, gate(loaded))
-    server.call(server.app.state.jobs.start())
+    server.call(server.app.state.jobs.start(stop_serving=True))
+    until_sync(lambda: server.app.state.jobs.state.site is SiteState.LOADING, "the ontology to be taken down")
     return server, loaded
 
 
@@ -881,6 +1389,9 @@ def test_upload_shows_progress(page: Page, status_server: OwnServer) -> None:
     expect(page.get_by_role("progressbar")).to_be_visible()
     sending = r"Sending the file: [\d.]+ (bytes|kB) of [\d.]+ kB \(\d+%\)|Sent [\d.]+ kB; waiting for the server…"
     expect(page.locator(".upload-progress p")).to_have_text(re.compile(sending))
+    expect(page.locator(".notice")).to_have_text("Uploading - stay on this page")
+    page.locator(".heading-line .help summary").click()
+    expect(page.locator("#upload-wait")).to_contain_text("keep this page open until it's sent")
     page.evaluate("document.querySelector('form.upload').requestSubmit()")  # as a second click would
     page.wait_for_timeout(POLL_S * 1000)
     assert len(posts) == 1
@@ -889,6 +1400,7 @@ def test_upload_shows_progress(page: Page, status_server: OwnServer) -> None:
     expect(page.locator("#job-status .pill")).to_have_text("Ready")
     expect(page.get_by_role("progressbar")).to_have_count(0)
     expect(button).to_be_enabled()
+    expect(page.locator(".notice")).to_have_count(0)
     assert page.url == f"{status_server.url}{UPLOAD}"
     assert len(posts) == 1
     assert status_server.call(status_server.app.state.jobs.current()).generation == 1
@@ -940,6 +1452,7 @@ def test_upload_failure_shown(page: Page, status_server: OwnServer, failure: str
     expect(page.get_by_role("alert")).to_have_text(message)
     expect(button).to_be_enabled()
     expect(page.locator(".upload-progress")).to_be_hidden()
+    expect(page.locator(".notice")).to_have_count(0)
     assert page.url == f"{status_server.url}{UPLOAD}"
 
 
@@ -1036,11 +1549,16 @@ def test_file_dropped_on_upload_form(page: Page, status_server: OwnServer, targe
     assert page.evaluate(DROP, [target, ["dropped.ttl", "other.ttl"]]) == [True, True, ["dropped.ttl"], 1]
 
 
-def test_file_dropped_on_disabled_upload_form(page: Page, status_server: OwnServer) -> None:
-    """Check that a file dropped on the upload form while it's disabled is ignored, and the browser doesn't open it."""
+def test_file_dropped_while_sending(page: Page, status_server: OwnServer) -> None:
+    """Check that a file dropped on the upload form while it's being sent is ignored; the browser doesn't open it."""
     page.goto(f"{status_server.url}{UPLOAD}")
-    page.evaluate("document.querySelector('.upload-controls').disabled = true")  # as while a job runs
-    assert page.evaluate(DROP, ["form.upload p:has(#ontology)", ["dropped.ttl"]]) == [True, True, [], 0]
+    posts: list[Route] = []
+    page.route(f"{status_server.url}{UPLOAD}", lambda route: posts.append(route))
+    page.set_input_files("#ontology", DATA / "routing.ttl")
+    page.get_by_role("button", name="Upload").click()
+    dropped = page.evaluate(DROP, ["form.upload p:has(#ontology)", ["dropped.ttl"]])
+    assert dropped == [True, True, ["routing.ttl"], 0]
+    posts[0].abort()
 
 
 # The page frame (P-14a, DESIGN.md §2.9)
@@ -11688,20 +12206,6 @@ def test_sort_tokens(page: Page, live_server: Callable[[FastAPI], OwnServer]) ->
 PHONE_WIDTHS = [320, 390]
 """Phone screen widths to check pages at: a small phone's, and a common one's."""
 
-PHONE_FONTS = [
-    pytest.param(16, id="default-font"),
-    pytest.param(
-        24,
-        marks=pytest.mark.not_in(
-            "webkit",
-            reason="WebKit can't set its default font size, and a root font size doesn't move media queries' "
-            "breakpoints",
-        ),
-        id="large-font",
-    ),
-]
-"""Font sizes to check pages at: the browser's default, and a raised one (`font_page`)."""
-
 PHONE_PAGES = [
     "/example.org/onto",
     "/example.org/onto?tab=usage",
@@ -11819,7 +12323,7 @@ def fold_home_lists(monkeypatch: pytest.MonkeyPatch) -> None:
     read_home = browl.lookup.read_home
 
     async def with_imports(request: HTTPRequest, state: JobState, meta: Meta) -> Home:
-        return await read_home(request, dataclasses.replace(state, imports=imports), meta)
+        return await read_home(request, with_served(state, imports=imports), meta)
 
     monkeypatch.setattr(browl.home, "_read_prefixes", read_prefixes)
     monkeypatch.setattr(browl.lookup, "read_home", with_imports)
@@ -12381,6 +12885,14 @@ def open_upload(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: 
     sign_in(page, server)
     page.goto(f"{server.url}{UPLOAD}")
     expect(page.locator("main h1")).to_be_visible()
+
+
+@scans("upload help open")
+def open_upload_help(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the help box on the admin upload page."""
+    open_upload(page, serve, monkeypatch)
+    page.locator(".help summary").click()
+    expect(page.locator(".help-panel")).to_be_visible()
 
 
 @scans("users")

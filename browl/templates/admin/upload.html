@@ -1,35 +1,65 @@
 {% extends "base.html" %}
-{# The upload form (A-2, A-3) and the load job's status (A-5, A-6), which htmx polls while a job runs; without JS
-   (U-17), the page refreshes itself instead, by a GET, so a refused upload's POST isn't re-sent. While a job runs,
-   the form is disabled, as the server would refuse it. The reasoner field comes before the file: the server reads the
-   form as it streams in, and needs the choice when the file starts. With JS, `static/upload.js` sends the form from
-   the page, showing how much of the file has been sent below it (P-31). #}
-{% block head %}{% if job.running %}<noscript><meta http-equiv="refresh" content="{{ poll_s }}; url={{ url_for('upload_page').path }}"></noscript>{% endif %}
+{% from "help.html" import help %}
+{# The upload form (A-2, A-3) and the load job's status (A-5, A-6), which htmx polls while a job runs or finishes;
+   without JS (U-17), the page refreshes itself instead, by a GET, so a refused upload's POST isn't re-sent. Meanwhile,
+   the form is disabled, as the server would refuse it; with JS, only its Upload button is blocked, and a click on it
+   says why. The other fields come before the file: the server reads the form as it streams in, and needs the choices
+   when the file starts. With JS, `static/upload.js` sends the form from the page, showing how much of the file has
+   been sent below it (P-31). #}
+{% block head %}{% if uploads_wait %}<noscript><meta http-equiv="refresh" content="{{ poll_s }}; url={{ url_for('upload_page').path }}"></noscript>{% endif %}
   <script src="{{ static_url('job-status.js') }}" defer></script>
   <script src="{{ static_url('upload.js') }}" defer></script>{% endblock %}
 {% block title %}Upload an ontology{% endblock %}
 {% block content %}
 {% set current = "upload_page" %}{% include "admin/_nav.html" %}
-<h1>Upload an ontology</h1>
+{# Why there can't be another upload now, on the heading's line, or on a phone in a space kept for the longest notice
+   below it, so that nothing moves as it comes and goes. While the form is being sent, `static/upload.js` shows the one
+   in the <template>. #}
+{% set uploading = "Uploading - stay on this page" %}
+{% macro notice(title, waits_for="") %}
+  {% set reason = caller() %}{# a nested call block can't use this macro's caller #}
+  <div class="with-help load-notice">
+    <span><strong class="pill pill-running notice" data-waits-for="{{ waits_for }}">{{ title }}</strong></span>
+    {%- call help("upload-wait", "why you can't upload now") %}{{ reason }}{% endcall %}
+  </div>
+{% endmacro %}
+<div class="heading-line" data-longest-notice="{{ uploading }}">
+  <h1>Upload an ontology</h1>
+  {% if job.running %}
+  {% call notice("Load in progress", "load") %}A load is running; you can upload once it ends. You can leave this page meanwhile.{% endcall %}
+  {% elif finishing %}
+  {% call notice("Load finishing", finishing) %}browl is {{ finishing }}; you can upload once that's done.{% endcall %}
+  {% else %}
+  <template>{% call notice(uploading) %}Your file is being uploaded; keep this page open until it's sent.{% endcall %}</template>
+  {% endif %}
+</div>
 {% if error %}
 <p id="upload-error" class="failure" role="alert">The upload was refused: {{ error }}</p>
 {% endif %}
-{% if job.running %}
-<p id="upload-wait" class="note">A load is running; you can upload once it ends.</p>
-{% endif %}
 <form class="upload" method="post" action="{{ url_for('upload').path }}" enctype="multipart/form-data">
-  <fieldset class="upload-controls"{% if job.running %} disabled aria-describedby="upload-wait"{% endif %}>
+  <fieldset class="upload-controls"{% if uploads_wait %} disabled aria-describedby="upload-wait"{% endif %}>
     <fieldset>
       <legend>Reasoner</legend>
       {% for reasoner, label in reasoners %}
       <label><input type="radio" name="reasoner" value="{{ reasoner }}"{% if loop.first %} checked{% endif %}> {{ label }}</label>
       {% endfor %}
     </fieldset>
+    <p class="note">Uploading replaces the current ontology once the new one is ready. Until then, or if the load
+      fails, the site keeps serving the current one.</p>
+    {# Not a <label>: clicking the text, e.g. to select and copy it, mustn't tick the box. #}
+    <div class="with-help">
+      <span><input type="checkbox" name="stop_serving" value="true" aria-labelledby="stop-serving-label" aria-describedby="stop-serving-note">
+        <span id="stop-serving-label">Stop serving the current ontology during the load</span></span>
+      {%- call help("stop-serving-note", "stopping the current ontology during the load") -%}
+      For when there isn't room for both: the current ontology is deleted before the new one's triples are stored. The
+      site then shows a "loading" page until the new one is ready; if the load fails after that, the site serves no
+      ontology until another is loaded.
+      {%- endcall %}
+    </div>
     <p>
       <label for="ontology">Ontology file (RDF/XML, Turtle or OWL Functional Syntax, optionally gzipped)</label>
       <input type="file" id="ontology" name="ontology" accept="{{ accept }}" required>
     </p>
-    <p class="note">Uploading replaces the current ontology; the site shows a "loading" page until the new one is ready.</p>
     <p><button type="submit" class="button primary">Upload</button></p>
   </fieldset>
   <div class="upload-progress" hidden>

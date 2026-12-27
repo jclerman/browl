@@ -13,7 +13,7 @@ import functools
 import logging
 import sqlite3
 import time
-from collections.abc import Callable, Coroutine, Iterator, Mapping
+from collections.abc import Callable, Collection, Coroutine, Iterator, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
@@ -222,19 +222,19 @@ def most_usages(table: DatabaseFile, source: DatabaseFile, hierarchy: EntityType
         return most
 
 
-def remove_others(data_dir: Path, keep: int) -> None:
-    """Delete every usage table but `keep`'s, and every temporary file a build left; the caller holds the lock.
+def remove_others(data_dir: Path, keep: Collection[int]) -> None:
+    """Delete every usage table but those of `keep`'s generations, and the temporary files their builds left.
 
-    A file it can't delete is logged, and left.
+    A kept generation's temporary files stay, as it may be building; its next build replaces them (`build_file`). A
+    file it can't delete is logged, and left.
     """
     directory = data_dir / USAGES_DIR
     if not directory.is_dir():
         return
     for path in directory.iterdir():
         stem = path.name.removesuffix(_SCRATCH_SUFFIX).removesuffix(_TEMP_SUFFIX).removesuffix(_SUFFIX)
-        temporary = path.name.endswith(_TEMP_SUFFIX)
-        old = path.name.endswith(_SUFFIX) and stem.isascii() and stem.isdigit() and int(stem) != keep
-        if (temporary or old) and path.is_file():
+        ours = path.name.endswith((_SUFFIX, _TEMP_SUFFIX)) and stem.isascii() and stem.isdigit()
+        if ours and int(stem) not in keep and path.is_file():
             logger.info("Deleting %s", path)
             try:
                 path.unlink(missing_ok=True)
@@ -343,6 +343,15 @@ class UsageTables:
         logger.info("Cancelling the usage table build of generation %d", build.generation)
         build.task.cancel()
         await asyncio.wait({build.task})  # not `await build.task`, whose CancelledError couldn't be told from ours
+
+    async def drop(self, keep: Collection[int]) -> None:
+        """Cancel the build, and close the connection being read, of a generation about to be deleted: not in `keep`."""
+        async with self._starting:
+            if self._build is not None and self._build.generation not in keep:
+                await self._cancel()
+            if self._reader is not None and self._reader.generation not in keep:
+                reader, self._reader = self._reader, None
+                reader.close()  # once the reads queued for it end
 
     async def wait(self) -> None:
         """Wait for the running build, if any, to end."""
@@ -518,7 +527,6 @@ class UsageTables:
                 # On the event loop, as it doesn't wait, so a cancel can't land while it takes the lock.
                 while not lock.acquire():
                     await asyncio.sleep(LOCK_RETRY_S)
-                await to_thread_shielded(remove_others, self.data_dir, generation)
                 if await to_thread_shielded(is_current, self.data_dir, generation, self.key):
                     await self._set_ready(generation)
                     return  # another worker built it meanwhile

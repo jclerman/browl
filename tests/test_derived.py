@@ -363,7 +363,7 @@ def test_remove_others(tmp_path: Path) -> None:
     (directory / "notes.txt").write_text("")
     (directory / "1.sqlite3-journal").write_text("")
     (directory / "x1.sqlite3").write_text("")
-    remove_others(tmp_path, 2)
+    remove_others(tmp_path, {2})
     assert sorted(path.name for path in directory.iterdir()) == [
         "1.sqlite3-journal",
         "2.sqlite3",
@@ -374,7 +374,7 @@ def test_remove_others(tmp_path: Path) -> None:
 
 def test_remove_others_without_directory(tmp_path: Path) -> None:
     """Cleaning up before any build does nothing."""
-    remove_others(tmp_path, 1)
+    remove_others(tmp_path, {1})
     assert not (tmp_path / DERIVED_DIR).exists()
 
 
@@ -384,7 +384,7 @@ def test_open_file_survives_removal(tmp_path: Path) -> None:
     make(tmp_path, 1)
     with closing(connect(tmp_path, 1, KEYS)) as connection:
         make(tmp_path, 2)
-        remove_others(tmp_path, 2)
+        remove_others(tmp_path, {2})
         assert connection.execute("SELECT count(*) FROM entity").fetchone()[0] == 1
 
 

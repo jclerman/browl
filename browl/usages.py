@@ -25,9 +25,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from itertools import batched
 
-from browl.derived import DerivedReader, ready_generation
+from browl.derived import DerivedReader, served_load
 from browl.enums import UsageRootKind, UsageSource, UsageSubjectGroup, UsageTableSource
-from browl.fuseki import UNION_GRAPHS, FusekiClient, SparqlError, dataset_graphs
+from browl.fuseki import FusekiClient, SparqlError, dataset_graphs
 from browl.jobs import JobState
 from browl.links import LOOKUP_BATCH
 from browl.loading import dataset_name
@@ -168,16 +168,13 @@ class UsageStore:
 
 
 def ready_store(state: JobState) -> tuple[int, tuple[IRI, ...]]:
-    """Return a job state's ready generation, and the default graphs that make its queries see its imports.
+    """Return a job state's served generation, and the default graphs that make its queries see its imports.
 
     Raises:
         NotCurrentError: No generation is ready.
     """
-    generation = ready_generation(state)
-    # Pages are served only once the latest job is ready, so its imports are the ready generation's; if a new job has
-    # started meanwhile, seeing the imports' graphs too is always right, if slower.
-    graphs = dataset_graphs(has_loaded_imports(state.imports)) if state.generation == generation else UNION_GRAPHS
-    return generation, graphs
+    served = served_load(state)
+    return served.generation, dataset_graphs(has_loaded_imports(served.imports))
 
 
 class UsageCounts:

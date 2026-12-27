@@ -14,9 +14,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from browl.api_models import bad_parameters_as_400, named_unions
 from browl.auth import require_admin
 from browl.compressed import GZIP_SUFFIX
-from browl.enums import Reasoner
+from browl.enums import Reasoner, SiteState, Work
 from browl.job_view import Activity, progress_context, usage_table_activity
-from browl.jobs import JobRunningError, JobState
+from browl.jobs import JobFinishingError, JobRunningError, JobState
 from browl.pages import API_PATH, is_htmx, link_root, same_origin, templates
 from browl.routes import router_path
 from browl.swagger_ui import swagger_ui_html
@@ -26,7 +26,7 @@ from browl.usage_tables import UsageTables
 logger = logging.getLogger(__name__)
 
 STATUS_POLL_S = 2
-"""How often the status fragment polls itself while a job runs, or background work does."""
+"""How often the status fragment polls itself while a job runs or finishes, or background work runs."""
 
 BACKGROUND_POLL = "background"
 """The query parameter of the status fragment's polls while only background work runs (`job_status`)."""
@@ -36,31 +36,58 @@ router = APIRouter(prefix="/admin", dependencies=[Depends(require_admin)])
 
 
 @router.get(router_path("status", router.prefix), response_class=HTMLResponse)
-async def job_status(request: Request) -> HTMLResponse:
+async def job_status(request: Request) -> Response:
     """Show the load job's stage, start time, and failed stage and reason (A-5, A-6).
 
-    An htmx request gets just the status fragment, which polls this route while a job runs; any other request gets a
-    page. A poll that finds the job ended gets `HX-Redirect` to a fresh GET of its page, so the header shows the new
-    ontology (#101); a reload would re-send a refused upload's POST. Only a running job's fragment polls, so no loop.
+    An htmx request gets just the status fragment, which polls this route while a job runs, and then until uploads can
+    start again (`JobRunner.finishing`); any other request gets a page. A poll that finds that over gets `HX-Redirect`
+    to a fresh GET of its page, so the header shows the new ontology (#101); a reload would re-send a refused upload's
+    POST. The fresh page's fragment doesn't poll so, so there's no loop. The upload page doesn't follow the redirect,
+    but updates itself in place, which keeps the file chosen (`static/upload.js`).
 
-    Once the job has ended, the fragment polls while background work runs, such as the usage table's build (P-27c),
-    with `?background`, so such a poll swaps in the fragment rather than redirecting; the polling stops once the work
-    ends.
+    After that, the fragment polls while background work runs, such as the usage table's build (P-27c), with
+    `?background`, so such a poll swaps in the fragment rather than redirecting; the polling stops once the work ends.
+
+    A client that accepts JSON and not HTML, such as the `browl` command, gets the state as JSON (`status_json`).
     """
     htmx = is_htmx(request)
     job = await request.app.state.jobs.current()
     headers = {"Cache-Control": "no-store"}
-    if htmx and not job.running and BACKGROUND_POLL not in request.query_params:
+    if wants_json(request):
+        return JSONResponse(status_json(job), headers=headers)
+    context = _status_context(request, job)
+    if htmx and not context["uploads_wait"] and BACKGROUND_POLL not in request.query_params:
         headers["HX-Redirect"] = _polling_page(request)
     return templates.TemplateResponse(
         request,
         "admin/_job_status.html" if htmx else "admin/status.html",
-        status_context(job, getattr(request.app.state, "usage_tables", None)),
+        context,
         headers=headers,
     )
 
 
-def status_context(job: JobState, tables: UsageTables | None = None) -> dict[str, Any]:
+def wants_json(request: Request) -> bool:
+    """Return whether the client accepts JSON and not HTML, as the `browl` command does and browsers don't."""
+    accept = request.headers.get("Accept", "")
+    return "application/json" in accept and "text/html" not in accept
+
+
+def status_json(job: JobState) -> dict[str, Any]:
+    """Return the latest load job's outcome so far, and which load the site serves, for `browl.cli.wait_for_load`.
+
+    `served_generation` is None while the site can't serve one, as during a rebuild of its derived data.
+    """
+    return {
+        "generation": job.generation,
+        "stage": job.stage,
+        "running": job.running,
+        "failed_stage": job.failed_stage,
+        "reason": job.reason,
+        "served_generation": job.ready_generation if job.site is SiteState.AVAILABLE else None,
+    }
+
+
+def status_context(job: JobState, tables: UsageTables | None = None, finishing: Work | None = None) -> dict[str, Any]:
     """Return what the status fragment (`admin/_job_status.html`) renders.
 
     That's the job, its progress, with the IRI a stage is working on (`progress_context`), and the background work.
@@ -68,6 +95,7 @@ def status_context(job: JobState, tables: UsageTables | None = None) -> dict[str
     Args:
         job: The job state.
         tables: The usage tables, whose build of the ready generation's table shows once no job is running.
+        finishing: What the ended job still holds up uploads for (`JobRunner.finishing`), if anything.
     """
     background: Activity | None = None
     background_failed = False
@@ -78,11 +106,19 @@ def status_context(job: JobState, tables: UsageTables | None = None) -> dict[str
     return {
         "job": job,
         **progress_context(job, with_iri=True),
+        "finishing": finishing,
+        "uploads_wait": job.running or finishing is not None,
         "background": background,
         "background_failed": background_failed,
         "background_poll": BACKGROUND_POLL,
         "poll_s": STATUS_POLL_S,
     }
+
+
+def _status_context(request: Request, job: JobState) -> dict[str, Any]:
+    """Return `status_context` for the app that got the request."""
+    state = request.app.state
+    return status_context(job, getattr(state, "usage_tables", None), state.jobs.finishing)
 
 
 def _polling_page(request: Request) -> str:
@@ -103,11 +139,12 @@ REASONER_LABELS = {Reasoner.NONE: "None", Reasoner.ELK: "ELK", Reasoner.HERMIT: 
 async def _upload_page(
     request: Request, error: str | None = None, status_code: int = status.HTTP_200_OK
 ) -> HTMLResponse:
+    job = await request.app.state.jobs.current()
     return templates.TemplateResponse(
         request,
         "admin/upload.html",
         {
-            **status_context(await request.app.state.jobs.current(), getattr(request.app.state, "usage_tables", None)),
+            **_status_context(request, job),
             "reasoners": list(REASONER_LABELS.items()),
             "accept": ",".join([*sorted(FORMATS), GZIP_SUFFIX]),  # browsers match only a file's last suffix
             "error": error,
@@ -118,12 +155,11 @@ async def _upload_page(
 
 
 async def refusal(request: Request, reason: str, status_code: int) -> Response:
-    """Return a refused upload's response: the upload page with the reason, or `{"detail": reason}`.
+    """Return a refused upload's response: the upload page with the reason, or `{"detail": reason}` (`wants_json`).
 
-    The JSON, as the API's errors have it, is for a client that accepts JSON and not HTML, such as the `browl` command.
+    The JSON is as the API's errors have it.
     """
-    accept = request.headers.get("Accept", "")
-    if "application/json" in accept and "text/html" not in accept:
+    if wants_json(request):
         return JSONResponse({"detail": reason}, status_code, headers={"Cache-Control": "no-store"})
     return await _upload_page(request, reason, status_code)
 
@@ -138,30 +174,39 @@ async def upload_page(request: Request) -> HTMLResponse:
 async def upload(request: Request) -> Response:
     """Start a load job that replaces the ontology with the uploaded file, streamed to the jobs volume (A-2, A-4).
 
-    The body is a multipart form: a `reasoner` field (`none`, `elk` or `hermit`), then an `ontology` file (`.ttl`,
-    `.rdf`, `.owl` as RDF/XML, or `.ofn`, each optionally gzipped, e.g. `.ttl.gz`). It's read as it streams in, so
-    FastAPI can't describe it.
+    The body is a multipart form: a `reasoner` field (`none`, `elk` or `hermit`), optionally a `stop_serving` field,
+    then an `ontology` file (`.ttl`, `.rdf`, `.owl` as RDF/XML, or `.ofn`, each optionally gzipped, e.g. `.ttl.gz`).
+    The current ontology is served until the new one is ready, and still is if the load fails; with `stop_serving` as
+    `true`, it's deleted once the new one's triples are about to be stored, to save space. The form is read as it
+    streams in, so FastAPI can't describe it.
 
-    On success, redirects to the upload page, which shows the job's progress; a refused upload gets the page with the
-    reason: 400 if the request was invalid, 403 if it came from another site's page, 409 if a job was already running,
-    413 if it's larger than `MAX_UPLOAD_BYTES` (a gzipped file, than a fifth of it as sent, or than all of it
-    decompressed), 507 if the jobs volume is full or would be, 500 if the file couldn't be stored for another reason. Or
-    the reason as JSON, for a client that asks for it (`refusal`).
+    On success, redirects to the upload page, which shows the job's progress; for a client that asks for JSON
+    (`wants_json`), the redirect's body has the job's `generation`, by which to follow it in the status route's JSON. A
+    refused upload gets the page with the reason: 400 if the request was invalid, 403 if it came from another site's
+    page, 409 if a job was already running, or what the last one no longer needs was still being removed, 413 if it's
+    larger than `MAX_UPLOAD_BYTES` (a gzipped file, than a fifth of it as sent, or than all of it decompressed), 507 if
+    the jobs volume is full or would be, 500 if the file couldn't be stored for another reason. Or the reason as JSON,
+    for a client that asks for it (`refusal`).
     """
     # A refusal before the body has been read (e.g. a bad suffix, or 409) responds while the browser may still be
     # sending a large file. Some browsers might then show a connection reset instead of the page (review C3); curl and
     # a client that sends the whole body first both got the page from uvicorn, so it's unconfirmed. If it shows up,
     # read and discard the rest of the body, up to a cap, before responding.
     try:
-        await receive_upload(request, request.app.state.jobs)
+        context = await receive_upload(request, request.app.state.jobs)
     except UploadError as error:
         return await refusal(request, str(error), error.status_code)
     except StorageError as error:
         code = status.HTTP_507_INSUFFICIENT_STORAGE if error.no_space else status.HTTP_500_INTERNAL_SERVER_ERROR
         return await refusal(request, str(error), code)
+    except JobFinishingError as error:
+        return await refusal(request, str(error), status.HTTP_409_CONFLICT)
     except JobRunningError:
         return await refusal(request, "a load job is already running", status.HTTP_409_CONFLICT)
-    return RedirectResponse(request.url_for("upload_page").path, status.HTTP_303_SEE_OTHER)
+    page = request.url_for("upload_page").path
+    if wants_json(request):
+        return JSONResponse({"generation": context.generation}, status.HTTP_303_SEE_OTHER, headers={"Location": page})
+    return RedirectResponse(page, status.HTTP_303_SEE_OTHER)
 
 
 @router.get("/openapi.json", include_in_schema=False)

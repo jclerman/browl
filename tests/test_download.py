@@ -15,6 +15,7 @@ import threading
 import tracemalloc
 import zlib
 from collections.abc import Callable, Iterator, MutableMapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any
 
@@ -40,11 +41,22 @@ from browl.download import (
     kept_hashes,
 )
 from browl.enums import FileSyntax, JobStage, Reasoner
-from browl.jobs import JOB_LOCK, STATE_DB, JobLock, JobState, JobStore, StageFunction
-from browl.jobtypes import ImportResult
+from browl.jobs import JOB_LOCK, STATE_DB, JobContext, JobLock, JobState, JobStore, ServedLoad, StageFunction
+from browl.jobtypes import ImportResult, StageError
+from browl.pages import RETRY_AFTER_S
 from browl.process import Completed
 from browl.rdf_formats import FORMAT_SPECS, RdfFormat
-from tests.helpers import AUTH_ON, WAIT_S, TestClient, derived_stage, make_app, parsed_rdf, until_sync
+from tests.helpers import (
+    AUTH_ON,
+    WAIT_S,
+    TestClient,
+    derived_stage,
+    make_app,
+    parsed_rdf,
+    served_load,
+    until_sync,
+    with_served,
+)
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
@@ -625,10 +637,10 @@ def test_unknown_version(path: str, method: str) -> None:
 
 
 def test_loading(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Check that while a load runs, a download gets the "loading" page (U-16); with no ontology, "not available"."""
+    """Check that with none served, a download gets "loading" while a load runs (U-16), else "not available"."""
     with serving({"ontology.ttl": TURTLE}) as client:
         state: JobState = client.app.state.jobs.state
-        running = dataclasses.replace(state, finished_at=None)
+        running = dataclasses.replace(state, finished_at=None, served=None)
 
         async def current() -> JobState:
             return running
@@ -970,9 +982,9 @@ def test_restart_records_hashes(
     Of a gzipped upload too whether it's one gzip member (C6), as `gzip.compress` writes it, so it's sent as stored.
     """
     with serving(files, reasoner, hashed=False) as client:
-        assert client.app.state.jobs.state.sha256 == {}
+        assert client.app.state.jobs.state.served.sha256 == {}
     with caplog.at_level(logging.INFO, logger="browl.jobs"), TestClient(make_app()) as client:
-        state: JobState = client.app.state.jobs.state
+        state: ServedLoad = client.app.state.jobs.state.served
         assert state.sha256 == recorded(files)
         assert state.single_gzip_member is any(name.endswith(".gz") for name in files)
         response = client.get(f"{DOWNLOAD}/served", headers=IDENTITY)
@@ -993,7 +1005,7 @@ def test_restart_records_hashes_of_files_left() -> None:
     with serving({"ontology.ttl": TURTLE, "reasoned.ttl": REASONED}, Reasoner.ELK, hashed=False) as client:
         (uploads(client) / "reasoned.ttl").unlink()
     with TestClient(make_app()) as client:
-        assert client.app.state.jobs.state.sha256 == {"ontology.ttl": sha(TURTLE)}
+        assert client.app.state.jobs.state.served.sha256 == {"ontology.ttl": sha(TURTLE)}
         assert client.get(f"{DOWNLOAD}/served").status_code == 404
         assert client.get(f"{DOWNLOAD}/uploaded", headers=IDENTITY).headers["etag"] == tag(TURTLE)
 
@@ -1006,7 +1018,7 @@ def test_kept_hashes_unreadable(data_dir: Path, tmp_path: Path, caplog: pytest.L
     (tmp_path / "secret.txt").write_bytes(b"secret")
     (directory / "reasoned.ttl").symlink_to(tmp_path / "secret.txt")
     with caplog.at_level(logging.WARNING, logger="browl.download"):
-        assert kept_hashes(data_dir, JobState(generation=1, reasoner=Reasoner.ELK)).sha256 == {}
+        assert kept_hashes(data_dir, dataclasses.replace(served_load(), reasoner=Reasoner.ELK)).sha256 == {}
     assert [record.getMessage() for record in caplog.records] == [
         f"Couldn't hash {directory / 'ontology.ttl.gz'}",
         f"Not hashing {directory / 'reasoned.ttl'}: reasoned.ttl is a symlink, not a regular file",
@@ -1017,12 +1029,12 @@ def test_restart_keeps_hashes() -> None:
     """Check that a restart leaves the hashes a load recorded, and records them only for one that recorded none."""
     with serving({"ontology.ttl": TURTLE}) as client:
         store = JobStore(client.app.state.settings.data_dir / STATE_DB)
-        store.write(dataclasses.replace(client.app.state.jobs.state, sha256={"ontology.ttl": sha(b"other")}))
+        store.write(with_served(client.app.state.jobs.state, sha256={"ontology.ttl": sha(b"other")}))
     with TestClient(make_app()) as client:
-        assert client.app.state.jobs.state.sha256 == {"ontology.ttl": sha(b"other")}
-        store.write(dataclasses.replace(client.app.state.jobs.state, sha256={}))
+        assert client.app.state.jobs.state.served.sha256 == {"ontology.ttl": sha(b"other")}
+        store.write(with_served(client.app.state.jobs.state, sha256={}))
     with TestClient(make_app()) as client:
-        assert client.app.state.jobs.state.sha256 == {"ontology.ttl": sha(TURTLE)}
+        assert client.app.state.jobs.state.served.sha256 == {"ontology.ttl": sha(TURTLE)}
 
 
 def test_restart_records_missing_hash(caplog: pytest.LogCaptureFixture) -> None:
@@ -1032,9 +1044,12 @@ def test_restart_records_missing_hash(caplog: pytest.LogCaptureFixture) -> None:
     """
     with serving({"ontology.ttl": TURTLE, "reasoned.ttl": REASONED}, Reasoner.ELK) as client:
         store = JobStore(client.app.state.settings.data_dir / STATE_DB)
-        store.write(dataclasses.replace(client.app.state.jobs.state, sha256={"ontology.ttl": sha(b"other")}))
+        store.write(with_served(client.app.state.jobs.state, sha256={"ontology.ttl": sha(b"other")}))
     with caplog.at_level(logging.INFO, logger="browl.jobs"), TestClient(make_app()) as client:
-        assert client.app.state.jobs.state.sha256 == {"ontology.ttl": sha(b"other"), "reasoned.ttl": sha(REASONED)}
+        assert client.app.state.jobs.state.served.sha256 == {
+            "ontology.ttl": sha(b"other"),
+            "reasoned.ttl": sha(REASONED),
+        }
         assert client.get(f"{DOWNLOAD}/served", headers=IDENTITY).headers["etag"] == tag(REASONED)
     assert "Recorded the SHA-256 of load job 1's reasoned.ttl" in caplog.messages
 
@@ -1050,7 +1065,7 @@ def test_restart_lock_held() -> None:
     assert other.acquire()
     try:
         with TestClient(make_app()) as client:
-            assert client.app.state.jobs.state.sha256 == {}
+            assert client.app.state.jobs.state.served.sha256 == {}
             response = client.get(f"{DOWNLOAD}/served", headers=IDENTITY)
             assert response.status_code == 503
             assert "text/html" in response.headers["content-type"]
@@ -1062,23 +1077,21 @@ def test_restart_lock_held() -> None:
 
 @pytest.mark.parametrize("path", ["served", "served.gz"])
 @pytest.mark.parametrize(
-    "other",
-    [
-        {"generation": 2, "sha256": {"ontology.ttl": sha(b"other")}},
-        {"sha256": {}},
-        {"sha256": {"reasoned.ttl": sha(REASONED)}},
-    ],
-    ids=["another-job", "unrecorded", "gap"],
+    "sha256",
+    [{}, {"reasoned.ttl": sha(REASONED)}],
+    ids=["unrecorded", "gap"],
 )
-def test_hashes_of_another_job(monkeypatch: pytest.MonkeyPatch, path: str, other: dict[str, Any]) -> None:
-    """Check that a download is "loading" if the job state has no hash of the served generation's file (S2).
+def test_hashes_missing(monkeypatch: pytest.MonkeyPatch, path: str, sha256: dict[str, str]) -> None:
+    """Check that a download is "loading" if the served load's record has no hash of its file (S2).
 
-    The home page then offers the files without hashes. That happens for a moment when another job has started since
-    a request passed the site's gate, or while another server worker records a load's hashes at startup; or for good
-    if a file couldn't be read then, until a start can.
+    The home page then offers the files without hashes. That happens for a moment while another server worker records
+    a load's hashes at startup; or for good if a file couldn't be read then, until a start can.
     """
     with serving({"ontology.ttl": TURTLE}) as client:
-        state = dataclasses.replace(client.app.state.jobs.state, **other)
+        now = datetime.now(UTC)
+        # The latest job's hashes, a later failed load's here, aren't the served load's.
+        job = JobState(2, JobStage.LOADING, now, now, JobStage.LOADING, "x", sha256={"ontology.ttl": sha(b"x")})
+        state = with_served(dataclasses.replace(job, served=client.app.state.jobs.state.served), sha256=sha256)
 
         async def current() -> JobState:
             return state
@@ -1457,7 +1470,7 @@ def test_kept_hashes_gzipped_upload_first(data_dir: Path) -> None:
     directory.mkdir(parents=True)
     (directory / "ontology.ttl").write_bytes(b"@prefix ex: <http://example.org/> .\nex:Stale a ex:Copy .\n")
     (directory / "ontology.ttl.gz").write_bytes(GZIPPED_TURTLE)
-    state = kept_hashes(data_dir, JobState(generation=1))
+    state = kept_hashes(data_dir, served_load())
     assert state.sha256 == {"ontology.ttl.gz": sha(GZIPPED_TURTLE), "ontology.ttl": sha(TURTLE)}
     assert state.single_gzip_member
 
@@ -1762,6 +1775,86 @@ def test_concurrent_conversion(monkeypatch: pytest.MonkeyPatch) -> None:
         results = [first.result()[0], second.result()[0]]
     assert results == [200, 200]
     assert len(calls) == 1
+
+
+@contextlib.contextmanager
+def _loading(client: TestClient) -> Iterator[None]:
+    """Run a load job, which waits in its imports stage, then fails, leaving the load before it served."""
+    started, release = threading.Event(), threading.Event()
+
+    async def held(context: JobContext) -> None:
+        started.set()
+        await anyio.to_thread.run_sync(release.wait, WAIT_S)
+        raise StageError("boom")
+
+    jobs = client.app.state.jobs
+    jobs.register(JobStage.IMPORTS, held)
+    client.call(jobs.start, Reasoner.NONE)
+    until_sync(started.is_set, "the load to start")
+    try:
+        yield
+    finally:
+        release.set()
+        client.call(jobs.wait)
+
+
+@pytest.mark.parametrize("elsewhere", [False, True], ids=["this worker's load", "another worker's"])
+def test_no_new_conversion_during_a_load(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, elsewhere: bool
+) -> None:
+    """Check that a conversion isn't started while a load runs, but one kept already is sent, as is any other download.
+
+    It's 503 to retry, `HEAD` too, and works once the load has ended.
+    """
+    _, release, calls = _held_conversion(monkeypatch)
+    release.set()
+    with serving({"ontology.ttl": ONTOLOGY_TURTLE}) as client:
+
+        def status_of(path: str, format_: str | None = None, method: str = "GET") -> int:
+            params = {} if format_ is None else {"format": format_}
+            code: int = client.request(method, f"{DOWNLOAD}/{path}", params=params).status_code
+            return code
+
+        assert status_of("served", "nt") == 200
+        store = JobStore(data_dir / STATE_DB)
+        ended = store.read()
+        with contextlib.nullcontext() if elsewhere else _loading(client):
+            if elsewhere:
+                store.write(dataclasses.replace(ended, generation=2, stage=JobStage.REASONING, finished_at=None))
+                until_sync(lambda: client.call(client.app.state.jobs.current).running, "the other's load to be seen")
+            for path in ("served", "served.gz"):
+                refused = client.get(f"{DOWNLOAD}/{path}", params={"format": "jsonld"})
+                assert refused.status_code == 503
+                assert refused.headers["Retry-After"] == str(RETRY_AFTER_S)
+                assert "while a new one is loading" in refused.json()["detail"]
+                assert status_of(path, "jsonld", "HEAD") == 503
+                assert [status_of(path, format_) for format_ in ("nt", "ttl", None)] == [200, 200, 200]
+            assert len(calls) == 1
+        if elsewhere:
+            store.write(ended)
+            until_sync(lambda: not client.call(client.app.state.jobs.current).running, "the other's end to be seen")
+        assert status_of("served", "jsonld") == 200
+        assert len(calls) == 2
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_load_starting_during_a_conversion(monkeypatch: pytest.MonkeyPatch, fails: bool) -> None:
+    """Check that a load leaves a running conversion to end: requests for it wait for it, and get it.
+
+    If it fails, as for lack of the memory the load takes, that isn't remembered, so it's tried again after the load.
+    """
+    started, release, calls = _held_conversion(monkeypatch, (lambda: Completed(-9)) if fails else None)
+    with serving({"ontology.ttl": ONTOLOGY_TURTLE}) as client:
+        path = f"{DOWNLOAD}/served?format=nt"
+        first = client.start_task_soon(_send_get, client.app, path, {})
+        until_sync(started.is_set, "the conversion to start")
+        with _loading(client):
+            second = client.start_task_soon(_send_get, client.app, path, {})
+            until_sync(lambda: _waiting(client, 1), "the second request to wait")
+            release.set()
+            assert [first.result()[0], second.result()[0]] == ([500, 503] if fails else [200, 200])
+        assert client.get(path).status_code == 200
+    assert len(calls) == (2 if fails else 1)
 
 
 def test_waiter_converts_after_unremembered_failure(monkeypatch: pytest.MonkeyPatch) -> None:

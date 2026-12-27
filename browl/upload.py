@@ -15,7 +15,7 @@ import logging
 import os
 import re
 import shutil
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Collection
 from contextlib import AsyncExitStack, aclosing, suppress
 from pathlib import Path, PureWindowsPath
 from typing import IO, TYPE_CHECKING, Any
@@ -37,7 +37,6 @@ from browl.enums import FileSyntax, Reasoner
 from browl.jobs import JobContext, JobRunner
 from browl.jobtypes import StageError
 from browl.outbox import OUTBOX_DIR, UPLOADS_DIR, check_regular, clear_outbox, remove_entry
-from browl.page_cache import clear_page_cache
 from browl.settings import Settings
 
 if TYPE_CHECKING:  # python_multipart defines it only for type checkers
@@ -47,7 +46,11 @@ logger = logging.getLogger(__name__)
 
 REASONER_FIELD = "reasoner"
 FILE_FIELD = "ontology"
+STOP_SERVING_FIELD = "stop_serving"
+"""The optional field that lets the site stop serving the current ontology during the load (`JobState.stop_serving`)."""
 
+FLAGS = {"true": True, "false": False}
+"""The values of `STOP_SERVING_FIELD`, which is false if it isn't given."""
 
 FORMATS = {".ttl": FileSyntax.TURTLE, ".rdf": FileSyntax.RDF_XML, ".owl": FileSyntax.RDF_XML, ".ofn": FileSyntax.OFN}
 """The file name suffixes accepted, and the syntax each says; an `.owl` file is taken to be RDF/XML, as OBO's are. Each
@@ -358,6 +361,7 @@ class _Upload:
         self.stack = stack
         self.settings: Settings = request.app.state.settings
         self.reasoner: Reasoner | None = None
+        self.stop_serving: bool | None = None
         self.syntax: FileSyntax | None = None  # the syntax the file's name says, once its part has started
         self.gunzip: Gunzip | None = None  # a gzipped file's decompression, which counts its size and hashes it
         self.sha256 = hashlib.sha256()  # the file's, as stored
@@ -390,6 +394,11 @@ class _Upload:
         self.field = options.get(b"name", b"").decode("utf-8", "replace")
         if self.field == REASONER_FIELD and self.reasoner is not None:
             raise UploadError(f"the form has more than one {REASONER_FIELD!r} field")
+        if self.field == STOP_SERVING_FIELD:
+            if self.stop_serving is not None:
+                raise UploadError(f"the form has more than one {STOP_SERVING_FIELD!r} field")
+            if self.syntax is not None:  # the job may have started without it
+                raise UploadError(f"the form's {STOP_SERVING_FIELD!r} field must come before its file")
         if self.field != FILE_FIELD:
             return
         if self.syntax is not None:
@@ -410,7 +419,7 @@ class _Upload:
         self.name = "".join(char for char in name if char.isprintable())[:MAX_NAME_CHARS]
 
     async def start(self) -> None:
-        """Check the file's start, claim the job, clear the page cache, and open the file, removing earlier uploads."""
+        """Check the file's start, claim the job, and open the file."""
         assert self.reasoner is not None and self.syntax is not None
         if not self.buffer:
             raise UploadError("the file is empty")
@@ -422,8 +431,9 @@ class _Upload:
             await self._in_thread(self.gunzip.feed, sample)
             self.sniffed, sample = len(sample), self.gunzip.sample
         check_syntax(sample, self.syntax, self.gzipped)
-        self.context = await self.stack.enter_async_context(self.runner.upload(self.reasoner, self.name, self.syntax))
-        clear_page_cache(self.request.app)
+        self.context = await self.stack.enter_async_context(
+            self.runner.upload(self.reasoner, self.name, self.syntax, bool(self.stop_serving))
+        )
         path = upload_path(self.settings.data_dir, self.context.generation, stored_suffix(self.syntax, self.gzipped))
         self.context.upload = path  # before opening, so `discard` removes whatever the open leaves
         self.file = await self._in_thread(_open, path)
@@ -443,10 +453,10 @@ class _Upload:
                 await self.runner.record_upload_progress(self.context)
             if len(self.buffer) >= WRITE_BYTES:
                 await self.flush()
-        elif self.field == REASONER_FIELD:
+        elif self.field in (REASONER_FIELD, STOP_SERVING_FIELD):
             self.value += data
             if len(self.value) > MAX_FIELD_BYTES:
-                raise UploadError(f"the {REASONER_FIELD!r} field is too long")
+                raise UploadError(f"the {self.field!r} field is too long")
 
     async def part_end(self) -> None:
         if self.field == FILE_FIELD:
@@ -459,6 +469,10 @@ class _Upload:
                 self.reasoner = Reasoner(value)
             except ValueError:
                 raise UploadError(f"unknown reasoner {value!r}") from None
+        elif self.field == STOP_SERVING_FIELD:
+            self.stop_serving = FLAGS.get(value := self.value.decode("utf-8", "replace"))
+            if self.stop_serving is None:
+                raise UploadError(f"the {STOP_SERVING_FIELD!r} field must be true or false, not {value!r}")
         self.field, self.value = None, b""
 
     @property
@@ -554,30 +568,35 @@ def _remove(path: Path, file: IO[bytes] | None) -> None:
 
 
 def _open(path: Path) -> IO[bytes]:
-    """Remove every earlier upload, which nothing needs once its job has ended, and open a new file for this one.
-
-    The outbox (`browl.outbox`) is emptied, but kept: the sandbox mounts it. A removal that fails, e.g. as a download
-    still writes its gzipped copy (`browl.download`), is logged, and doesn't fail the upload: what's left of that
-    entry is removed with the next one.
-    """
-    uploads = path.parent.parent
-    if uploads.is_dir():
-        for entry in uploads.iterdir():
-            if entry not in {path.parent, uploads / OUTBOX_DIR}:
-                try:
-                    remove_entry(entry)
-                except OSError:
-                    logger.warning("Couldn't remove all of %s; the next upload tries again", entry, exc_info=True)
-    clear_outbox(uploads.parent)
+    """Open a new file for the upload, emptying the outbox (`browl.outbox`)."""
+    clear_outbox(path.parent.parent.parent)
     path.parent.mkdir(parents=True, exist_ok=True)
     return path.open("wb")
+
+
+def remove_other_uploads(data_dir: Path, keep: Collection[int]) -> None:
+    """Delete every load's directory but those of `keep`'s generations, with its upload and what was made from it.
+
+    The outbox stays: the sandbox mounts it. A removal that fails, e.g. as a download still writes its gzipped copy
+    (`browl.download`), is logged: what's left of that entry is removed the next time.
+    """
+    uploads = data_dir / UPLOADS_DIR
+    if not uploads.is_dir():
+        return
+    kept = {OUTBOX_DIR, *map(str, keep)}
+    for entry in uploads.iterdir():
+        if entry.name not in kept:
+            try:
+                remove_entry(entry)
+            except OSError:
+                logger.warning("Couldn't remove all of %s; the next load tries again", entry, exc_info=True)
 
 
 async def receive_upload(request: Request, runner: JobRunner) -> JobContext:
     """Stream the form's file to the jobs volume within a new load job's uploading stage, and return the job's context.
 
-    The form has a `reasoner` field (a `Reasoner` value) and then an `ontology` file. On leaving, the job's other stages
-    run in the background.
+    The form has a `reasoner` field (a `Reasoner` value), optionally a `stop_serving` one (`FLAGS`), and then an
+    `ontology` file. On leaving, the job's other stages run in the background.
 
     Raises:
         UploadError: The request isn't a valid upload, or is too large for the limit or the free space. If it was

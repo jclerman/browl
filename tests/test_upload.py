@@ -46,7 +46,7 @@ from browl.upload import (
 from tests.helpers import TestClient, make_app, make_settings, static_href, until
 
 UPLOAD = routes.route_path("upload")
-UPLOAD_WAIT = "A load is running; you can upload once it ends."
+UPLOAD_WAIT = "A load is running; you can upload once it ends. You can leave this page meanwhile."
 pytestmark = pytest.mark.anyio
 
 TURTLE = b"@prefix ex: <http://example.org/> .\nex:a a ex:B .\n"
@@ -106,13 +106,19 @@ class Form(TypedDict, total=False):
     filename: str
     content: bytes
     reasoner: str | None
+    stop_serving: str | None
 
 
 def post(
-    client: TestClient, filename: str = "onto.ttl", content: bytes = TURTLE, reasoner: str | None = "none"
+    client: TestClient,
+    filename: str = "onto.ttl",
+    content: bytes = TURTLE,
+    reasoner: str | None = "none",
+    stop_serving: str | None = None,
 ) -> httpx2.Response:
-    """Post the upload form, its reasoner field first as a browser sends it, without following the redirect."""
-    data = {} if reasoner is None else {"reasoner": reasoner}
+    """Post the upload form, its file last as a browser sends it, without following the redirect."""
+    fields = {"reasoner": reasoner, "stop_serving": stop_serving}
+    data = {name: value for name, value in fields.items() if value is not None}
     return client.post(UPLOAD, data=data, files={"ontology": (filename, content)}, follow_redirects=False)
 
 
@@ -129,7 +135,8 @@ def test_upload_page(client: TestClient) -> None:
     text = response.text
     assert 'enctype="multipart/form-data"' in text
     assert f'action="{UPLOAD}"' in text
-    assert text.index('name="reasoner"') < text.index('name="ontology"')
+    assert text.index('name="reasoner"') < text.index('name="stop_serving"') < text.index('name="ontology"')
+    assert '<input type="checkbox" name="stop_serving" value="true" aria-labelledby="stop-serving-label"' in text
     assert '<input type="radio" name="reasoner" value="none" checked>' in text
     assert 'value="elk"' in text and 'value="hermit"' in text
     assert 'accept=".ofn,.owl,.rdf,.ttl,.gz"' in text
@@ -228,6 +235,14 @@ def test_upload_reasoner(client: TestClient, app: FastAPI, reasoner: Reasoner) -
     assert app.state.jobs.state.reasoner == reasoner
 
 
+@pytest.mark.parametrize(("value", "stops"), [(None, False), ("false", False), ("true", True)])
+def test_upload_stop_serving(client: TestClient, app: FastAPI, value: str | None, stops: bool) -> None:
+    """Check that the form's option to stop serving the current ontology is recorded with the job; off by default."""
+    assert post(client, stop_serving=value).status_code == 303
+    finish(client, app)
+    assert app.state.jobs.state.stop_serving is stops
+
+
 def test_upload_replaces(client: TestClient, app: FastAPI, data_dir: Path) -> None:
     """Check that each upload starts a new generation and removes the previous upload (A-4)."""
     post(client)
@@ -261,7 +276,7 @@ def test_upload_despite_leftovers(
     finish(client, app)
     assert app.state.jobs.state.stage is JobStage.READY
     assert leftover.is_dir()
-    assert f"Couldn't remove all of {leftover}; the next upload tries again" in caplog.messages
+    assert f"Couldn't remove all of {leftover}; the next load tries again" in caplog.messages
     monkeypatch.setattr(browl.upload, "remove_entry", remove)
     post(client)
     finish(client, app)
@@ -362,27 +377,6 @@ def test_upload_large(client: TestClient, app: FastAPI, data_dir: Path, monkeypa
     assert upload_path(data_dir, 1, ".ttl").read_bytes() == content
 
 
-def record_clears(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> list[tuple[bool, int, bool]]:
-    """Record each page cache clear: whether it's the app's, the job's generation, and whether its file was opened."""
-    cleared: list[tuple[bool, int, bool]] = []
-
-    def clear(cleared_app: FastAPI) -> None:
-        generation = app.state.jobs.state.generation
-        opened = upload_path(app.state.settings.data_dir, generation, ".ttl").exists()
-        cleared.append((cleared_app is app, generation, opened))
-
-    monkeypatch.setattr(browl.upload, "clear_page_cache", clear)
-    return cleared
-
-
-def test_upload_clears_page_cache(client: TestClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that an upload clears the page cache as soon as its job has started, before its file is stored."""
-    cleared = record_clears(app, monkeypatch)
-    post(client)
-    finish(client, app)
-    assert cleared == [(True, 1, False)]
-
-
 @pytest.mark.parametrize(
     ("kwargs", "reason"),
     [
@@ -391,6 +385,8 @@ def test_upload_clears_page_cache(client: TestClient, app: FastAPI, monkeypatch:
         ({"reasoner": "pellet"}, "unknown reasoner 'pellet'"),
         ({"reasoner": "x" * 100}, "field is too long"),
         ({"reasoner": None}, "field must come before its file"),
+        ({"stop_serving": "on"}, "the 'stop_serving' field must be true or false, not 'on'"),
+        ({"stop_serving": "x" * 100}, "the 'stop_serving' field is too long"),
         ({"content": b""}, "the file is empty"),
         ({"filename": "onto.rdf"}, "the file's name says RDF/XML, but its content looks like Turtle"),
         ({"filename": "onto.ttl", "content": RDFXML}, "says Turtle, but its content looks like RDF/XML"),
@@ -480,6 +476,15 @@ def test_refusal_as_json(client: TestClient, app: FastAPI, accept: str, json_wan
             + b"\r\n--b--\r\n",
             "the form has more than one 'reasoner' field",
         ),
+        (
+            {"Content-Type": FORM},
+            b'--b\r\nContent-Disposition: form-data; name="stop_serving"\r\n\r\ntrue\r\n'
+            b'--b\r\nContent-Disposition: form-data; name="stop_serving"\r\n\r\nfalse\r\n'
+            + FILE_START
+            + TURTLE
+            + b"\r\n--b--\r\n",
+            "the form has more than one 'stop_serving' field",
+        ),
         ({"Content-Type": FORM}, FILE_START + TURTLE, "the upload was cut short"),
     ],
 )
@@ -506,16 +511,17 @@ def test_refused_request(client: TestClient, app: FastAPI, headers: dict[str, st
             LONG + b'\r\n--b\r\nContent-Disposition: form-data; name="reasoner"\r\n\r\nnone\r\n--b--\r\n',
             "the form has more than one 'reasoner' field",
         ),
+        (  # not ignored, as the job has started as if it weren't given
+            LONG + b'\r\n--b\r\nContent-Disposition: form-data; name="stop_serving"\r\n\r\ntrue\r\n--b--\r\n',
+            "the form's 'stop_serving' field must come before its file",
+        ),
     ],
 )
-def test_failed_after_claim(
-    client: TestClient, app: FastAPI, data_dir: Path, monkeypatch: pytest.MonkeyPatch, body: bytes, reason: str
-) -> None:
+def test_failed_after_claim(client: TestClient, app: FastAPI, data_dir: Path, body: bytes, reason: str) -> None:
     """Check that a form found invalid once its job is claimed fails the job in the uploading stage (A-6).
 
-    The page cache was still cleared, and the partial file is removed.
+    The partial file is removed.
     """
-    cleared = record_clears(app, monkeypatch)
     response = client.post(UPLOAD, content=FILE_START + body, headers={"Content-Type": FORM})
     assert response.status_code == 400
     assert escape(reason) in response.text
@@ -527,7 +533,6 @@ def test_failed_after_claim(
     assert (state.upload_name, state.upload_syntax) == ("o.ttl", "Turtle")
     assert state.upload_bytes == len(LONG)
     assert "received before the failure" in response.text
-    assert cleared == [(True, 1, False)]
 
 
 def with_name(member: bytes, name_bytes: int) -> bytes:
@@ -874,7 +879,8 @@ def test_form_disabled_while_running(client: TestClient, loading: threading.Even
     assert loading.wait(timeout=5)
     text = client.get(UPLOAD).text
     assert '<fieldset class="upload-controls" disabled aria-describedby="upload-wait">' in text
-    assert f'<p id="upload-wait" class="note">{UPLOAD_WAIT}</p>' in text
+    assert "Load in progress</strong>" in text
+    assert f'id="upload-wait">{UPLOAD_WAIT}</div>' in text
 
 
 @pytest.mark.parametrize("ended", [False, True])

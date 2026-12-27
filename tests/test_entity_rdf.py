@@ -362,9 +362,9 @@ def test_query_fails(client: TestClient, monkeypatch: pytest.MonkeyPatch, caplog
 
 
 def test_loading(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that while a load runs, an entity's RDF gets the "loading" page, by its URL and its link."""
+    """Check that while a load runs with none served, an entity's RDF gets "loading", by its URL and its link."""
     state: JobState = client.app.state.jobs.state
-    running = dataclasses.replace(state, finished_at=None)
+    running = dataclasses.replace(state, finished_at=None, served=None)
 
     async def current() -> JobState:
         return running

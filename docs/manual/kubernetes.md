@@ -201,7 +201,9 @@ spec:
             - {name: FUSEKI_URL, value: "http://localhost:3030"}
             - {name: SANDBOX_SOCKET, value: /sandbox/runner.sock}
           resources:
-            requests: {memory: 2Gi}
+            # Enough for NCBITaxon, the largest ontology measured. No limits: passing one would stop the app mid-load.
+            # ephemeral-storage is for the temporary files a load writes to /var/tmp, which isn't on a volume.
+            requests: {memory: 4Gi, ephemeral-storage: 6Gi}
           volumeMounts:
             - {name: data, mountPath: /data}
             - {name: jobs, mountPath: /data/uploads}
@@ -366,6 +368,11 @@ spec:
 
 Notes:
 
+- The app needs the most memory and disk around a load, not while serving. For NCBITaxon, it peaked at 3.3 GiB of
+  memory, just after a load, and at 4.6 GB of temporary files in `/var/tmp`, during it. Those files are on the node's
+  own disk, so they count as the pod's ephemeral storage: if the node runs short of it, the pod can be evicted, which
+  fails the load. A smaller ontology needs less of both ([Requirements](operator.md#requirements)). Converting a
+  download to another format takes up to `CONVERSION_MAX_HEAP` more memory, which the request doesn't include.
 - Until the sandbox is up, a load that needs it (a reasoner, or an OWL Functional Syntax file or import) fails;
   browsing doesn't need it.
 - To move browl to another node, scale both Deployments to 0, move the label, and scale them back to 1.

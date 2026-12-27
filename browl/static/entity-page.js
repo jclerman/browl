@@ -2,7 +2,7 @@
 // hierarchy column's width. The stylesheet reacts to the checkboxes themselves, so they work without JS; this only
 // remembers their states in localStorage, across pages, including those the hash-IRI script moves into <main>. The
 // handle beside the column drags its width, or the arrow keys change it; a double click goes back to the default. And
-// the header's copy buttons, and its panels' light dismiss.
+// the header's copy buttons; and the light dismiss of its panels, and of every page's help boxes.
 (() => {
   "use strict";
   // Each toggle's checkbox id: its storage key, and its state when none is remembered. Only the other state's value
@@ -100,11 +100,11 @@
     );
   });
 
-  // The header's panels, the IRI's and the RDF menu (DESIGN.md §2.8), close as a menu does: when a press starts
-  // outside the open one (a press, not a click, so a drag that selects its text and ends outside keeps it), or on
-  // Escape while focus is in it or on nothing, which puts focus back on its summary. Without this script, their
-  // summaries close them.
-  const PANELS = ".entity-iri[open], .entity-rdf[open]";
+  // The header's panels, the IRI's and the RDF menu (DESIGN.md §2.8), and any page's help boxes (`help.html`), close as
+  // a menu does: when a press starts outside the open one (a press, not a click, so a drag that selects its text and
+  // ends outside keeps it), or on Escape while focus is in it or on nothing, which puts focus back on its summary.
+  // Without this script, their summaries close them.
+  const PANELS = ".entity-iri[open], .entity-rdf[open], .help[open]";
 
   document.addEventListener("pointerdown", (event) => {
     for (const panel of document.querySelectorAll(PANELS)) {

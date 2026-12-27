@@ -161,8 +161,7 @@ def test_not_available_without_ontology(client: TestClient, path: str) -> None:
 
 
 def test_not_available_after_failure(client: TestClient, app: FastAPI) -> None:
-    """Check that a failed load shows the "not available" page, without the failure reason."""
-    run_job(client, app)
+    """Check that a failed load with none served shows the "not available" page, without the failure reason."""
     run_job(client, app, reasoning=SECRET_REASON)
     assert app.state.jobs.state.site == SiteState.NOT_AVAILABLE
     response = client.get("/example.org/onto")
@@ -736,11 +735,12 @@ def test_restart_serves_loaded_ontology() -> None:
 
 
 def test_restart_after_interrupted_job(data_dir: Path) -> None:
-    """Check that an app started after a process stopped mid-job shows "not available", and why, to admins."""
+    """Check that an app started after a process stopped mid-job, with no load served, shows "not available".
+
+    Admins see why.
+    """
     started = datetime(2026, 1, 2, tzinfo=UTC)
-    JobStore(data_dir / STATE_DB).write(
-        JobState(generation=2, stage=JobStage.LOADING, started_at=started, ready_generation=1)
-    )
+    JobStore(data_dir / STATE_DB).write(JobState(generation=2, stage=JobStage.LOADING, started_at=started))
     with TestClient(make_app()) as client:
         response = client.get("/example.org/onto")
         assert response.status_code == 503

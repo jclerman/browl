@@ -43,14 +43,16 @@ from browl.accounts import AccountStore
 from browl.derived import DerivedReader, NotCurrentError
 from browl.enums import JobStage
 from browl.fuseki import FusekiClient, dataset_graphs, ping
+from browl.generations import Generations
 from browl.jobs import STATE_DB, JobContext, JobRunner, JobState, StageFunction
-from browl.page_cache import page_cache
+from browl.page_cache import clear_page_cache, page_cache
 from browl.pages import API_PATH, LOAD_PROGRESS_PATH, PageFrame, SiteGate, derived_not_current
 from browl.prctl import forbid_inspection
 from browl.precache import keys as precache_keys
 from browl.precache import stage as precache_stage
 from browl.precache.core import has_loaded_imports
 from browl.render import Renderer, RenderPool
+from browl.requests_in_progress import RequestsInProgress, TrackRequests
 from browl.settings import Settings, load_settings
 from browl.static import VersionedStaticFiles
 from browl.usage_tables import UsageTables
@@ -112,7 +114,7 @@ async def _warm_up_hierarchies(data_dir: Path, generation: int, keys: Mapping[st
 
 async def _start_usage_table(tables: UsageTables, state: JobState, settings: Settings, keys: Mapping[str, str]) -> None:
     """Build the ready generation's usage table, if it isn't current, once its derived database is."""
-    if state.running:
+    if state.served is None or not state.served.usable:
         return  # a job's, or a rebuild's, end starts it
     try:
         generation, graphs = ready_store(state)
@@ -173,7 +175,7 @@ def create_app(
         renderer: What renders panels' axioms, which tests replace; a `RenderPool` as the settings say if not given.
         stages: The load job's background stages; tests replace them. If not given: imports, reasoning, loading
             and pre-caching, and the derived database is rebuilt at startup if needed; if given, it never is. Either
-            way, each job that reaches ready deletes the previous derived databases.
+            way, what no load needs any longer is deleted (`browl.generations`).
         usage_tables: Whether to build the usage tables in the background (`browl.usage_tables`): after each job
             that reaches ready, and at startup if the ready generation's isn't current. If not given, only when
             `stages` isn't.
@@ -192,6 +194,7 @@ def create_app(
         app.state.conversions = download.Conversions()  # one at a time (`browl.download._convert`)
         # One entity at a time: Fuseki builds its RDF in its heap (`browl.entity_rdf.entity_rdf`).
         app.state.rdf_serializations = anyio.CapacityLimiter(1)
+        app.state.requests = RequestsInProgress()
         app.state.open_streams = anyio.CapacityLimiter(settings.max_download_streams)
         app.state.renderer = renderer or RenderPool.from_settings(settings)
         await app.state.renderer.start()
@@ -219,23 +222,27 @@ def create_app(
             keys = precache_keys.build_keys(settings, precache_stage.HOOKS)
             tables = app.state.usage_tables = UsageTables(settings.data_dir, app.state.sparql, keys)
             build_tables = stages is None if usage_tables is None else usage_tables
+            app.state.derived = DerivedReader(settings.data_dir, keys)
+            generations = Generations(settings, client, app.state.derived, tables, app.state.requests)
 
             async def on_ready(context: JobContext) -> None:
                 await _warm_up_hierarchies(settings.data_dir, context.generation, keys)
-                # Before older files are deleted, as it cancels an older generation's build, which reads its derived one
                 if build_tables:
                     try:
                         await tables.start(context.generation, dataset_graphs(has_loaded_imports(context.imports)))
                     except Exception:
                         logger.exception("Couldn't start the usage table build of generation %d", context.generation)
-                await precache_stage.remove_previous(context)
 
             app.state.jobs = await JobRunner.open(
-                settings, functions, on_ready=on_ready, kept_hashes=download.kept_hashes
+                settings,
+                functions,
+                on_ready=on_ready,
+                kept_hashes=download.kept_hashes,
+                on_switch=functools.partial(clear_page_cache, app),
+                remove_unserved=generations.remove_unserved,
             )
             if not settings.auth_disabled:  # else no token is used, and `SEED_ADMINS` may be unset only for now
                 await _settle_tokens(app.state.accounts)
-            app.state.derived = DerivedReader(settings.data_dir, keys)
             app.state.search = search.BACKEND(app.state.derived)
             try:
                 rebuilding = False
@@ -296,6 +303,7 @@ def create_app(
     app.include_router(lookup.catch_all_router)  # last, so every other route comes first (§2.3, Lookup)
     no_pages = [f"{reserved}/health", f"{reserved}/static"]
     ungated = [f"{reserved}/admin", f"{reserved}/{LOAD_PROGRESS_PATH}", *api.ungated_paths(reserved)]
+    app.add_middleware(TrackRequests)  # inside the gate, so its own pages, which read no load, aren't counted
     app.add_middleware(SiteGate, exempt=[*no_pages, *ungated])
     # Outside the gate, so its "loading" and "not available" pages have the frame too. The API's JSON needs no link.
     app.add_middleware(

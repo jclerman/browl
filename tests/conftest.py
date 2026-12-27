@@ -40,6 +40,7 @@ from fastapi import FastAPI
 from playwright.sync_api import Browser, BrowserType, CDPSession, Page, Playwright, sync_playwright
 from playwright.sync_api import Error as PlaywrightError
 
+import browl.generations
 from browl import render_worker
 from browl.settings import Settings
 from tests import stress
@@ -124,6 +125,12 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> Generator[None]:
 def shared_servers() -> list[OwnServer]:
     """Return the list of the servers running that tests share, which `shared_server` fills."""
     return []
+
+
+@pytest.fixture(autouse=True)
+def no_wait_for_other_workers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Have a load that replaces another not wait for other server workers' requests, as tests run just one."""
+    monkeypatch.setattr(browl.generations, "OTHER_WORKERS_S", 0)
 
 
 @pytest.fixture(autouse=True)

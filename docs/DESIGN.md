@@ -57,7 +57,7 @@ User's. Each one is marked **v1** or **Later**.
 | **U-13** · Hash IRIs (`…/onto#Foo`) are supported: visiting the hash IRI's URL shows that entity. _(Q2)_ | v1 |
 | **U-14** · A URL that isn't a declared entity shows "not found". That includes the bare part of a hash IRI before the `#`, unless it is the ontology IRI. _(Q2a)_ | v1 |
 | **U-15** · If `http://` and `https://` forms of the same IRI are both declared, their shared URL shows a page for choosing between them. _(Q1a)_ | v1 |
-| **U-16** · While an ontology is being loaded or replaced, the site shows a "loading" page. _(Q14a)_ | v1 |
+| **U-16** · While a new ontology is being loaded, the site keeps serving the current one, and it still does if the load fails. An admin can let it stop serving the current one during a load, for when there isn't room for both. With no ontology to serve, the site shows a "loading" page while one is being loaded, and a "not available" page otherwise. _(Q14a, amended by P-86)_ | v1 |
 | **U-17** · Pages work without JavaScript, except for hash IRIs, which need it. Trees and autocomplete are keyboard-accessible. _(Q20)_ | v1 |
 | **U-26** · Each entity page has a **Usage** tab (inspired by Protégé's), not shown by default: the axioms in which other entities refer to this entity (logical axioms, annotation assertions whose value is this entity, and, for a property, the assertions that use it), rendered in Manchester syntax, grouped by referring entity and sorted by its display name, with a total count of axioms and paging (next, previous, go to page). Axioms with no single subject (general class axioms, `DisjointClasses(A, B, C)`) are on the Overview tab of every class they mention, not in its Usage tab; a property's Usage tab lists those that mention it, in a group of their own. | v1 |
 | **U-27** · A persistent navigation bar on every page links to the ontology home page, the search, the tree page for each entity type with a hierarchy, and the list of individuals (U-18). | v1 |
@@ -328,7 +328,7 @@ containers' own file systems hold only what's lost harmlessly (last row).
 | The key that signs session cookies ([2.11](#211-authentication-and-admins)) | `DATA_DIR/session.key` | `data` volume | app | No: made again at the next start. Lost, everyone signed in is signed out; emptied or cut short, startup fails until it's deleted |
 | Derived database: whole-ontology data and the ontology's `meta` row ([2.5](#25-derived-data-pre-caching)) | `DATA_DIR/derived/{generation}.sqlite3` | `data` volume | app | No: rebuilt from Fuseki's store. Lost, the next start rebuilds it, with the site on "loading" meanwhile (2.4) |
 | Usage tables: every usage of every entity, in the Usage tab's order ([2.5](#25-derived-data-pre-caching)) | `DATA_DIR/usages/{generation}.sqlite3` | `data` volume | app | No: rebuilt from Fuseki's store and the derived database. Lost, the next start builds it again in the background, with the largest entities' Usage tabs on "Preparing…" meanwhile |
-| The latest job's files: the upload, fetched imports, `catalog.xml`, converted and reasoned ontology, and the gzipped copies of the plain ones that downloads write (`downloads/`, 2.4) | `DATA_DIR/uploads/{generation}/` | `jobs` volume | app (read-write: writes them all, moving the tools' outputs in from `outbox/`); sandbox (read-only) | No, but the ready generation's upload, converted and reasoned ontology are served as downloads (U-37); nothing else reads them once the job ends, and each upload deletes the previous job's. Lost, downloads are 404 until the next load; the gzipped copies are written again when next asked for |
+| The served load's files, and a running job's: the upload, fetched imports, `catalog.xml`, converted and reasoned ontology, and the gzipped copies of the plain ones that downloads write (`downloads/`, 2.4) | `DATA_DIR/uploads/{generation}/` | `jobs` volume | app (read-write: writes them all, moving the tools' outputs in from `outbox/`); sandbox (read-only) | No, but the ready generation's upload, converted and reasoned ontology are served as downloads (U-37); nothing else reads them once the job ends, and they're deleted once the load isn't served (2.4, Replacing the served load). Lost, downloads are 404 until the next load; the gzipped copies are written again when next asked for |
 | The tools' outputs as they're written: ROBOT's reasoned ontology, the OFN conversion's Turtle and imports listing (P-64) | `DATA_DIR/uploads/outbox/` | `jobs` volume | sandbox (read-write, a subpath mount: the only place it writes); app (empties it, never removes it); `jobs-init` (creates it) | No: empty between runs; each tool stage and each upload empties it. Lost, `jobs-init` makes it again at the next `up` |
 | Registered datasets and their TDB2 stores | `FUSEKI_BASE` (`/fuseki`): `configuration/`, `databases/gen-N` | `fuseki` volume | fuseki; app, whose loader builds each store there | The served ontology; rebuilt only by uploading the ontology again. Lost, pages fail until an admin does |
 | The sandbox runner's socket | `/sandbox/runner.sock` | `sandbox` volume | sandbox (creates it), app (connects) | No; recreated when the runner starts |
@@ -469,19 +469,20 @@ Hash entities that share a path and fragment are found the same way, with the fr
 
 **Reserved paths:** the lookup route (P-13) answers 404 for any path under `/{RESERVED_PREFIX}/`, and a test checks it.
 The site gate ([2.13](#213-url-space-for-the-services-own-pages)) exempts paths by prefix without normalizing them, so
-`/_browl/admin/../../x` (sent as `/_browl/admin%2F..%2F..%2Fx`) passes it while a load runs or has failed, and must not
-reach a lookup (P-5).
+`/_browl/admin/../../x` (sent as `/_browl/admin%2F..%2F..%2Fx`) passes it while the site has no ontology to serve, and
+must not reach a lookup (P-5).
 
 ### 2.4 Load pipeline
 
 One background job at a time, run in the app process. Its state (stage, start time, error) is stored in SQLite, so every
 server worker reports it consistently. _(Q7b, Q14a)_ It's kept in `DATA_DIR/state.sqlite3`, a persistent database
 separate from the derived one, which records its schema version and migrates forward from it (its tables are in
-[`SCHEMA.md`](SCHEMA.md)); the `account` table ([2.11](#211-authentication-and-admins)) goes there too. Each job gets the
-next generation number, and the database also records the generation of the last job that reached ready. No job
-survives a restart: at startup, a job recorded as running is marked failed ("interrupted by restart"). Startup also
-records the download hashes of a load stored before they were (Downloads, Hashes). The upload handler starts the job
-and streams the file within the uploading stage; the remaining stages then run in the background (P-5).
+[`SCHEMA.md`](SCHEMA.md)); the `account` table ([2.11](#211-authentication-and-admins)) goes there too. Each job gets
+the next generation number, and the database keeps the served load's record apart from the latest job's (the `served`
+table beside `job`, P-86), so a new job, or its failure, changes nothing of what's served. No job survives a restart: at
+startup, a job recorded as running is marked failed ("interrupted by restart"). Startup also records the download hashes
+of a load stored before they were (Downloads, Hashes). The upload handler starts the job and streams the file within the
+uploading stage; the remaining stages then run in the background (P-5).
 
 The database is the job state's source of truth, so nothing here ties browl to one worker (P-5):
 
@@ -492,21 +493,63 @@ The database is the job state's source of truth, so nothing here ties browl to o
   and the OS frees it if the worker dies. So a second job is refused in any worker, and a job recorded as running while
   nobody holds the lock was interrupted: startup marks it failed only then, never a job another live worker runs.
 - **Still needed for several workers:** the workers must share one host (`flock` on a local volume). A job whose worker
-  dies, or whose end the database couldn't store, stays recorded as running: the other workers show "loading" until a
-  worker starts (and marks it failed) or the next upload replaces it; in the second case its own worker shows its end.
+  dies, or whose end the database couldn't store, stays recorded as running: the other workers show it so, and "loading"
+  if no load is served, until a worker starts (and marks it failed) or the next upload replaces it; in the second case
+  its own worker shows its end. A worker takes up to a second to see that another has switched the site to a new load,
+  so the old one's files are kept a little longer (Replacing the served load, below).
 
 | Stage | What happens |
 | --- | --- |
-| **uploading** | The file is streamed to the jobs volume, at `DATA_DIR/uploads/{generation}/ontology.{ttl,rdf,ofn}`, the suffix naming its format (an `.owl` file is taken to be RDF/XML), with `.gz` after it for a gzipped file (see Gzipped files, below); earlier uploads are deleted, and the tools' `outbox/` emptied (2.4, "The sandbox"). A failed upload (e.g. the disk is full, or the client disconnects) deletes its partial file. An upload larger than `MAX_UPLOAD_BYTES` (a gzipped one, than a fifth of it), or than the free space less a margin (from `Content-Length`), is refused before the job starts; one that receives nothing for a minute fails. The form's reasoner choice is stored with the job, as are the file's name, syntax and size, recorded as it grows so the status shows progress. The site switches to the "loading" page (U-16) and the page cache is cleared (P-6). |
+| **uploading** | The file is streamed to the jobs volume, at `DATA_DIR/uploads/{generation}/ontology.{ttl,rdf,ofn}`, the suffix naming its format (an `.owl` file is taken to be RDF/XML), with `.gz` after it for a gzipped file (see Gzipped files, below); the tools' `outbox/` is emptied (2.4, "The sandbox"). A failed upload (e.g. the disk is full, or the client disconnects) deletes its partial file. An upload larger than `MAX_UPLOAD_BYTES` (a gzipped one, than a fifth of it), or than the free space less a margin (from `Content-Length`), is refused before the job starts; one that receives nothing for a minute fails. The form's reasoner choice is stored with the job, as are the file's name, syntax and size, recorded as it grows so the status shows progress, and whether the site may stop serving the current ontology (Replacing the served load, below). |
 | **imports** | Imported ontologies are fetched, and a catalog written for ROBOT (see Imports, below). An `.ofn` upload, which the TDB2 loader can't read (it reads only RDF formats), is converted to Turtle here, as `converted.ttl`, by the same OWLAPI parse that lists its imports; the Turtle stands in for it from then on. |
 | **reasoning** (optional) | One ROBOT run (see Reasoning, below) classifies the upload with ELK or HermiT. Its output, `reasoned.ttl` beside the upload (written to `outbox/` and moved in, 2.4 "The sandbox"), replaces the uploaded file as the ontology that gets served; the upload is kept (P-7). (Later requirements U-39 and U-40 need the asserted axioms kept too; see [Later](#later).) It reasons over the upload, or over `converted.ttl` for an `.ofn` upload. Without reasoning, the upload, or `converted.ttl`, is loaded as it is. Of the RDF syntaxes ROBOT writes, Turtle and RDF/XML load equally fast, and Turtle is the smaller file, a quarter smaller on NCBITaxon (P-8, [findings](../research/P-8/README.md)). _(Q7a)_ |
-| **loading** | Jena's `tdb2.tdbloader` builds a new store from the built ontology, in the default graph, and loads each fetched import into a named graph, in a new directory on the Fuseki volume. The store's triples are counted with `tdb2.tdbquery`; Fuseki is then switched to it, the triples counted again through Fuseki, which must match, and the previous store deleted. The counts are kept with the job, for the status and the home page. Uberon loads in about 5 s, NCBITaxon in about 65 s ([P-8 findings](../research/P-8/README.md)). _(Q15)_ |
-| **pre-caching** | A few bulk SPARQL queries fetch the whole-ontology data, and the derived SQLite database is built from them ([2.5](#25-derived-data-pre-caching)). Each generation has its own file, `DATA_DIR/derived/{generation}.sqlite3`, written as a temporary file beside it and renamed into place once complete (after an `fsync`), so a file at its final name is always whole and never written again, and readers never see one change. If pre-caching fails, the temporary file is deleted and the previous generation's file stays (P-9). |
-| **ready** | The new generation number is recorded; pages are served again. Then, still under the job lock, every other generation's derived file, and any temporary file a build left, is deleted (P-9). |
+| **loading** | If the admin let the site stop serving the current ontology, that's taken down and deleted first (Replacing the served load, below). Jena's `tdb2.tdbloader` builds a new store from the built ontology, in the default graph, and loads each fetched import into a named graph, in a new directory on the Fuseki volume. The store's triples are counted with `tdb2.tdbquery`; Fuseki then opens it beside the served one, and the triples are counted again through Fuseki, which must match. The counts are kept with the job, for the status and the home page. Uberon loads in about 5 s, NCBITaxon in about 65 s ([P-8 findings](../research/P-8/README.md)). _(Q15)_ |
+| **pre-caching** | A few bulk SPARQL queries fetch the whole-ontology data, and the derived SQLite database is built from them ([2.5](#25-derived-data-pre-caching)). Each generation has its own file, `DATA_DIR/derived/{generation}.sqlite3`, written as a temporary file beside it and renamed into place once complete (after an `fsync`), so a file at its final name is always whole and never written again, and readers never see one change. If pre-caching fails, the temporary file is deleted (P-9). |
+| **ready** | The job's record becomes the served load's, in the write that records it ready, so the site switches to it at once, and the page cache is cleared. Then, still under the job lock, the load served until now is deleted (Replacing the served load, below). |
 
 Uberon went from upload file to ready in 7 s without reasoning, measured end to end in S-4
 ([findings](../research/S-4/README.md)), which estimated NCBITaxon at about 5 minutes. With today's pre-caching,
 NCBITaxon takes 9 minutes, and RadLex 20 s ([BENCHMARKS.md](BENCHMARKS.md)).
+
+**Replacing the served load** (P-86, U-16). A load, or generation, has its files on the jobs volume, its store in
+Fuseki, its derived database and its usage table. Pages, search, downloads and the API read the served one's, whatever
+the latest job does, so while a load runs they answer as before it started, but for new conversions (Downloads,
+Formats). They're slower, as they compete with the load.
+
+- **Deleting:** the generations needed are the served one and a running job's (`JobState.kept_generations`), so one
+  function deletes everything of any other (`browl.generations`): a load that was replaced, or taken down, and what a
+  failed or interrupted job made. It runs under the job lock, once the job state that says so is stored: as a job
+  starts, once it's ready, when it fails, and at startup, so what one run couldn't delete, or a stop interrupted, the
+  next deletes. If Fuseki can't say which datasets it has open, the stores are left until then.
+- **A job cancelled as the database stores** that it's ready, or that it takes the served load down, still fails, and
+  what was served stays so: that write is left to end, then the failure is stored over it, and only then is anything
+  deleted. If the failure can't be stored after "ready" was, nothing is deleted, and the site goes by the database,
+  serving the new load.
+- **Requests in progress** may still read a load that's no longer served, so its deletion waits 2 s, for other server
+  workers to see the new job state, then for this one's requests that haven't started their response's body, for at most
+  30 s; one that takes longer, such as a long conversion, may fail. The slowest page measured during a load took 9 s, and
+  a longer limit would let a client that doesn't read its response hold things up for longer: the job lock is held
+  meanwhile, so no upload can start, though the load is already ready.
+- **Uploads wait** from a job's end until its lock is released: while a replaced load, or what a failed one left, is
+  deleted, or for a moment after a first load. The status and upload pages say which, and keep polling, the Upload
+  button stays blocked, and an upload sent anyway gets a 409 that says why. The runner keeps what it holds the lock for
+  in memory (`browl.enums.Work`, `JobRunner.finishing`), not in the job state, so a restart can't leave uploads waiting:
+  startup finishes the deletion before the app serves requests. Another server worker, if there were any (the image runs
+  one), would show the load as ended and the button unblocked, but its 409 would say that browl is still finishing the
+  last load.
+- **Stopping the serving:** two stores and two derived databases exist at once during a load, and Fuseki has both stores
+  open. For when there isn't room, the upload form has an option, off by default and recorded with the job
+  (`job.stop_serving`), to let the site stop serving the current ontology during that load. It's then taken down as the
+  loading stage starts, and deleted before the new store is built. So a load that fails before then (uploading, imports
+  or reasoning) leaves it served, and one that fails later leaves the site "not available" until another load succeeds.
+  The jobs volume holds both loads' files until then either way. Taking it down at the upload would save that too, but
+  lose the ontology to a mistake such as a file that can't be parsed.
+- **Measured** on NCBITaxon, replaced by itself while its pages were requested ([findings](../research/P-86/README.md)):
+  no request failed, though pages were slower during pre-caching (45 ms at the median and 0.8 s at the 95th percentile,
+  against 35 ms and 0.07 s with no load), and the load took about a minute longer than a first one. The default Fuseki
+  heap is enough for both stores. Disk is what a second load needs: 23.2 GB at the peak, 10.1 GB of it the old load's,
+  all freed within 3 s of the new one being ready. Stopping the serving saves those 10.1 GB, but no memory to speak of,
+  and made the site unavailable for over 8 minutes.
 
 **Gzipped files** (P-29a). An upload or import may be gzipped, named for its syntax and then `.gz` (`ontology.ttl.gz`;
 `.owl.gz` is RDF/XML). Uploading a compressed file saves a slow connection most of the transfer: gzip shrinks an
@@ -562,8 +605,7 @@ the files are the ones the load kept.
   for first: a plain file beside it is the reasoning stage's decompressed copy, left if the app stopped before
   deleting it.
 - **Imports** aren't bundled: a version keeps its `owl:imports`, which the home page lists. Merging them in is out of
-  scope; so are earlier generations' files, which each upload deletes, and downloads during a load, when the site
-  serves "loading" (U-16).
+  scope; so are earlier generations' files, which are deleted once a new load is served.
 - **Formats** _(P-65, U-23)_: `?format=` (`ttl`, `rdfxml`, `nt` or `jsonld`; `browl.rdf_formats`) asks for a version in
   Turtle, RDF/XML, N-Triples or JSON-LD, on either route, plain or `.gz`; the ontology's IRI redirects there by content
   negotiation ([2.3](#23-iri--url-mapping)). A version in that syntax already is sent as it is; an OFN upload is its
@@ -574,14 +616,23 @@ the files are the ones the load kept.
   1.9.11 writes neither JSON-LD nor N-Triples, and its OWLAPI round trip changes triples, where `riot` writes the same
   graph in each format. It runs in the app's container, like the imports' `riot` scan, with limits of its own,
   `CONVERSION_TIMEOUT_S` (600 s) and `CONVERSION_MAX_HEAP` (6g), and stops if the jobs volume runs short. One runs at a
-  time in a process (`browl.download.Conversions`): a request for the one running waits for it; one for another gets
-  503 with `Retry-After`, rather than queuing. A failure is logged with the limits' values, and remembered for the
+  time in a process (`browl.download.Conversions`): a request for the one running waits for it; one for another gets 503
+  with `Retry-After`, rather than queuing. A failure is logged with the limits' values, and remembered for the
   generation (keyed by the conversion's path, which is in its directory), so later requests get the client's 500 at
   once, rather than running `riot` again; its `{"detail": …}` says why, naming a limit's setting but not its value. No
-  room (503) and a failed write (500) aren't remembered, and a generation's files deleted meanwhile give 404. The
-  `ETag` is weak, `W/"<sha256>+<format>"` (and `+gzip`), from the source's SHA-256: a new conversion writes the same
-  triples, but not the same bytes (`riot`'s blank-node labels). Conversions live in the generation's directory, so a
-  new load can't serve an earlier one's, and the next upload deletes them.
+  room (503), a failed write (500) and any failure while a load runs, which may be the cause, aren't remembered, and a
+  generation's files deleted meanwhile give 404. The `ETag` is weak, `W/"<sha256>+<format>"` (and `+gzip`), from the
+  source's SHA-256: a new conversion writes the same triples, but not the same bytes (`riot`'s blank-node labels).
+  Conversions live in the generation's directory, so a new load can't serve an earlier one's, and they're deleted with
+  it.
+
+  While a load runs, a conversion not yet written is refused, 503 with `Retry-After` (P-86), as its heap may not fit
+  beside the reasoner's; those written already are served. The reverse isn't prevented: a conversion running when a load
+  starts goes on beside it, for at most `CONVERSION_TIMEOUT_S`, so for that long the host may need room for both heaps.
+  If it's short, the conversion or the reasoner may be killed: the conversion then fails, to be tried again after the
+  load, or the load does, which leaves the current ontology served unless it had been taken down. That's accepted, as
+  conversions are rare (once per load and format), and the alternatives, to stop the conversion or have the load wait
+  for it, fail a download or delay an upload every time, to avoid what a host with enough memory never sees.
 
   Measured with `riot` 6.4 on an M3 Mac (12 cores), at `-Xmx4g` (wall time, peak RSS): Uberon (71 MB of Turtle)
   takes 3–4 s to N-Triples, Turtle and RDF/XML (1.2 GB), 8 s to JSON-LD (2.7 GB); NCBITaxon (1.6 GB of Turtle) 38 s to
@@ -613,17 +664,16 @@ the files are the ones the load kept.
   afresh, as a plain file is (below). Its `.gz` form is still the file as uploaded: nothing decodes `application/gzip`.
 - **Compressing once:** a version's gzipped bytes, when they aren't the upload's, are written once per generation, to
   `downloads/{file}.gz` in the generation's directory, by the first `GET` for them, before it's answered, so a client
-  that reads slowly can't hold up the copy: compressed in 1 MiB chunks at gzip's default level, 6, with a header with
-  no name or time, so every run gives the same bytes, to a temporary file renamed into place, synced. Requests for it
-  that come meanwhile to the same process wait for that write; each then gets the file, with its length and ranges. The
-  wait is once per generation, a few seconds for a large ontology (about 6 s of a core for NCBITaxon's 1.56 GB of
-  Turtle, [P-29a findings](../research/P-29a/README.md)), which compressing at load time would charge every load.
-  Without room for a file as large as the source, besides the upload's margin (`FREE_SPACE_MARGIN_BYTES`), or if the
-  write fails, the version is compressed as it's sent, and a later request tries again. A writer holds its temporary
-  file locked (`flock`), so each write's start removes those a process killed mid-write left unlocked. `HEAD` writes
-  nothing. Compressing and decompressing run in threads of their own (4, `STREAM_THREADS`), not those pages use. The
-  next upload deletes the copies with the generation's other files. A gzipped upload's plain form isn't kept:
-  decompressing is cheap.
+  that reads slowly can't hold up the copy: compressed in 1 MiB chunks at gzip's default level, 6, with a header with no
+  name or time, so every run gives the same bytes, to a temporary file renamed into place, synced. Requests for it that
+  come meanwhile to the same process wait for that write; each then gets the file, with its length and ranges. The wait
+  is once per generation, a few seconds for a large ontology (about 6 s of a core for NCBITaxon's 1.56 GB of Turtle,
+  [P-29a findings](../research/P-29a/README.md)), which compressing at load time would charge every load. Without room
+  for a file as large as the source, besides the upload's margin (`FREE_SPACE_MARGIN_BYTES`), or if the write fails, the
+  version is compressed as it's sent, and a later request tries again. A writer holds its temporary file locked
+  (`flock`), so each write's start removes those a process killed mid-write left unlocked. `HEAD` writes nothing.
+  Compressing and decompressing run in threads of their own (4, `STREAM_THREADS`), not those pages use. The copies are
+  deleted with the generation's other files. A gzipped upload's plain form isn't kept: decompressing is cheap.
 - **Streaming and headers:** files are streamed, never read into memory whole: Starlette's `FileResponse` for a file on
   disk, in 64 KiB chunks, with `Content-Length`, `Accept-Ranges` and range requests (`If-Range` included). A version
   compressed or decompressed as it's sent (a gzipped upload's plain form, to a client that doesn't take gzip, or a
@@ -633,20 +683,19 @@ the files are the ones the load kept.
   with `Retry-After`. `Last-Modified` is the load's start. `Cache-Control: no-cache` has a client check the validators
   before reusing a copy, as a new load can come at any time.
 - **Hashes:** the SHA-256 of each file kept to download is computed once per load, never per request, and stored with
-  the job state (`job.sha256`, a JSON object keyed by the file's name in the generation's directory;
-  `JobContext.sha256`). The upload is hashed as it streams to disk, and a gzipped one's decompressed content too, from
-  the decompression that already counts its size (`Gunzip`), keyed by the name without `.gz`. `converted.ttl` and
-  `reasoned.ttl` are hashed at the end of their stages, read once more (`file_sha256`, about 1–2 GB/s). A rebuild keeps
-  them; a gzipped copy browl writes isn't hashed, as its bytes follow from the file's. At startup, before the app serves
-  anything, the worker that takes the job lock hashes each kept file of the served load whose hash the job state lacks,
-  as for a load stored before schema version 12 (by 0.2.1), and records it (`download.kept_hashes`), with whether a
-  gzipped upload is one gzip member, from the same pass. A file it can't read is tried again at the next start; a
+  the job state (`job.sha256`, then `served.sha256`, a JSON object keyed by the file's name in the generation's
+  directory; `JobContext.sha256`). The upload is hashed as it streams to disk, and a gzipped one's decompressed content
+  too, from the decompression that already counts its size (`Gunzip`), keyed by the name without `.gz`. `converted.ttl`
+  and `reasoned.ttl` are hashed at the end of their stages, read once more (`file_sha256`, about 1–2 GB/s). A rebuild
+  keeps them; a gzipped copy browl writes isn't hashed, as its bytes follow from the file's. At startup, before the app
+  serves anything, the worker that takes the job lock hashes each kept file of the served load whose hash the job state
+  lacks, as for a load stored before schema version 12 (by 0.2.1), and records it (`download.kept_hashes`), with whether
+  a gzipped upload is one gzip member, from the same pass. A file it can't read is tried again at the next start; a
   failure is logged, and the app starts all the same. With several server workers, an upload is refused meanwhile, as
   the job lock is held. A download whose hash the state lacks serves "loading" (`NotCurrentError`), so every download
-  sent has its hash `ETag`. It lacks one for a moment when another job has started since a request passed the site's
-  gate, or in a worker that read the state before the hashes were recorded (up to `STATE_TTL_S`), or until a start can
-  read the file. The home page then offers it without a hash. The job state is the latest job's alone, so after a later
-  job fails, the served load's hashes can't be recorded; the site isn't available then anyway.
+  sent has its hash `ETag`. It lacks one in a worker that read the state before the hashes were recorded (up to
+  `STATE_TTL_S`), or until a start can read the file. The home page then offers it without a hash. They're recorded
+  whatever became of the latest job, as the served load's record is its own.
 - **`ETag`s:** each is a strong tag naming the exact bytes sent, so a load that keeps a file with the same bytes keeps
   its tag, and a client's copy stays current across loads: a file sent as stored has its SHA-256 (`"<sha256>"`); bytes
   browl compresses, in a `.gz` form or with `Content-Encoding`, have the SHA-256 of what it compresses and `+gzip`
@@ -666,10 +715,10 @@ the files are the ones the load kept.
   upload's `gzip_sha256`, of its `.gz` form, the file as uploaded: only for bytes a client receives exactly (a plain
   file's `.gz` form is the server's compression, so it isn't published). The home page shows the hash of the file each
   link gets, folded under a "SHA-256" summary under the link, the hash selected whole by a click, to copy.
-- **Access:** public, as the home page is, with no token; gated as pages are, so while a load runs, a download gets the
-  "loading" page (U-16). The API's `ontology` route lists the versions that exist, as the home page does, with their
-  links, syntax, media type, size and hashes, and the routes are in the API's docs, though not under `api/v1/`: they
-  serve files, not JSON, and their URLs needn't change with the API's version.
+- **Access:** public, as the home page is, with no token; gated as pages are, so with no ontology to serve, a download
+  gets the "loading" or "not available" page (U-16). The API's `ontology` route lists the versions that exist, as the
+  home page does, with their links, syntax, media type, size and hashes, and the routes are in the API's docs, though
+  not under `api/v1/`: they serve files, not JSON, and their URLs needn't change with the API's version.
 
 **Progress** (P-31). The job state records when the current stage started, how long each stage that ended took, and what
 the running stage is doing: a short `detail`, and how far it has got (`fraction`, 0 to 1) when it can tell. Ready has no
@@ -759,38 +808,43 @@ DOID it matched HermiT's class hierarchy in about a quarter of the time and memo
 6 GB (v1.4.9 ran out of memory), and its output drops axiom annotations. In the same study HermiT, with either
 existential strategy, also ran out of memory on Uberon with a 5 GB heap.
 
-On failure the job records the stage and reason (A-6), and the site stays on a "not available" page until an admin
-uploads again. Downtime during a replace is accepted. _(Q14a)_ A timeout's reason names what timed out and the limit
-(e.g. "Fuseki HTTP request POST /$/datasets timed out after 60 s"); a job cancelled at shutdown records "interrupted by
-shutdown", any other cancellation "cancelled". A job that stops without recording why is still marked failed, so the
-site never stays on "loading" (P-5).
+On failure the job records the stage and reason (A-6), everything it made is deleted, and the site goes on serving the
+ontology it served. It's "not available", until an upload succeeds, only if there was none, or the load had taken it
+down (Replacing the served load, above). Q14a had accepted downtime during every replace, and after a failed one; P-86
+replaced that. A timeout's reason names what timed out and the limit (e.g. "Fuseki HTTP request POST /$/datasets timed
+out after 60 s"); a job cancelled at shutdown records "interrupted by shutdown", any other cancellation "cancelled". A
+job that stops without recording why is still marked failed, so the status never shows it running for good, nor the site
+"loading" (P-5).
 
 **App restart:** the store stays on the Fuseki volume and the derived database on the data volume. Fuseki reopens the
-store in under a second, and the app reuses the derived database when it's current, built for the ready generation with
+store in under a second, and the app reuses the derived database when it's current, built for the served generation with
 the build keys this browl computes (its `meta` and `build_key` tables, [2.5](#25-derived-data-pre-caching)), skipping
 pre-caching. Restarting either container doesn't reload the ontology. Otherwise, e.g. when the file was lost, an upgrade
 changed the code that builds it or a setting it depends on changed, the app rebuilds it in the background from the same
-store (`gen-N`) by re-running the ready job's pre-caching stage (P-9):
+store (`gen-N`) by re-running the served load's pre-caching stage (P-9):
 
-- Only when the latest job is the ready one. After a failed job the site isn't available anyway, and the next upload
-  builds a new file.
-- A job, a load or a rebuild, that failed in pre-caching but whose file is current anyway, as when it failed after the
-  swap (e.g. a shutdown or crash during the build's end), is recorded ready instead, and the after-ready cleanup runs. A
+- Whatever became of the latest job (P-86): a load that failed, or that the restart interrupted, is deleted, and the
+  served one is checked, and rebuilt if need be. The rebuild's record then replaces the failed job's, so the status no
+  longer shows why that failed; the app's log does.
+- A rebuild that failed but whose file is current anyway, as when it failed after the swap (e.g. a shutdown or crash
+  during the build's end), is recorded ready instead. A load that failed so isn't: its data was deleted as it failed. A
   cancellation during the build's end waits for it, so the job lock is never released while the build still writes.
-- The worker that takes the job lock, without waiting, checks the file again under it, records the job as running in
-  the pre-caching stage, with its own generation and start time, and holds the lock until the end is stored, as for
-  any job. So every worker serves "loading" meanwhile, no upload can start, and no new generation or store is made. A
-  worker that can't take the lock does nothing: another worker is rebuilding, or a job runs.
+- The worker that takes the job lock, without waiting, checks the file again under it, records the job as running in the
+  pre-caching stage, with the served load's generation and start time, and holds the lock until the end is stored, as
+  for any job. The served load's record is marked unusable until the rebuild succeeds (`served.usable`), as this code
+  can't read the old database. So every worker serves "loading" meanwhile, no upload can start, and no new generation or
+  store is made. A worker that can't take the lock does nothing: another worker is rebuilding, or a job runs.
 - The rebuild first waits up to 2 minutes for Fuseki to answer its ping (`/$/ping`), pausing 0.5 s, doubling to 5 s,
   between tries, since Fuseki may be starting too; Compose also starts the app only once Fuseki is healthy. If it
   doesn't answer, the rebuild fails in the usual way, and the next start tries again.
 - A worker that read the state just before another worker's rebuild started may let a page through for up to a second
   (the state's TTL); a page that finds the derived database not current serves "loading" (`NotCurrentError`).
 - The job ends ready again, or failed in pre-caching with a reason that starts "rebuilding after a restart", however it
-  failed, so the site is "not available" and admins see why. A shutdown cancels it as it would a job. The next start
-  tries again, unless a restart found the rebuild running ("rebuilding after a restart: interrupted by restart"): the
-  app died during it, perhaps out of memory, and retrying would crash-loop under the container's restart policy, with
-  uploads refused meanwhile. The site then stays "not available" until an upload replaces the ontology.
+  failed; the site is then "not available", as the served load can't be, and admins see why. A shutdown cancels it as it
+  would a job. The next start tries again, unless a restart found the rebuild running ("rebuilding after a restart:
+  interrupted by restart"): the app died during it, perhaps out of memory, and retrying would crash-loop under the
+  container's restart policy, with uploads refused meanwhile. The site then stays "not available" until an upload
+  replaces the ontology.
 - The `meta` row's load time is the job's start, for a load and a rebuild alike, so a rebuild doesn't change the load
   time the home page shows; the job's finish time becomes the rebuild's.
 
@@ -799,19 +853,20 @@ heap), against 150 s for `tdb2.xloader`, and Uberon in 5 against 11 s, so browl 
 larger: 3.7 against 2.4 GB for NCBITaxon. P-24 checks that pages are as fast on it. It also loads into a named graph
 (`--graph`), which `xloader` can't.
 
-**Switching Fuseki to a new store** happens at the end of every loading stage, including the first. The TDB2 loader
-can only write a new store, not one Fuseki has open, so Fuseki keeps serving the previous store (behind the "loading"
-page) until the new one is built. The app then switches Fuseki over with **Fuseki's admin protocol** (`/$/datasets`).
-The app and Fuseki are separate containers, so this avoids the app restarting Fuseki. Tried in P-3 with Fuseki 6.2.0:
+**Switching Fuseki to a new store** happens at the end of every loading stage, including the first. The TDB2 loader can
+only write a new store, not one Fuseki has open, so Fuseki keeps serving the current store while the new one is built.
+The app then has Fuseki open the new one too, with **Fuseki's admin protocol** (`/$/datasets`); pages query the served
+load's dataset by name, so they go on using the current one until the new load is ready (P-86). The app and Fuseki are
+separate containers, so this avoids the app restarting Fuseki. Tried in P-3 with Fuseki 6.2.0:
 
 - Fuseki 6 refuses a dataset description sent to the admin protocol, so a dataset is registered by name only
   (`dbName=gen-N`, `dbType=tdb2`), and Fuseki's template puts its store at `{FUSEKI_BASE}/databases/gen-N`. The loader
   therefore builds each new store at that path, on the Fuseki volume that the app also mounts; registering the name
   opens it.
-- Removing the old dataset (`DELETE /$/datasets/gen-N`) also deletes its store. Once the new one is registered and its
-  counts match, every other `gen-N` dataset is removed. Before a load, store directories that no registered dataset uses
-  (left by a load that stopped) are deleted, and so is a dataset already registered by the new name, as one would be if
-  the job state started again while Fuseki's volume was kept (P-8).
+- Removing the old dataset (`DELETE /$/datasets/gen-N`) also deletes its store. The old one is removed once the new load
+  is served, with any other `gen-N` that no load needs; a store directory that no registered dataset uses (left by a
+  load that stopped) is deleted directly (Replacing the served load, above). Before a load, a dataset already registered
+  by the new name is removed, as one would be if the job state started again while Fuseki's volume was kept (P-8).
 - Fuseki records registered datasets in its base directory, on the same volume, so the current one survives restarts.
 - The admin endpoints are open to any client that reaches Fuseki (its default allows only localhost, and the app is
   another container), so Fuseki's port is not published outside the Compose network.
@@ -1293,15 +1348,15 @@ by value. Fuseki can (`?s ?p <entity>`), so P-27 keeps two things instead ([S-7 
     rebuilt, whose ids may differ. `tests/test_precache_keys.py` traces the build as it does each hook.
     `browl.usage_tables`, which runs it, isn't keyed, like the stage.
   - **When it's built** (`browl.usage_tables.UsageTables`): after each job that reaches ready, before the previous
-    generation's derived database is deleted, and at startup if the ready generation's derived database is current
-    and its table isn't; after a rebuild, once that's ready. The job lock isn't held, so an upload can start
-    meanwhile. A newer generation going live cancels an older one's build, interrupting its SQL statements, so it
-    ends at once, and an older one's isn't started after it; the build deletes every other generation's table and any
-    temporary files when it starts. It writes a temporary file, and a scratch file for the staged rows, and renames
-    the table into place only once complete, so a restart during the build leaves only temporary files, which the
-    next start deletes as it builds the table again. A build that fails is logged, and tried again only at the next
-    start or load; meanwhile the largest entities' tabs say their usages can't be shown. A shutdown cancels it, once
-    the load job is, so none starts after.
+    generation's derived database is deleted, and at startup if the ready generation's derived database is current and
+    its table isn't; after a rebuild, once that's ready. The job lock isn't held, so an upload can start meanwhile, and
+    the build goes on beside the load. A newer generation going live cancels an older one's build, interrupting its SQL
+    statements, so it ends at once, and an older one's isn't started after it. A table is deleted with the rest of its
+    generation (2.4, Replacing the served load). A build writes a temporary file, and a scratch file for the staged
+    rows, and renames the table into place only once complete, so a restart during the build leaves only temporary
+    files, which the next start's build replaces. A build that fails is logged, and tried again only at the next start
+    or load; meanwhile the largest entities' tabs say their usages can't be shown. A shutdown cancels it, once the load
+    job is, so none starts after.
   - **Workers:** a build takes a lock (`usages/build.lock`, an `flock` like the job lock), waiting for one another
     server worker holds, so two never write the same files; there's one worker (2.1).
   - **Reads** of the newest generation read share one connection, on a thread of its own, so queued reads don't hold
@@ -2575,10 +2630,10 @@ instead.
   accepted. Past the cap, 500 with `{"detail": …}` naming `RDF_MAX_BYTES` but not its value, and a `Link` header
   (`rel="alternate"`) to the whole ontology's download in the format, which holds the entity's triples; not 413, which
   is about the request, nor 206, which needs a range asked for. A query that fails is 500 too.
-- **States:** "loading" (503) during a load, as pages; a 404, with `{"detail": …}` at `rdf?iri=…`, for an IRI that's
-  no entity's; for the ontology's IRI, the redirect of 2.3, unless the IRI is punned. A weak `ETag`,
-  `W/"<generation>-<format>"`, with `+gzip` sent gzipped, lets a client revalidate (304 before anything is fetched),
-  with `Cache-Control: no-cache`.
+- **States:** "loading" or "not available" (503) with no ontology to serve, as pages; a 404, with `{"detail": …}` at
+  `rdf?iri=…`, for an IRI that's no entity's; for the ontology's IRI, the redirect of 2.3, unless the IRI is punned. A
+  weak `ETag`, `W/"<generation>-<format>"`, with `+gzip` sent gzipped, lets a client revalidate (304 before anything is
+  fetched), with `Cache-Control: no-cache`.
 - **Gzipped** for a client that accepts gzip (`Accept-Encoding`), at the entity's URL and its link, with
   `Content-Encoding: gzip` and `Vary: Accept-Encoding`, as the downloads are: compressed in memory (`gzip_bytes`, in
   a thread; tens of milliseconds at the cap). Whatever its size, with no threshold, so a client that asks for gzip
@@ -2660,9 +2715,8 @@ window. Narrower windows stack the panels: Ontology first, since it always has s
 Prefixes and Imports. As each panel is then at most about half the window, its values wrap at its edge rather than at
 the measure.
 
-The job state's triple counts and imports are the latest job's, so they're shown only when it's the ready generation's
-job; a page served just as a new job starts leaves them out rather than show the new job's. The page's data is a
-`Home`, built apart from its HTML for the JSON API (P-33).
+The triple counts and imports come from the served load's record, not the latest job's (2.4), so they're the served
+ontology's while another loads. The page's data is a `Home`, built apart from its HTML for the JSON API (P-33).
 
 ### 2.9 Page layout
 
@@ -3528,16 +3582,15 @@ objects rather than pages.
 page, works out the key once the tab is chosen and a paged tab's `page=1` redirected, and `browl.page_cache` serves the
 page from the cache or renders and keeps it:
 
-- **Key.** The ready generation, and the latest job's too, as the home page leaves out a job's counts and imports while
-  it isn't the ready generation's; where the page is served (`_TabUrls`: the path, or the fallback route's IRI, or the
-  hash route's path and fragment) and whether it has the hash-IRI script and `noindex`; the tab shown, the page of a
-  paged tab shown, and whether it's a panel alone; for a property's whole page, the usage table's state
-  (`UsageTables.state`), which its usage counts depend on (2.9), so it's cached during a long build, and rendered afresh
-  after it; the frame's ontology link (`request.state.ontology_link`), as
-  `PageFrame` reads it before the route reads the job state, so a load can become ready between the two; whether the
-  user is signed in and their role, if any, the frame's only per-user parts (`pages.frame_role`, which `frame_context`
-  uses too), which is simpler than adding the frame after the lookup; and the root path. Hash-IRI pages
-  are cached like the rest, as their script's attributes come from the key's path.
+- **Key.** The served generation, not the latest job's, so a load that's running, or failed, leaves the cache as it was
+  (P-86); where the page is served (`_TabUrls`: the path, or the fallback route's IRI, or the hash route's path and
+  fragment) and whether it has the hash-IRI script and `noindex`; the tab shown, the page of a paged tab shown, and
+  whether it's a panel alone; for a property's whole page, the usage table's state (`UsageTables.state`), which its
+  usage counts depend on (2.9), so it's cached during a long build, and rendered afresh after it; the frame's ontology
+  link (`request.state.ontology_link`), as `PageFrame` reads it before the route reads the job state, so a load can
+  become ready between the two; whether the user is signed in and their role, if any, the frame's only per-user parts
+  (`pages.frame_role`, which `frame_context` uses too), which is simpler than adding the frame after the lookup; and the
+  root path. Hash-IRI pages are cached like the rest, as their script's attributes come from the key's path.
 - **What's kept:** a 200's body and its headers (`Content-Type`, and a panel's `X-Robots-Tag`). The headers
   `PageFrame` adds, such as the Content-Security-Policy, are added to a cached page as to any.
 - **Not kept:** any other status, redirects included; a page over 512 KiB, or a quarter of the byte limit if less
@@ -3561,9 +3614,10 @@ page from the cache or renders and keeps it:
   usually binds (2,000 of Uberon's 30 KiB pages are about 60 MiB); the bytes bind for large pages, which without them
   could take GBs. `PAGE_CACHE_MAX_MB=0` sets no byte limit. cachetools' `LRUCache(getsizeof=…)` bounds by size alone,
   keeps no statistics and isn't a dependency, so `LRUCache` keeps a running total of its own.
-- **Clearing:** a load's start, and `DELETE api/v1/caches`, empty it and reset its statistics, as `cache_clear()` does
-  `functools`' own, so a benchmark can start from zero. The route doesn't clear the cached functions below: they're
-  pure, so never stale.
+- **Clearing:** each worker empties it as it first sees that another load is served, or none, or that the served one was
+  rebuilt (`ServedLoad.version`), not as a load starts (P-86); so does `DELETE api/v1/caches`. Either way its statistics
+  are reset too, as `cache_clear()` does `functools`' own, so a benchmark can start from zero. The route doesn't clear
+  the cached functions below: they're pure, so never stale.
 
 **Cache report.** `GET api/v1/caches`, admin-only, lists the statistics of each of the app process's in-process caches:
 the page cache, then every module-level function cached with `browl.caches.lru_cache`, which wraps `functools`' own and
@@ -3887,29 +3941,53 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 | `static/…` | CSS, htmx, hash-IRI script, page-tabs, tree and search-box scripts; pages link them versioned by content, `?v=…`, kept for good, and revalidated without it ([2.9](#29-page-layout), Static files) |
 | `admin/…` | Upload, status, users, API tokens, sign-in and sign-out |
 | `admin/sign-in?next=…`, `admin/oidc-callback`, `admin/sign-out` | Sign-in with Google, Google's redirect back, and sign-out (a POST): the admin routes anyone may use ([2.11](#211-authentication-and-admins), P-22) |
-| `admin/upload` | The upload form (A-2, A-3) and the load job's status. The form is parsed as it streams in, the file written straight to the jobs volume, never held whole in memory or spooled to a temporary file; its reasoner field must come before its file. The job is claimed only once the file's name has been checked and its first 8 KiB found to look like the syntax the name says, so a malformed request or a mislabelled, OWL/XML or non-gzip compressed file leaves the served ontology alone; a gzipped file's start is decompressed for the check (P-29a). A post a browser sent from another site's page (by `Sec-Fetch-Site`) is refused, against CSRF (P-6). While a job runs, the form is disabled, and a post (e.g. from a page loaded earlier) is refused with 409. With JS, `static/upload.js` sends the form from the page (an `XMLHttpRequest`, for its upload progress; htmx's swaps don't fit a response that's a redirect or a whole refusal page): under the form, a progress bar and the bytes sent of the file's size, and the Upload button disabled from the click until the response, so a large upload can't be sent twice (a second post would be refused, and the browser would abandon the first). The response's redirect is then followed, as by the plain form; a refused upload's page takes the place of the page's content, polling while a job runs. The status doesn't poll while the form is sent, so a poll can't find a refused upload's job ended and load the page afresh, losing the refusal. Without JS (U-17), the plain form posts (P-31). A client that accepts JSON and not HTML, such as the `browl` command (#241), gets a refused upload's reason as JSON, `{"detail": …}`, with the same status |
-| `admin/status` | The load job's outcome (running, ready or failed), start time and elapsed time. A stepper: a box per stage, each the same width, colored by its state (done, running, not started, failed, or skipped, as reasoning is without a reasoner), with an icon, the state's label, a tooltip saying what the stage does (`browl.job_view.STAGE_LABELS`), the reasoner's name under reasoning's, and how long the stage took, or the current one's time so far (P-31). Below it, a details panel for the running stage: its label and time so far, what it's doing (`detail`, and the IRI it's on, `detail_iri`), and a progress bar when it can tell how far it has got (P-31). Then the failure's reason, the uploaded file (name, syntax, size), the triple count and the imports, collapsed unless one was dropped (A-5, A-6); and once the job has ended, "After publishing": a panel for each background build still running, such as the usage table's (P-27c), with its time so far and progress, or a line saying it failed (P-31). An HTML fragment for htmx requests (`HX-Request`), which polls itself while a job runs (a poll that finds the job ended gets `HX-Redirect` to a fresh GET of the page it's on, the upload page if `HX-Current-URL` has its path, else the status page; `static/job-status.js` then stops the polls, as a later poll's redirect would abort the fresh page's navigation, #203), and while a background build runs, with `?background`, which gets no redirect; else a page, which polls the same way, or refreshes itself while a job runs if JS is off (P-5) |
+| `admin/upload` | The upload form (A-2, A-3) and the load job's status. The form is parsed as it streams in, the file written straight to the jobs volume, never held whole in memory or spooled to a temporary file; its reasoner field must come before its file. The job is claimed only once the file's name has been checked and its first 8 KiB found to look like the syntax the name says, so a malformed request or a mislabelled, OWL/XML or non-gzip compressed file leaves the served ontology alone; a gzipped file's start is decompressed for the check (P-29a). A post a browser sent from another site's page (by `Sec-Fetch-Site`) is refused, against CSRF (P-6). While uploads have to wait, a post (e.g. from a page loaded earlier) is refused with a 409 that says why. A client that accepts JSON and not HTML, such as the `browl` command (#241), gets a refused upload's reason as JSON, `{"detail": …}`, with the same status, and an accepted one's redirect with its load's number, `{"generation": …}`. The page's controls and updates are described below |
+| `admin/status` | The load job's outcome (running, ready or failed), start time and elapsed time. A stepper: a box per stage, each the same width, colored by its state (done, running, not started, failed, or skipped, as reasoning is without a reasoner), with an icon, the state's label, a tooltip saying what the stage does (`browl.job_view.STAGE_LABELS`), the reasoner's name under reasoning's, and how long the stage took, or the current one's time so far (P-31). Below it, a details panel for the running stage: its label and time so far, what it's doing (`detail`, and the IRI it's on, `detail_iri`), and a progress bar when it can tell how far it has got (P-31). Then the failure's reason, the uploaded file (name, syntax, size), the triple count and the imports, collapsed unless one was dropped (A-5, A-6); and once the job has ended, "After publishing": a panel for each background build still running, such as the usage table's (P-27c), with its time so far and progress, or a line saying it failed (P-31). An HTML fragment for htmx requests (`HX-Request`), which polls itself while a job runs, and then until uploads can start again, with a line saying what's being deleted (2.4, Replacing the served load) (a poll that finds that over gets `HX-Redirect` to a fresh GET of the page it's on, the upload page if `HX-Current-URL` has its path, else the status page; `static/job-status.js` then stops the polls, as a later poll's redirect would abort the fresh page's navigation, #203; the upload page is updated in place instead, below), and while a background build runs, with `?background`, which gets no redirect; else a page, which polls the same way, or refreshes itself as long if JS is off (P-5). When the site doesn't serve the load shown, a line says which one it serves, or that it serves none, and until when (P-86). A client that accepts JSON and not HTML gets the latest job's `generation`, `stage`, `running`, `failed_stage` and `reason`, and the `served_generation` (null if none can be served), with which `browl demo` waits for the load it started (P-86) |
 | `admin/users` | _(P-23, P-72)_ Everyone with a role ([2.11](#211-authentication-and-admins)): a form to add a user, as an admin or not, and a list of them, each but a seed admin with buttons to change their role (a POST to `admin/users/role`) and to remove them (a POST to `admin/users/remove`) |
 | `admin/tokens` | _(P-33, P-72, P-73)_ For every user, not only admins: their own API tokens, or for an admin, everyone's ([2.11](#211-authentication-and-admins)). It has a form to create one, for an admin also for a user or a service, which the response shows once, and a list of them, with each one's type and when it was created and last used, and Revoke on those the viewer controls (a POST to `admin/tokens/revoke`, which asks first, as Remove on the users page does). With `AUTH_DISABLED`, a token could have no owner or issuer, so none is made |
 | `admin/docs`, `admin/openapi.json` | FastAPI's API docs (Swagger UI only, no ReDoc), as admin routes, so admin sign-in covers them; moved from FastAPI's default root paths, where they would shadow ontology entities. Swagger UI loads its assets from a CDN at an exact pinned version: an accepted exception to the no-CDN rule ([2.2](#22-libraries-and-components)), for admin pages and the public API docs, `api/v1/docs`, only, checked by Subresource Integrity (P-5, P-33) |
 | `api/v1/…` | JSON API (U-42, P-33), below |
 | `health` | Liveness check for the container; also reports whether Fuseki answers |
 
-While a load job runs, every other URL (the ontology's pages, the other routes above, and paths nothing serves) gets
-the "loading" page; when no ontology is loaded, or the last load failed, it gets the "not available" page (U-16).
-`health`, `static/…`, `admin/…`, `load-progress`, and the API's `info`, docs and `users` routes are exempt. Both pages
-are 503 Service Unavailable with `Cache-Control: no-store`, so crawlers and caches treat the outage as temporary and
-keep the URLs. The loading page adds `Retry-After`, and at the same interval htmx polls `load-progress` for its
-progress, swapping it in place. Once a poll finds the site would no longer serve "loading" (no job runs, and the derived
-database is current), the page reloads, as the admin status does, and `static/job-status.js` stops the polls (#203);
-while the site still would, as when another worker's rebuild hasn't started yet, or the job state can't be read, the
-polls go on without reloading. The reload is a GET of the page's URL (`location.replace`), so a POST the gate answered
-with the page isn't sent again; a URL with a fragment, which that would only scroll, reloads instead: browl's forms post
-to no fragment, so its page came by a GET. Without JS (U-17), a meta refresh in `<noscript>` reloads the page at that
-interval instead: a timed refresh for everyone would fail WCAG 2.2.1, Timing Adjustable (P-55). While a job runs, the
-page also shows the load's progress, as the admin status does (the stepper, and the running stage's details), without
-the uploaded file, the imports, the IRI a stage is on or a failure's reason, or none if it can't read the job state
-(P-31). Neither page says why the site is unavailable; the failure reason is shown only on the admin status (P-5).
+**The upload page** (P-31, P-86) follows the [coding standard](CODING-STANDARDS.md#front-end) for controls that can't act:
+
+- **When uploads wait:** while a job runs, or what it no longer needs is being deleted (2.4, Replacing the served load).
+  With JS, only the Upload button is blocked, so the next upload can be prepared meanwhile. Without JS, the whole form
+  is disabled.
+- **The notice:** yellow, saying "Load in progress" or "Load finishing", or with JS, while the form is being sent,
+  "Uploading - stay on this page", with the reason in its help box. It's beside the heading, or on a phone, where there
+  may not be room, below it, in a space always kept for the longest notice, so it moves nothing whatever the fonts.
+- **Updates in place:** with JS, the page isn't loaded anew when what uploads wait for changes, or once they can start,
+  as that would lose the file chosen. `static/upload.js` fetches a fresh copy, and takes from it the notice, the status,
+  and the ontology's name in the header and title.
+- **Sending the form:** with JS, `static/upload.js` sends it from the page (an `XMLHttpRequest`, for its upload
+  progress; htmx's swaps don't fit a response that's a redirect or a whole refusal page). Under the form are a progress
+  bar and the bytes sent of the file's size. The Upload button is blocked from the click until the response, so a large
+  upload can't be sent twice: a second post would be refused, and the browser would abandon the first. The response's
+  redirect is then followed, as by the plain form; a refused upload's page takes the place of the page's content,
+  polling while a job runs. The status doesn't poll while the form is sent, so a poll can't find a refused upload's job
+  ended and update the page, losing the refusal. Without JS (U-17), the plain form posts.
+- **The option to stop serving** the current ontology during the load (`stop_serving`, before the file too; 2.4,
+  Replacing the served load): a checkbox, off by default. A help control beside it says what that costs, as always
+  showing it was too noisy: a small raised "?" (`help.html`) in a purple of its own (`--help`), a `<details>` whose box
+  closes as the entity header's do (2.8). Only the checkbox itself ticks it, not its text, so the text can be copied.
+
+While there's no ontology the site can serve (2.4, Replacing the served load), every other URL (the ontology's pages,
+the other routes above, and paths nothing serves) gets the "loading" page if a load job runs, else the "not available"
+page (U-16). With one, every URL is served as usual, whatever the latest job does. `health`, `static/…`, `admin/…`,
+`load-progress`, and the API's `info`, docs and `users` routes are exempt. Both pages are 503 Service Unavailable with
+`Cache-Control: no-store`, so crawlers and caches treat the outage as temporary and keep the URLs. The loading page adds
+`Retry-After`, and at the same interval htmx polls `load-progress` for its progress, swapping it in place. Once a poll
+finds the site would no longer serve "loading" (no job runs, or the served load's derived database is current), the page
+reloads, as the admin status does, and `static/job-status.js` stops the polls (#203); while the site still would, as
+when another worker's rebuild hasn't started yet, or the job state can't be read, the polls go on without reloading. The
+reload is a GET of the page's URL (`location.replace`), so a POST the gate answered with the page isn't sent again; a
+URL with a fragment, which that would only scroll, reloads instead: browl's forms post to no fragment, so its page came
+by a GET. Without JS (U-17), a meta refresh in `<noscript>` reloads the page at that interval instead: a timed refresh
+for everyone would fail WCAG 2.2.1, Timing Adjustable (P-55). While a job runs, the page also shows the load's progress,
+as the admin status does (the stepper, and the running stage's details), without the uploaded file, the imports, the IRI
+a stage is on or a failure's reason, or none if it can't read the job state (P-31). Neither page says why the site is
+unavailable; the failure reason is shown only on the admin status (P-5).
 
 Pages link to the service's own routes by root-relative paths, never by URLs built from the request's scheme and
 `Host`, which a proxy may change and a client may forge (P-5).
@@ -4176,7 +4254,7 @@ Settled in P-33:
 | Deep or cyclic nested axiom annotations | Resolved by P-49: each annotation node keeps one source, on the shallowest path to it, at most `MAX_ANNOTATION_DEPTH` deep, in the Overview's query and in every fragment before the OWLAPI parses it, whose parser overflows its stack on a cycle (2.8, Axiom annotations). |
 | An individual with very many types | An individual's hierarchy column reads at most one type past `MAX_ANCESTORS`, unsorted, as they count toward it, and says if it leaves any out (P-47). A member line shows at most `MAX_MEMBER_TYPES` other types, read from `member`'s index by individual and type index with a limit, and counts the rest from its stored count (P-48; 2.8, 2.9). |
 | A subject with very many literal values of one property makes its Usage tab pages slow | Accepted (P-47): `usage-assertions.rq` and `usage-annotations.rq` find a literal by its digest, hashing each of the (subject, predicate)'s literals for each of a page's rows that names them, so at most `PAGE_USAGES` (50) times. Grouping the rows by (subject, predicate) would hash each once, at the cost of a more complex query; a query that takes too long fails at `browl.fuseki.QUERY_TIMEOUT_S`, and the page says its usages can't be shown, or shows them without their annotations (2.8). |
-| Loading a very large ontology takes minutes | Accepted for uploads (Q14a), shown on the status page. Restarts don't reload (2.4). NCBITaxon: about 5 minutes, estimated; Uberon: 7 s, measured ([S-4 findings](../research/S-4/README.md)). P-24 checks whether extracting the dictionary and edges by streaming the upload file, in parallel with the TDB2 load, is worth it; P-24a whether running pre-caching's bulk queries in parallel is ([#127](https://github.com/jclerman/browl/issues/127)). |
+| Loading a very large ontology takes minutes | Accepted for uploads, shown on the status page: the site serves the current ontology meanwhile, unless the admin lets it stop to make room (P-86, 2.4). Restarts don't reload (2.4). NCBITaxon: about 5 minutes, estimated; Uberon: 7 s, measured ([S-4 findings](../research/S-4/README.md)). P-24 checks whether extracting the dictionary and edges by streaming the upload file, in parallel with the TDB2 load, is worth it; P-24a whether running pre-caching's bulk queries in parallel is ([#127](https://github.com/jclerman/browl/issues/127)). |
 | Fragment rendering misses axioms a full-ontology render would show | Resolved by P-15: a fragment adds the axioms rooted at blank nodes that reach the entity (n-ary disjointness and difference, negative property assertions, general class axioms), and the symmetric axioms other entities state. A test compares fragment with full-ontology rendering for every entity of a test ontology holding every kind of OWL 2 axiom; 598 of 598 Uberon entities and 305 of 305 NCBITaxon ones matched too (2.8). |
 | Heavily used classes make their pages slow | Finding a class's general class axioms walks back through every class expression it's in, and its subclasses; P-15 measured the cost, and the fallback if an ontology's hubs are much worse (2.8). |
 | A crafted ontology makes one page's rendering slow enough to stall the site | Known cases fixed: since P-15b no regex runs over ontology text, and `MAX_FRAGMENT_IRIS`, `MAX_AXIOMS` and `MAX_DEPTH` bound a page's work (2.8). For cases not yet found, P-35 renders in killable subprocesses with a deadline (N-6): only that panel fails, and the failure record keeps it from costing more than two workers per load (2.1). |
@@ -4327,12 +4405,13 @@ go into this document.
 | P-29 | Accept gzip-compressed uploads and imports, decompressed up to `MAX_UPLOAD_BYTES` and compressed up to a fifth of it (P-29a); then store the upload, fetched imports and ROBOT's output compressed at rest (gzip shrank Uberon 13–16×, P-8), measuring the cost first (P-29b) | A-2 | P-8 | To do | [#71](https://github.com/jclerman/browl/issues/71) (sub-issues [#207](https://github.com/jclerman/browl/issues/207), [#208](https://github.com/jclerman/browl/issues/208)) |
 | P-31 | Show load progress: each stage's elapsed time, ROBOT's current step, triples loaded of the total, the import being handled; for pre-caching, each hook's name, elapsed time and phase, with the rows received while a query streams and the database changes made; and background builds after a load (P-27c's usage table), with their progress | A-5 | P-8 | Done | [#73](https://github.com/jclerman/browl/issues/73) |
 | P-32 | Show the reasoner's own progress (per task, as Protégé does), running ROBOT's reasoning through its Java API with a progress monitor | A-5 | P-31, P-30 | To do | [#74](https://github.com/jclerman/browl/issues/74) |
-| P-36 | Cancel from the admin status page: a running load or rebuild (the job stops, its new store and derived files are removed, and the served ontology is unchanged) or a background build after a load; and a time limit on pre-caching | A-10 | P-22, P-31 | To do | [#111](https://github.com/jclerman/browl/issues/111) |
+| P-36 | Cancel from the admin status page: a running load or rebuild (the job stops, its new store and derived files are removed, and the served ontology is unchanged) or a background build after a load; and a time limit on pre-caching | A-10 | P-22, P-31, P-86 | To do | [#111](https://github.com/jclerman/browl/issues/111) |
 | P-50 | Load step history on the admin status page: each stage's sub-steps kept with their times, in expandable stage boxes, and a box for the background builds after a load, with how long they took (2.13) | A-5 | P-31 | To do | [#155](https://github.com/jclerman/browl/issues/155) |
 | P-37 | Axioms broken across lines by their structure, where they have more than one set of parentheses: `and` and `or` leading their lines, opening parentheses ending theirs, indented by depth; axiom keywords and constructors each semibold in a color of its own; on the Overview's Logical axioms panel and the Usage tab (2.8, 2.9); amends U-32 | U-32 | P-15, P-16, P-27 | Done | [#114](https://github.com/jclerman/browl/issues/114) |
 | P-55 | Automated accessibility scan: axe-core's WCAG 2.1 A and AA rules on every page and interactive state, in both themes, in the browser tests and so in CI, with a reviewed list of exceptions (empty); fixes what it found: the hierarchy column's resize handle without `aria-valuenow` at the default width, autocomplete options that held links, and the "loading" page's timed refresh, now only without JS (it polls its progress instead) | U-17 | P-34 | Done | [#279](https://github.com/jclerman/browl/issues/279) |
 | P-64 | The sandbox writes only to an outbox: the jobs volume read-only in the sandbox but for `outbox/`, a subpath mount a one-shot `jobs-init` service creates; the app moves each output into the job's directory with `rename()` and checks it there (a regular file with one link), opening job files with `O_NOFOLLOW`; Docker Engine 26 and Compose 2.26 or later (2.4, "The sandbox"; found by P-61's review) | A-3, A-4 | P-30 | Done | [#296](https://github.com/jclerman/browl/issues/296) |
 | P-80 | `browl backup` and `browl restore`: archive a deployment's `data`, `fuseki` and `jobs` volumes to a folder, with the services stopped meanwhile, and replace the volumes from one, after checking it and asking; `make backup` and `make restore` (2.12) | O-9 | P-3 | Done | [#370](https://github.com/jclerman/browl/issues/370) |
+| P-86 | Keep serving the current ontology while a new one loads, and after a load that fails: the served load's record apart from the latest job's; a load's store, files and derived data deleted once it isn't served and requests in progress have ended; an option on the upload form to stop serving the current one during the load, when there isn't room for both; new conversions refused during a load (2.4, 2.10, 2.13) | U-16 | P-5, P-9, P-61 | Done | [#387](https://github.com/jclerman/browl/issues/387) |
 | P-26 | Update README: remove Owlready2 and Fuseki (now the OWLAPI via JPype); replace "cached once built" with the bounded cache | | | Done | [#7](https://github.com/jclerman/browl/pull/7) |
 
 ### Later

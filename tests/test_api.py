@@ -540,8 +540,8 @@ def test_not_available(app: FastAPI, route: str) -> None:
 
 
 def test_loading(client: TestClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that while a load runs, the API answers 503 in JSON with `Retry-After`, but for `info` and the docs."""
-    running = JobState(generation=2, stage=JobStage.LOADING, started_at=datetime.now(UTC), ready_generation=1)
+    """Check that while a load runs with none served, the API answers 503 with `Retry-After`, but for some routes."""
+    running = JobState(generation=2, stage=JobStage.LOADING, started_at=datetime.now(UTC))
     assert running.running
 
     async def current() -> JobState:

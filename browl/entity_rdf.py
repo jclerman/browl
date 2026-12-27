@@ -197,7 +197,7 @@ async def entity_rdf(request: Request, state: JobState, iri: str, format_: RdfFo
             " names the whole ontology's download, which holds it."
         },
         503: {
-            "description": 'No ontology is loaded, or one is loading: the site\'s "loading" or "not available" page.'
+            "description": 'There\'s no ontology to serve: the site\'s "loading" or "not available" page.'
             " Also when other entities' RDF is being served for longer than a few seconds:"
             ' `{"detail": …}` then says so, and `Retry-After` says when to try again.'
         },

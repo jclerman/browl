@@ -163,6 +163,19 @@ instructions specific to coding agents. Requirements and architecture are in [`D
 - Jinja2 autoescaping stays on. Use `|safe` only on HTML that `browl` itself built and escaped.
 - Plain CSS with custom properties; no CSS framework or build step.
 - JavaScript is limited to htmx and small scripts (such as the hash-IRI script), served from static files, not inline.
+- **A control either works, or says why it doesn't when it's used.** The upload page is the example
+  (`static/upload.js`):
+  - **The user can fix it** (e.g. no file is chosen): the control looks normal, and using it says what's missing, as the
+    browser's own validation does.
+  - **The user has to wait, or it doesn't apply** (e.g. a load is running): the control is dimmed but still clickable,
+    `aria-disabled` rather than `disabled`, and a click gives the reason in the same browser bubble
+    (`setCustomValidity`, `reportValidity`). `aria-describedby` gives screen readers the reason without a click.
+  - **Block only the control that would act,** not the fields that prepare the action, and don't lose what's been entered
+    when the block ends.
+  - **Without JavaScript,** a click can't give the reason, so disable the controls, dim them all alike, and show the
+    reason on the page.
+  - Text that comes and goes, such as a notice, mustn't move the rest of the page.
+  - A control whose reason is plain from what's around it, such as a pager's arrow on the last page, needs none of this.
 
 ## Versions
 

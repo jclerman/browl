@@ -50,12 +50,6 @@
           "comment": "Why it failed, cut to MAX_REASON_CHARS; NULL unless it failed."
         },
         {
-          "name": "ready_generation",
-          "type": "INTEGER",
-          "nullable": true,
-          "comment": "The generation of the latest job that reached ready, this one or an earlier one; NULL if none has."
-        },
-        {
           "name": "reasoner",
           "type": "TEXT",
           "nullable": false,
@@ -142,7 +136,7 @@
           "type": "TEXT",
           "nullable": false,
           "default": "'{}'",
-          "comment": "The SHA-256 of each file the job kept to download (P-61), in hex, as a JSON object keyed by the file's name in the generation's directory, a gzipped upload's decompressed content under its name without '.gz'; '{}' until the upload is stored. A served load that lacks one, as one stored before they were recorded, gets it at startup (DESIGN.md 2.4, Downloads)."
+          "comment": "The SHA-256 of each file the job kept to download (P-61), in hex, as a JSON object keyed by the file's name in the generation's directory, a gzipped upload's decompressed content under its name without '.gz'; '{}' until the upload is stored."
         },
         {
           "name": "single_gzip_member",
@@ -150,6 +144,19 @@
           "nullable": false,
           "default": "0",
           "comment": "1 if the upload is gzipped as one gzip member with no padding after it, which HTTP clients decode whole, so its download may be sent as stored with Content-Encoding: gzip (P-61); else 0, as until it's recorded, with the upload's SHA-256."
+        },
+        {
+          "name": "stop_serving",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": "0",
+          "comment": "1 if the admin let the site stop serving the current ontology during this load, to make room (P-86): it's then deleted as the loading stage starts; else 0."
+        },
+        {
+          "name": "last_generation",
+          "type": "INTEGER",
+          "nullable": true,
+          "comment": "The highest generation number a job has had; higher than generation while the latest job is a rebuild of the served load after a later one failed."
         }
       ],
       "constraints": [
@@ -172,7 +179,7 @@
           ]
         }
       ],
-      "def": "CREATE TABLE job (\n        id INTEGER PRIMARY KEY CHECK (id = 1),\n        generation INTEGER NOT NULL,\n        stage TEXT NOT NULL,\n        started_at TEXT NOT NULL,\n        finished_at TEXT,\n        failed_stage TEXT,\n        reason TEXT,\n        ready_generation INTEGER\n    , reasoner TEXT NOT NULL DEFAULT 'none', upload_name TEXT, upload_syntax TEXT, upload_bytes INTEGER, imports TEXT NOT NULL DEFAULT '[]', triples INTEGER, prefixes TEXT NOT NULL DEFAULT '{}', stage_started_at TEXT, stage_seconds TEXT NOT NULL DEFAULT '{}', detail TEXT, fraction REAL, detail_iri TEXT, declared_annotation_properties TEXT, sha256 TEXT NOT NULL DEFAULT '{}', single_gzip_member INTEGER NOT NULL DEFAULT 0)"
+      "def": "CREATE TABLE job (\n        id INTEGER PRIMARY KEY CHECK (id = 1),\n        generation INTEGER NOT NULL,\n        stage TEXT NOT NULL,\n        started_at TEXT NOT NULL,\n        finished_at TEXT,\n        failed_stage TEXT,\n        reason TEXT,\n        reasoner TEXT NOT NULL DEFAULT 'none', upload_name TEXT, upload_syntax TEXT, upload_bytes INTEGER, imports TEXT NOT NULL DEFAULT '[]', triples INTEGER, prefixes TEXT NOT NULL DEFAULT '{}', stage_started_at TEXT, stage_seconds TEXT NOT NULL DEFAULT '{}', detail TEXT, fraction REAL, detail_iri TEXT, declared_annotation_properties TEXT, sha256 TEXT NOT NULL DEFAULT '{}', single_gzip_member INTEGER NOT NULL DEFAULT 0, stop_serving INTEGER NOT NULL DEFAULT 0, last_generation INTEGER)"
     },
     {
       "name": "sign_out",
@@ -477,6 +484,130 @@
         }
       ],
       "def": "CREATE TABLE \"api_token\" (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        digest TEXT NOT NULL UNIQUE,\n        owner TEXT CHECK (owner = lower(owner)),\n        issuer TEXT NOT NULL CHECK (issuer = lower(issuer)),\n        type TEXT NOT NULL CHECK (type IN ('read-only', 'read-write')),\n        label TEXT NOT NULL CHECK (label != ''),\n        created_at TEXT NOT NULL,\n        last_used_at TEXT,\n        CHECK (owner IS NOT NULL OR type = 'read-only')\n    )"
+    },
+    {
+      "name": "served",
+      "type": "table",
+      "comment": "The load whose ontology the site serves (P-86; browl.jobs.ServedLoad), at most one row, kept apart from the latest job's: it's replaced as a load becomes ready, and deleted as one that may stop the serving starts its loading stage. No row if there's none to serve. Times are ISO 8601 with a time zone.",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": true,
+          "comment": "Always 1, so the table has at most one row."
+        },
+        {
+          "name": "generation",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "The load's generation number."
+        },
+        {
+          "name": "started_at",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "When its job started."
+        },
+        {
+          "name": "ready_at",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "When it was ready, or its rebuild after a restart was."
+        },
+        {
+          "name": "usable",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "1 if its derived database is current; 0 from the start of its rebuild after a restart until that succeeds, when the site can't serve it."
+        },
+        {
+          "name": "reasoner",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "The reasoner the admin chose, as in job."
+        },
+        {
+          "name": "upload_name",
+          "type": "TEXT",
+          "nullable": true,
+          "comment": "The uploaded file's name, as in job."
+        },
+        {
+          "name": "upload_syntax",
+          "type": "TEXT",
+          "nullable": true,
+          "comment": "The file's syntax, as in job."
+        },
+        {
+          "name": "upload_bytes",
+          "type": "INTEGER",
+          "nullable": true,
+          "comment": "The file's size; NULL if it had none."
+        },
+        {
+          "name": "imports",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "The ontology's imports, as in job."
+        },
+        {
+          "name": "triples",
+          "type": "INTEGER",
+          "nullable": true,
+          "comment": "How many triples the store's default graph holds, as in job."
+        },
+        {
+          "name": "prefixes",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "The prefixes the ontology file declares, as in job."
+        },
+        {
+          "name": "stage_seconds",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "How long each of its stages took, as in job."
+        },
+        {
+          "name": "declared_annotation_properties",
+          "type": "TEXT",
+          "nullable": true,
+          "comment": "The IRIs declared annotation properties, as in job."
+        },
+        {
+          "name": "sha256",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "The SHA-256 of each file it kept to download, as in job. One that's lacking, as in a load stored before they were recorded, is added at startup (DESIGN.md 2.4, Downloads)."
+        },
+        {
+          "name": "single_gzip_member",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "Whether the upload is gzipped as one gzip member, as in job."
+        }
+      ],
+      "constraints": [
+        {
+          "name": "id",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (id)",
+          "table": "served",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "-",
+          "type": "CHECK",
+          "def": "CHECK (id = 1)",
+          "table": "served",
+          "columns": [
+            "id"
+          ]
+        }
+      ],
+      "def": "CREATE TABLE served (\n        id INTEGER PRIMARY KEY CHECK (id = 1),\n        generation INTEGER NOT NULL,\n        started_at TEXT NOT NULL,\n        ready_at TEXT NOT NULL,\n        usable INTEGER NOT NULL,\n        reasoner TEXT NOT NULL,\n        upload_name TEXT,\n        upload_syntax TEXT,\n        upload_bytes INTEGER,\n        imports TEXT NOT NULL,\n        triples INTEGER,\n        prefixes TEXT NOT NULL,\n        stage_seconds TEXT NOT NULL,\n        declared_annotation_properties TEXT,\n        sha256 TEXT NOT NULL,\n        single_gzip_member INTEGER NOT NULL\n    )"
     }
   ],
   "driver": {

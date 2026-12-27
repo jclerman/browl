@@ -11,7 +11,7 @@ import asyncio
 import logging
 import sqlite3
 import threading
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import closing, contextmanager, suppress
 from datetime import datetime
 from pathlib import Path
@@ -25,7 +25,7 @@ from browl.enums import AxiomCountKind, EntityType, Reasoner
 from browl.rdf import IRI
 
 if TYPE_CHECKING:
-    from browl.jobs import JobState
+    from browl.jobs import JobState, ServedLoad
 
 logger = logging.getLogger(__name__)
 
@@ -398,15 +398,24 @@ class NotCurrentError(Exception):
     """
 
 
-def ready_generation(state: "JobState") -> int:
-    """Return a job state's ready generation, whose derived database pages read.
+def served_load(state: "JobState") -> "ServedLoad":
+    """Return the record of a job state's served load, which pages show.
 
     Raises:
         NotCurrentError: No generation is ready.
     """
-    if state.ready_generation is None:
+    if state.served is None:
         raise NotCurrentError("no generation is ready")
-    return state.ready_generation
+    return state.served
+
+
+def ready_generation(state: "JobState") -> int:
+    """Return a job state's ready generation, the served load's, whose derived database pages read.
+
+    Raises:
+        NotCurrentError: No generation is ready.
+    """
+    return served_load(state).generation
 
 
 def derived_dir(data_dir: Path) -> Path:
@@ -495,21 +504,22 @@ def create_indexes(connection: sqlite3.Connection, group: str) -> None:
         connection.execute(statement)  # IF NOT EXISTS: the build creates any not yet created at its end
 
 
-def remove_others(data_dir: Path, keep: int) -> None:
+def remove_others(data_dir: Path, keep: Collection[int]) -> None:
     """Delete every derived database but `keep`'s, and every temporary file a build left.
 
     The caller holds the job lock, so no build is running.
 
     Args:
         data_dir: The data directory.
-        keep: The generation whose database stays.
+        keep: The generations whose databases stay.
     """
     directory = derived_dir(data_dir)
     if not directory.is_dir():
         return
     for path in directory.iterdir():
         generation = path.stem if path.suffix == _SUFFIX else ""
-        if path.suffix == _TEMP_SUFFIX or (generation.isascii() and generation.isdigit() and int(generation) != keep):
+        old = generation.isascii() and generation.isdigit() and int(generation) not in keep
+        if old or path.suffix == _TEMP_SUFFIX:
             logger.info("Deleting %s", path)
             path.unlink(missing_ok=True)
 
@@ -608,9 +618,9 @@ class DerivedReader:
 
     A `sqlite3.Connection` mustn't be used by two threads at once, so each read takes an idle connection, or opens
     one, and puts it back when done. Once a newer generation is asked for, the older one's connections are closed: the
-    idle ones then, the busy ones when their read ends. So none outlives `remove_others` deleting its file, which
-    would keep the file's space in use. A read of an older generation, e.g. by a request that read the job state just
-    before, opens a connection of its own and closes it after.
+    idle ones then, the busy ones when their read ends; and so they are before its file is deleted (`drop`), so none
+    outlives that, which would keep the file's space in use. A read of an older generation, e.g. by a request that
+    read the job state just before, opens a connection of its own and closes it after.
 
     Args:
         data_dir: The data directory.
@@ -633,6 +643,15 @@ class DerivedReader:
             NotCurrentError: The database for the generation is not current (`connect`).
         """
         return await asyncio.to_thread(self._read, generation, function)
+
+    def drop(self, keep: Collection[int]) -> None:
+        """Close the connections to a generation's database, each busy one when its read ends, unless it's in `keep`."""
+        with self._lock:
+            if self._generation is None or self._generation in keep:
+                return
+            self._generation = None
+            idle, self._idle = self._idle, []
+        _close_all(idle)
 
     def close(self) -> None:
         """Close every connection, each busy one when its read ends; later reads close theirs after."""

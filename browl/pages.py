@@ -501,8 +501,8 @@ def unavailable_page(request: Request, site: SiteState, job: JobState) -> Respon
 async def serves_loading(request: Request, job: JobState) -> bool:
     """Return whether the site serves "loading" in place of a page, in a job state.
 
-    It does while a job runs (`SiteGate`), and while the ready generation's derived database isn't current
-    (`derived_not_current`).
+    It does while a job runs with no load to serve (`SiteGate`), and while the served load's derived database isn't
+    current (`derived_not_current`).
     """
     if job.site != SiteState.AVAILABLE:
         return job.site == SiteState.LOADING
@@ -539,7 +539,7 @@ def is_api(scope: Scope) -> bool:
 
 
 def unavailable_json(site: SiteState) -> Response:
-    """Return the JSON API's answer while no ontology is ready: 503, with `Retry-After` while a load runs."""
+    """Return the JSON API's answer while none can be served: 503, with `Retry-After` while a load runs."""
     headers = {"Cache-Control": "no-store"}
     if site == SiteState.LOADING:
         headers["Retry-After"] = str(RETRY_AFTER_S)
@@ -668,9 +668,9 @@ class SiteGate:
 class PageFrame:
     """Give each request the ontology's link (`request.state.ontology_link`), and each response the security headers.
 
-    The link is read once per generation, and again once a job running under it ends, such as a rebuild after a
-    restart (#153); while it can't be read, the navigation bar shows only browl's name, and it's tried again after
-    `RETRY_AFTER_S`. HTML responses also get `CONTENT_SECURITY_POLICY`.
+    The link is read once per load served, and again once its rebuild after a restart ends (#153,
+    `browl.jobs.ServedLoad.version`); while it can't be read, the navigation bar shows only browl's name, and it's
+    tried again after `RETRY_AFTER_S`. HTML responses also get `CONTENT_SECURITY_POLICY`.
 
     Args:
         app: The application it wraps.
@@ -683,23 +683,22 @@ class PageFrame:
         self.app = app
         self.passthrough = passthrough
         self.csp_exempt = csp_exempt
-        # The generation and job's end it was read for, the link or None if reading failed, and when to retry.
-        self._cached: tuple[tuple[int, datetime | None], OntologyLink | None, float] | None = None
+        # What was served when it was read, the link or None if reading failed, and when to retry.
+        self._cached: tuple[tuple[int, datetime], OntologyLink | None, float] | None = None
 
     async def ontology_link(self, request: Request) -> OntologyLink:
-        """Return the ready generation's ontology link, or `NO_LINK` if there's none or it can't be read."""
-        job = await request.app.state.jobs.current()
-        generation = job.ready_generation
-        if generation is None:
+        """Return the served load's ontology link, or `NO_LINK` if there's none or it can't be read."""
+        job: JobState = await request.app.state.jobs.current()
+        if job.served is None:
             return NO_LINK
-        key = (generation, job.finished_at)
+        key = job.served.version
         cached = self._cached
         if cached is not None and cached[0] == key and (cached[1] is not None or monotonic() < cached[2]):
             return cached[1] or NO_LINK
         reader: DerivedReader = request.app.state.derived
         link: OntologyLink | None = None
         try:
-            link = await reader.read(generation, read_ontology_link)
+            link = await reader.read(job.served.generation, read_ontology_link)
         except NotCurrentError:
             pass
         except Exception:
