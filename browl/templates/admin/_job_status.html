@@ -1,15 +1,15 @@
 {# The load job's status (A-5, A-6). While a job runs or finishes, or work after it in the background, it polls
    its route and replaces itself. `data-waits-for` is what uploads wait for, as on the upload page's notice, by which
    `static/upload.js` knows when the notice is out of date. While that script sends the form, the status goes on polling
-   whatever the job does, and `data-refused` is why the latest upload failed, once another can start. A poll due while another is under way is dropped: one queued
-   would start as Cancel aborts the other, and Cancel be lost. #}
+   whatever the job does, and `data-refused` is why the latest upload failed, once another can start. A poll due while
+   another is under way is dropped: one queued would start as Cancel aborts the other, and Cancel be lost. #}
 {% from "_load_progress.html" import activity_panel, stepper %}
 {% from "help.html" import help %}
 {% from "times.html" import time_element %}
 {# With JS, htmx sends the form in place, which keeps the upload page's chosen file; it asks first (`static/confirm.js`).
    Its request replaces a poll under way, whose response would replace this form. It's settled at once, as htmx would
-   otherwise take 20 ms after each poll to take the form over, when a click would send it as without JS. On the upload page, a job's form is
-   hidden, and sent by the button beside Upload. #}
+   otherwise take 20 ms after each poll to take the form over, when a click would send it as without JS. On the upload
+   page, a job's form is hidden, and sent by the button beside Upload. #}
 {% macro cancel_form(offer, id) %}
 <form class="cancel" method="post" action="{{ url_for('cancel').path }}" id="{{ id }}" data-confirm="{{ offer.question }}"
       hx-post="{{ url_for('cancel').path }}{% if while_uploading %}?{{ uploading_poll }}{% endif %}" hx-target="#job-status" hx-swap="outerHTML settle:0ms" hx-sync="#job-status:replace">
