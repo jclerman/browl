@@ -4,7 +4,7 @@
 // polling while a job runs, as the plain form's would. Without JS, the form posts as usual (U-17).
 //
 // Meanwhile, the status shows the upload's job, with its Cancel button (P-36). It polls with `?uploading`, by which the
-// job's end doesn't update the page, losing why the upload was refused. Once the job is cancelled, here or elsewhere,
+// job's end doesn't update the page, losing why the upload was refused. Once the job is canceled, here or elsewhere,
 // the rest of the file isn't sent.
 //
 // While an upload can't start, as a load runs or this one is being sent, only the Upload button is blocked: dimmed,
@@ -90,7 +90,7 @@
       if (!fresh.querySelector(".load-notice")) {
         document.querySelector("#upload-error:not([data-ended])")?.remove(); // it can be tried again now
       }
-      // Why nothing was cancelled stays until the load that was running has ended, or if none was, until one starts.
+      // Why nothing was canceled stays until the load that was running has ended, or if none was, until one starts.
       if (loadRuns() !== refusedInLoad) {
         document.getElementById("cancel-refused").hidden = true;
       }
@@ -290,7 +290,7 @@
         update();
       },
 
-      // If the upload's job has ended, e.g. cancelled from another tab, say why now: the browser may read the response
+      // If the upload's job has ended, e.g. canceled from another tab, say why now: the browser may read the response
       // only once it has sent the whole file. A load that wasn't seen running may be an earlier one.
       check(status) {
         const { generation, refused, waitsFor } = status.dataset;

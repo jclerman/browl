@@ -127,7 +127,7 @@ def test_no_usage_table_cancel_while_finishing() -> None:
     assert "Building the usage table" in page and "cancel-usage-table" not in page
 
 
-@pytest.mark.parametrize(("reason", "ended"), [("cancelled by an admin", "it was cancelled"), ("boom", "the failure")])
+@pytest.mark.parametrize(("reason", "ended"), [("canceled by an admin", "it was canceled"), ("boom", "the failure")])
 def test_upload_ended(reason: str, ended: str) -> None:
     """Check how much of the file the status says was received, and that it gives the upload page the reason (P-36).
 
@@ -167,11 +167,11 @@ SERVED_STEPS = 'aria-label="Stages of load 1"'
         ({"stop_serving": True}, "The site serves load 1 until load 2 starts storing its triples"),
         ({"failed_stage": JobStage.IMPORTS, "reason": "boom", "finished_at": NOW}, "The site still serves load 1"),
         (
-            {"failed_stage": JobStage.IMPORTS, "reason": "cancelled by an admin", "finished_at": NOW},
+            {"failed_stage": JobStage.IMPORTS, "reason": "canceled by an admin", "finished_at": NOW},
             "The site still serves load 1",
         ),
     ],
-    ids=["running", "running-stop-serving", "failed", "cancelled"],
+    ids=["running", "running-stop-serving", "failed", "canceled"],
 )
 def test_served_load_shown(ended: dict[str, Any], heading: str) -> None:
     """Check that the status shows the served load's times, file and triples below the latest one's, if it's another."""
@@ -221,9 +221,9 @@ def test_served_load_without_stage_times() -> None:
     [
         (FakeTables(Progress(triples=200, scanned=50)), 'id="cancel-usage-table"'),
         (FakeTables(failed=True), "The usage table's build failed"),
-        (FakeTables(cancelled=True), "The usage table's build was cancelled"),
+        (FakeTables(cancelled=True), "The usage table's build was canceled"),
     ],
-    ids=["running", "failed", "cancelled"],
+    ids=["running", "failed", "canceled"],
 )
 def test_background_build_with_served_load(tables: FakeTables, text: str) -> None:
     """Check that the usage table's build is under the load it's of: the served one, if the latest is another."""

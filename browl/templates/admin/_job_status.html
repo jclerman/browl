@@ -31,7 +31,7 @@ Load {{ job.generation }} · started {{ time_element(job.started_at, seconds=Tru
   File <code>{{ job.upload_name }}</code>, {{ job.upload_syntax }}
   {%- if job.upload_bytes is not none %},
   <span title="{{ '{:,}'.format(job.upload_bytes) }} bytes">{{ job.upload_bytes | filesizeformat }}</span>
-  {%- if job.failed_stage == "uploading" %} received before {{ "it was cancelled" if job.cancelled else "the failure" }}
+  {%- if job.failed_stage == "uploading" %} received before {{ "it was canceled" if job.cancelled else "the failure" }}
   {%- elif job.running and job.stage == "uploading" %} received so far{% endif %}
   {%- endif %}.
 </p>
@@ -81,7 +81,7 @@ Load {{ job.generation }} · started {{ time_element(job.started_at, seconds=Tru
 </div>
 {% endif %}
 {% if background_cancelled %}
-<p>The usage table's build was cancelled, so some usage lists and counts are missing until browl restarts or a new
+<p>The usage table's build was canceled, so some usage lists and counts are missing until browl restarts or a new
   ontology is loaded.</p>
 {% endif %}
 {% if background_failed %}
@@ -98,7 +98,7 @@ Load {{ job.generation }} · started {{ time_element(job.started_at, seconds=Tru
   {% if job.stage is none %}
   <p>No ontology has been loaded yet.</p>
   {% else %}
-  {% set outcome = "running" if job.running else "cancelled" if job.cancelled else "failed" if job.failed_stage is not none else "ready" %}
+  {% set outcome = "running" if job.running else "canceled" if job.cancelled else "failed" if job.failed_stage is not none else "ready" %}
   <p class="job-summary">
     <span class="pill pill-{{ outcome }}">{{ outcome | capitalize }}</span>
     <span>{{ load_times(job, elapsed, outcome) }}</span>
@@ -113,8 +113,8 @@ Load {{ job.generation }} · started {{ time_element(job.started_at, seconds=Tru
   <div class="step-details">
     {% if activity is not none %}{{ activity_panel(activity, "step-panel-current") }}{% endif %}
     {% if cancel is not none %}{{ cancel_form(cancel, "cancel-job") }}{% endif %}
-    {% if cancelling %}<p>Cancelling…</p>{% endif %}
-    {% for step in steps if step.state in ("failed", "cancelled") %}
+    {% if canceling %}<p>Canceling…</p>{% endif %}
+    {% for step in steps if step.state in ("failed", "canceled") %}
     <p{% if step.state == "failed" %} class="failure"{% endif %}><strong>{{ step.label }}</strong>: {{ job.reason }}</p>
     {% endfor %}
     {{ load_details(job) }}

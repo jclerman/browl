@@ -127,7 +127,7 @@ class Work(StrEnum):
     JOB = "running a load"
     REMOVING_PREVIOUS = "removing the previous ontology"
     REMOVING_FAILED = "removing what the failed load left"
-    REMOVING_CANCELLED = "removing what the cancelled load left"
+    REMOVING_CANCELLED = "removing what the canceled load left"
     FINISHING = "finishing the last load"
 
 

@@ -341,7 +341,7 @@ def limits(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> list[asyncio.
 
 
 @pytest.mark.parametrize("run", [pre_caching_stage, rebuild])
-@pytest.mark.parametrize("how", ["cancelled", "time limit"])
+@pytest.mark.parametrize("how", ["canceled", "time limit"])
 async def test_stage_stopped_during_statement(
     settings: Settings, limits: list[asyncio.Timeout], how: str, run: Callable[..., Coroutine[Any, Any, None]]
 ) -> None:
@@ -360,7 +360,7 @@ async def test_stage_stopped_during_statement(
             task = asyncio.create_task(run(job(settings, 2), http, hooks=[slow]))
             await until(statement.running.is_set, "the statement to run")
             assert "2.sqlite3.tmp" in derived_files(settings)
-            if how == "cancelled":
+            if how == "canceled":
                 task.cancel()
                 with pytest.raises(asyncio.CancelledError):
                     await task

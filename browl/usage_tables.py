@@ -56,8 +56,8 @@ SCRATCH_CACHE_KIB = 64 * 1024
 BUILD_THREADS = 4
 """How many helper threads SQLite may use to sort, as the derived database's build does."""
 
-type _Ended = Literal["ready", "failed", "cancelled", "unreadable"]
-"""What became of a generation's table, once its build has ended: `failed` is the build's failure, `cancelled` is an
+type _Ended = Literal["ready", "failed", "canceled", "unreadable"]
+"""What became of a generation's table, once its build has ended: `failed` is the build's failure, `canceled` is an
 admin's choice (`UsageTables.cancel_build`), and `unreadable` a ready table's that then couldn't be read."""
 
 _SUFFIX = ".sqlite3"
@@ -90,7 +90,7 @@ class TableStuckError(Exception):
 type TableState = Literal["ready", "preparing", "failed"]
 """Whether a generation's usage table is ready, as this process knows it (`UsageTables.state`): `preparing` if it isn't
 known to be, as it's being built, or about to be, or another process has built it; `failed` if its build failed or was
-cancelled, or if it was ready but then couldn't be read.
+canceled, or if it was ready but then couldn't be read.
 
 Not an enum, which would be in `browl.enums`, as other modules use it: a change there makes every derived database out
 of date."""
@@ -345,18 +345,18 @@ class UsageTables:
         Until browl restarts or a new ontology is loaded, pages then show what they do after a build that failed.
 
         Returns:
-            Whether this cancelled it; if not, another admin had.
+            Whether this canceled it; if not, another admin had.
 
         Raises:
             NotCancelledError: It had ended, or ended first.
         """
-        ended = "The build had already ended, so nothing was cancelled."
+        ended = "The build had already ended, so nothing was canceled."
         async with self._starting:
             if self.cancelled(generation):
                 return False
             if not self.building(generation):
                 raise NotCancelledError(ended)
-            self._ended[generation] = "cancelled"  # first, in case this is itself cancelled
+            self._ended[generation] = "canceled"  # first, in case this is itself canceled
             await self._cancel()
             if await to_thread_shielded(is_current, self.data_dir, generation, self.key):  # it was in place already
                 await self._set_ready(generation)
@@ -412,8 +412,8 @@ class UsageTables:
         return self._ended.get(generation) == "failed"
 
     def cancelled(self, generation: int) -> bool:
-        """Return whether an admin cancelled a generation's build in this process (`cancel_build`)."""
-        return self._ended.get(generation) == "cancelled"
+        """Return whether an admin canceled a generation's build in this process (`cancel_build`)."""
+        return self._ended.get(generation) == "canceled"
 
     def state(self, generation: int) -> TableState:
         """Return whether a generation's table is ready, as this process knows it, without reading the file."""

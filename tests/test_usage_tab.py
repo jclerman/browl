@@ -718,11 +718,11 @@ def preparing(page: str) -> tuple[str, str | None] | None:
     return " ".join(text.split()), poll and poll.group(1)
 
 
-@pytest.mark.parametrize("ended", ["failed", "cancelled"])
+@pytest.mark.parametrize("ended", ["failed", "canceled"])
 def test_preparing_polls(client: TestClient, monkeypatch: pytest.MonkeyPatch, ended: str) -> None:
     """Check that "Preparing…" polls its own page's panel, and says how long the table's build has left if known.
 
-    If the build failed or was cancelled, it says the usages can't be shown, without polling, as the API does.
+    If the build failed or was canceled, it says the usages can't be shown, without polling, as the API does.
     """
     monkeypatch.setattr(browl.usage_tab, "MAX_STREAMED_USAGES", 4)
     monkeypatch.setattr(browl.usage_tab, "PAGE_USAGES", 3)

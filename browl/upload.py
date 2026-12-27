@@ -604,7 +604,7 @@ async def receive_upload(request: Request, runner: JobRunner) -> JobContext:
             with this as its reason.
         StorageError: The file couldn't be written; the job has failed in the uploading stage with this as its reason.
         JobRunningError: A job is already running.
-        JobCancelledError: An admin cancelled the job while the file arrived.
+        JobCancelledError: An admin canceled the job while the file arrived.
 
     A job that fails here leaves no partial file behind.
     """

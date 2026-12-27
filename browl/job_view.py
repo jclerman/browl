@@ -25,7 +25,7 @@ class StepState(StrEnum):
     CURRENT = "current"
     DONE = "done"
     FAILED = "failed"
-    CANCELLED = "cancelled"
+    CANCELED = "canceled"
     SKIPPED = "skipped"
 
 
@@ -39,20 +39,20 @@ class StageLabels(NamedTuple):
     current: str
     done: str
     failed: str
-    cancelled: str
+    canceled: str
     tooltip: str
 
 
 STAGE_LABELS = {
     JobStage.UPLOADING: StageLabels(
-        "Upload", "Uploading", "Uploaded", "Upload Failed", "Upload Cancelled", "Receive the ontology file."
+        "Upload", "Uploading", "Uploaded", "Upload Failed", "Upload Canceled", "Receive the ontology file."
     ),
     JobStage.IMPORTS: StageLabels(
         "Read Ontology",
         "Reading Ontology",
         "Ontology Read",
         "Ontology Read Failed",
-        "Ontology Read Cancelled",
+        "Ontology Read Canceled",
         "Parse the ontology, count its triples, and fetch its imports.",
     ),
     JobStage.REASONING: StageLabels(
@@ -60,7 +60,7 @@ STAGE_LABELS = {
         "Inferring Axioms",
         "Axioms Inferred",
         "Inference Failed",
-        "Inference Cancelled",
+        "Inference Canceled",
         "Add the axioms the chosen reasoner infers.",
     ),
     JobStage.LOADING: StageLabels(
@@ -68,7 +68,7 @@ STAGE_LABELS = {
         "Storing Triples",
         "Triples Stored",
         "Storing Failed",
-        "Storing Cancelled",
+        "Storing Canceled",
         "Write the triples into a new Fuseki store and index them.",
     ),
     JobStage.PRE_CACHING: StageLabels(
@@ -76,7 +76,7 @@ STAGE_LABELS = {
         "Pre-Caching",
         "Pre-Cached",
         "Pre-Caching Failed",
-        "Pre-Caching Cancelled",
+        "Pre-Caching Canceled",
         "Compute whole-ontology data and the search index.",
     ),
     JobStage.READY: StageLabels(
@@ -84,7 +84,7 @@ STAGE_LABELS = {
         "Publishing",
         "Published",
         "Publishing Failed",
-        "Publishing Cancelled",
+        "Publishing Canceled",
         "Switch the site over to this load.",
     ),
 }
@@ -118,7 +118,7 @@ class Step:
         label: Its label for that state.
         tooltip: What the stage does.
         note: A second, smaller line, such as the reasoner's name; or None.
-        time: How long it took, if it's done, failed or cancelled, or has run so far, if it's current; None if not
+        time: How long it took, if it's done, failed or canceled, or has run so far, if it's current; None if not
             known.
     """
 
@@ -172,7 +172,7 @@ def job_steps(job: JobState, now: datetime | None = None) -> list[Step]:
     """Return a box per stage for a job that has started, in the order they run.
 
     A ready job's stages are all done, its last ("Publish") included. The reasoning stage of a job with no reasoner
-    is skipped, unless it failed there. A done, failed or cancelled stage shows how long it took, and the current
+    is skipped, unless it failed there. A done, failed or canceled stage shows how long it took, and the current
     one how long it has run so far, at `now` (the current time if not given).
 
     >>> from datetime import UTC
@@ -192,13 +192,13 @@ def job_steps(job: JobState, now: datetime | None = None) -> list[Step]:
         elif index > current:
             state = StepState.PENDING
         elif job.failed_stage is not None:
-            state = StepState.CANCELLED if job.cancelled else StepState.FAILED
+            state = StepState.CANCELED if job.cancelled else StepState.FAILED
         else:
             state = StepState.CURRENT
         labels, note = STAGE_LABELS[stage], None
         if stage is JobStage.REASONING:
             note = REASONER_NAMES.get(job.reasoner)
-            if note is None and state not in (StepState.FAILED, StepState.CANCELLED):
+            if note is None and state not in (StepState.FAILED, StepState.CANCELED):
                 labels, state = NO_REASONER, StepState.SKIPPED
         label = labels.pending if state is StepState.SKIPPED else getattr(labels, state)
         steps.append(Step(stage, state, label, labels.tooltip, note, _step_time(job, stage, state, now)))
@@ -209,7 +209,7 @@ def _step_time(job: JobState, stage: JobStage, state: StepState, now: datetime) 
     if state is StepState.CURRENT and job.stage_started_at is not None:
         return format_duration((now - job.stage_started_at).total_seconds())
     if (
-        state in (StepState.DONE, StepState.FAILED, StepState.CANCELLED)
+        state in (StepState.DONE, StepState.FAILED, StepState.CANCELED)
         and (seconds := job.stage_seconds.get(stage)) is not None
     ):
         return format_duration(seconds)

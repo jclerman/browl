@@ -891,8 +891,8 @@ def hold_write(
 
 
 ADMIN = "admin@example.org"
-BY_ADMIN = f"cancelled by {ADMIN}"
-"""The reason of a job that `ADMIN` cancelled."""
+BY_ADMIN = f"canceled by {ADMIN}"
+"""The reason of a job that `ADMIN` canceled."""
 
 STOPS = {"shutdown": INTERRUPTED_BY_SHUTDOWN, "admin": BY_ADMIN, "both": BY_ADMIN}
 """How `stop_while_held` stops a job, and the reason recorded."""
@@ -1038,7 +1038,7 @@ async def test_admin_cancels_in_stage(
     assert (state.generation, state.failed_stage, state.reason, state.cancelled) == (2, stage, BY_ADMIN, True)
     assert state.site is (SiteState.NOT_AVAILABLE if taken_down else SiteState.AVAILABLE)
     assert kept[-1] == (frozenset() if taken_down else {1})
-    assert f"Load job 2 stopped in stage {stage}: cancelled" in caplog.messages
+    assert f"Load job 2 stopped in stage {stage}: canceled" in caplog.messages
     assert (await open_recording(kept)).state == state
 
     async def pass_by(context: JobContext) -> None:
@@ -1049,7 +1049,7 @@ async def test_admin_cancels_in_stage(
 
 
 async def test_admin_cancels_before_first_step(data_dir: Path) -> None:
-    """Check that a job cancelled before its task has run a step records who cancelled it, and frees the runner."""
+    """Check that a job canceled before its task has run a step records who canceled it, and frees the runner."""
     runner = await open_runner(data_dir)
     await runner.start()
     state = await cancel_and_wait(runner)
@@ -1059,7 +1059,7 @@ async def test_admin_cancels_before_first_step(data_dir: Path) -> None:
 
 @pytest.mark.parametrize("ending", [False, True], ids=["waiting", "ending"])
 async def test_admin_cancels_upload(data_dir: Path, ending: bool) -> None:
-    """Check that an upload cancelled by an admin ends in the request that runs it, even if just as the file is in."""
+    """Check that an upload canceled by an admin ends in the request that runs it, even if just as the file is in."""
     runner = await open_runner(data_dir)
     started = asyncio.Event()
 
@@ -1083,7 +1083,7 @@ async def test_admin_cancels_upload(data_dir: Path, ending: bool) -> None:
 
 
 async def test_admin_cancels_before_upload(data_dir: Path) -> None:
-    """Check that an upload can be cancelled while what an earlier removal left is deleted, before its file is read."""
+    """Check that an upload can be canceled while what an earlier removal left is deleted, before its file is read."""
     removing, removed = asyncio.Event(), asyncio.Event()
 
     async def remove(state: JobState, retired: bool) -> None:
@@ -1108,7 +1108,7 @@ async def test_admin_cancels_before_upload(data_dir: Path) -> None:
 
 
 async def test_admin_cancels_failing_upload(data_dir: Path) -> None:
-    """Check that an upload that fails as it's cancelled counts as cancelled."""
+    """Check that an upload that fails as it's canceled counts as canceled."""
     runner = await open_runner(data_dir)
     with pytest.raises(JobCancelledError):
         async with runner.upload():
@@ -1118,7 +1118,7 @@ async def test_admin_cancels_failing_upload(data_dir: Path) -> None:
 
 
 async def test_second_cancel(data_dir: Path) -> None:
-    """Check that cancelling a job twice changes nothing: the first admin's reason is recorded."""
+    """Check that canceling a job twice changes nothing: the first admin's reason is recorded."""
     entered = asyncio.Event()
     runner = await open_runner(data_dir, {JobStage.IMPORTS: endless(entered)})
     await runner.start()
@@ -1156,7 +1156,7 @@ async def test_cancel_refused(data_dir: Path) -> None:
     """Check that a cancel from an outdated page changes nothing, and says why."""
     runner = await open_runner(data_dir)
     await run_job(runner)
-    ended = "^The load had already ended, so nothing was cancelled.$"
+    ended = "^The load had already ended, so nothing was canceled.$"
     load, rebuild = Cancellable.LOAD, Cancellable.REBUILD
     with pytest.raises(NotCancelledError, match=ended):
         runner.cancel(load, 1, stays_available=True, by=ADMIN)
@@ -1181,7 +1181,7 @@ async def test_cancel_refused(data_dir: Path) -> None:
 
 
 async def test_admin_cancels_rebuild(data_dir: Path) -> None:
-    """Check that a cancelled rebuild keeps the store, leaves the site "not available", and is tried again at a start.
+    """Check that a canceled rebuild keeps the store, leaves the site "not available", and is tried again at a start.
 
     Unlike one that a restart interrupted.
     """

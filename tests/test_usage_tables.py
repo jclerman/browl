@@ -833,7 +833,7 @@ async def test_cancel_stops_later_statements(tmp_path: Path, monkeypatch: pytest
 
 
 async def test_cancel_as_build_ends(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that a cancelled build is interrupted before its end can close the connection, else the interrupt fails."""
+    """Check that a canceled build is interrupted before its end can close the connection, else the interrupt fails."""
 
     class AtOnce(ThreadPoolExecutor):
         """Runs what it's given at once, as a thread may before the submitter goes on."""
@@ -1262,7 +1262,7 @@ def filling_with(statement: EndlessStatement) -> Callable[..., Coroutine[Any, An
 
 
 async def test_cancel_interrupts_build(tables: UsageTables, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that cancelling a build interrupts its SQL statement, so the cancel returns at once."""
+    """Check that canceling a build interrupts its SQL statement, so the cancel returns at once."""
     derived_file(tmp_path, 1)
     with EndlessStatement() as statement:
         monkeypatch.setattr(browl.usage_tables, "fill_usage_table", filling_with(statement))
@@ -1353,7 +1353,7 @@ async def test_cancel_build(tables: UsageTables, tmp_path: Path, monkeypatch: py
 
 
 async def test_cancel_build_cancelled(tables: UsageTables, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that a build counts as cancelled though the admin's request is itself cancelled as it waits for the end."""
+    """Check that a build counts as canceled though the admin's request is itself canceled as it waits for the end."""
     derived_file(tmp_path, 1)
     filling, ending, end = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
@@ -1378,7 +1378,7 @@ async def test_cancel_build_cancelled(tables: UsageTables, tmp_path: Path, monke
 
 
 async def test_cancel_build_in_place(tables: UsageTables, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that a build cancelled once its table is in place counts as ended: the table is ready."""
+    """Check that a build canceled once its table is in place counts as ended: the table is ready."""
     derived_file(tmp_path, 1)
     warming, release = threading.Event(), threading.Event()
 

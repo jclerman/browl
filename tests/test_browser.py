@@ -565,7 +565,7 @@ def test_status_polls_while_running(page: Page, status_server: OwnServer) -> Non
     assert violations(page) == []  # htmx works under the Content-Security-Policy
 
 
-@pytest.mark.parametrize("cancelled", [False, True], ids=["running", "cancelled"])
+@pytest.mark.parametrize("cancelled", [False, True], ids=["running", "canceled"])
 @pytest.mark.parametrize(("stage", "done"), [(JobStage.IMPORTS, 1), (JobStage.LOADING, 3)])
 def test_stage_lines(page: Page, status_server: OwnServer, stage: JobStage, done: int, cancelled: bool) -> None:
     """Check that the lines between stages are done only as far as the load got, a skipped stage's included."""
@@ -577,7 +577,7 @@ def test_stage_lines(page: Page, status_server: OwnServer, stage: JobStage, done
     if cancelled:
         answer_dialogs(page)
         page.get_by_role("button", name="Cancel load").click()
-        expect(page.locator("#job-status .step-cancelled .step-label")).to_have_text(STAGE_LABELS[stage].cancelled)
+        expect(page.locator("#job-status .step-canceled .step-label")).to_have_text(STAGE_LABELS[stage].canceled)
     expect(page.locator("#job-status .step-skipped")).to_have_count(1)
     lines = page.locator("#job-status .step:not(:last-child)").evaluate_all(
         """(steps) => steps.map((each) => getComputedStyle(each, "::after").backgroundColor)"""
@@ -1391,7 +1391,7 @@ def test_upload_from_another_site_refused(
     assert server.call(server.app.state.jobs.current()).stage is None
 
 
-# Cancelling a load or a background build (P-36)
+# Canceling a load or a background build (P-36)
 
 CANCEL_QUESTION = "Cancel this load? The site keeps serving the current ontology."
 
@@ -1426,8 +1426,8 @@ def test_cancel_load(page: Page, status_server: OwnServer, path: str) -> None:
     if path == UPLOAD:
         page.set_input_files("#ontology", DATA / "routing.ttl")
     page.get_by_role("button", name="Cancel load").click()
-    expect(page.locator("#job-status .pill")).to_have_text("Cancelled")
-    expect(page.locator("#job-status .step-cancelled .step-label")).to_have_text("Storing Cancelled")
+    expect(page.locator("#job-status .pill")).to_have_text("Canceled")
+    expect(page.locator("#job-status .step-canceled .step-label")).to_have_text("Storing Canceled")
     expect(page.locator("#job-status .served-load")).to_contain_text("The site still serves load 1")
     expect(page.locator("#job-status .finishing")).to_have_count(0)
     expect(page.get_by_role("button", name="Cancel load")).to_have_count(0)
@@ -1462,7 +1462,7 @@ def abort_poll(route: Route) -> None:
 
 @pytest.mark.parametrize("path", [STATUS, UPLOAD])
 def test_cancel_refusal_stays(page: Page, status_server: OwnServer, path: str) -> None:
-    """Check that a refused cancel's reason outlasts the polls, and that cancelling again asks the right question."""
+    """Check that a refused cancel's reason outlasts the polls, and that canceling again asks the right question."""
     jobs = status_server.app.state.jobs
     run_job(status_server)
     reasoned, loaded = asyncio.Event(), asyncio.Event()
@@ -1481,7 +1481,7 @@ def test_cancel_refusal_stays(page: Page, status_server: OwnServer, path: str) -
     wait_for_swap(page, "job-status")
     expect(refusal).to_be_visible()
     page.get_by_role("button", name="Cancel load").click()
-    expect(page.locator("#job-status .pill")).to_have_text("Cancelled")
+    expect(page.locator("#job-status .pill")).to_have_text("Canceled")
     expect(refusal).to_be_hidden()
     no_other = "The site has no other ontology, so it will be “not available” until a new upload is loaded."
     assert questions == [CANCEL_QUESTION, f"Cancel this load? {no_other}"]
@@ -1498,7 +1498,7 @@ def test_cancel_without_javascript(page: Page, live_server: Callable[[FastAPI], 
     server.call(server.app.state.jobs.start())
     page.goto(f"{server.url}{UPLOAD}")
     page.get_by_role("button", name="Cancel load").click()
-    expect(page.locator("#job-status .pill")).to_have_text("Cancelled")
+    expect(page.locator("#job-status .pill")).to_have_text("Canceled")
     assert page.url == f"{server.url}{STATUS}"
 
 
@@ -1511,7 +1511,7 @@ def test_cancel_asks_right_after_poll(page: Page, status_server: OwnServer, path
             [...document.querySelectorAll("#cancel-load, #cancel-button")].find((it) => it.checkVisibility()).click()
         ), { once: true })"""
     )
-    expect(page.locator("#job-status .pill")).to_have_text("Cancelled")
+    expect(page.locator("#job-status .pill")).to_have_text("Canceled")
     assert questions == [CANCEL_QUESTION]
     if path == UPLOAD:
         assert marked(page)
@@ -1535,7 +1535,7 @@ def test_cancel_pressed_across_polls(page: Page, status_server: OwnServer, key: 
         page.keyboard.up("Space")
     else:
         page.mouse.up()
-    expect(page.locator("#job-status .pill")).to_have_text("Cancelled")  # shown by a poll
+    expect(page.locator("#job-status .pill")).to_have_text("Canceled")  # shown by a poll
     assert questions == [CANCEL_QUESTION]
 
 
@@ -1549,7 +1549,7 @@ def test_cancel_during_slow_poll(page: Page, status_server: OwnServer) -> None:
     with page.expect_request("**/admin/cancel*"):
         page.get_by_role("button", name="Cancel load").click()
     page.unroute(f"**{STATUS}*")
-    expect(page.locator("#job-status .pill")).to_have_text("Cancelled")
+    expect(page.locator("#job-status .pill")).to_have_text("Canceled")
     assert questions == [CANCEL_QUESTION]
 
 
@@ -1562,13 +1562,13 @@ def test_cancel_asks_once_during_poll(page: Page, status_server: OwnServer, path
             document.getElementById("cancel-job").requestSubmit()
         ), { once: true })"""
     )
-    expect(page.locator("#job-status .pill")).to_have_text("Cancelled")
+    expect(page.locator("#job-status .pill")).to_have_text("Canceled")
     assert questions == [CANCEL_QUESTION]
 
 
 @pytest.mark.parametrize("next_job", ["load", "upload"])
 def test_refusal_outlasts_ended_load(page: Page, status_server: OwnServer, next_job: str) -> None:
-    """Check that, if the load ends during the question, the upload page goes on saying that nothing was cancelled.
+    """Check that, if the load ends during the question, the upload page goes on saying that nothing was canceled.
 
     It stays as the load is finished, until an upload is sent, or someone else's load starts.
     """
@@ -1585,7 +1585,7 @@ def test_refusal_outlasts_ended_load(page: Page, status_server: OwnServer, next_
     page.get_by_role("button", name="Cancel load").click()
     refusal = page.locator("#cancel-refused")
     expect(page.locator(".notice")).to_have_text("Load finishing")
-    expect(refusal).to_have_text("The load had already ended, so nothing was cancelled.")
+    expect(refusal).to_have_text("The load had already ended, so nothing was canceled.")
     status_server.call(release(removed))
     expect(page.get_by_role("button", name="Upload")).to_be_enabled()
     wait_for_swap(page, "job-status")
@@ -1608,7 +1608,7 @@ def outdate_cancel(route: Route) -> None:
 
 
 def test_refusal_goes_with_load(page: Page, status_server: OwnServer) -> None:
-    """Check that why a running load wasn't cancelled goes from the upload page once that load ends."""
+    """Check that why a running load wasn't canceled goes from the upload page once that load ends."""
     loaded, removed = open_during_replacement(page, status_server, UPLOAD)
     page.route("**/admin/cancel*", outdate_cancel)
     answer_dialogs(page)
@@ -1686,7 +1686,7 @@ def test_cancel_button_follows_job(page: Page, status_server: OwnServer, monkeyp
     button.press("Enter")
     expect(button).to_be_hidden()
     expect(page.locator("#upload-button")).to_be_focused()
-    expect(page.locator("#job-status .pill")).to_have_text("Cancelled")
+    expect(page.locator("#job-status .pill")).to_have_text("Canceled")
 
 
 @pytest.mark.parametrize("path", [STATUS, UPLOAD])
@@ -1761,7 +1761,7 @@ def test_imports_stay_closed(page: Page, status_server: OwnServer) -> None:
 
 
 def test_cancel_background_build(page: Page, status_server: OwnServer) -> None:
-    """Check that the usage table's build is cancelled in place, once asked, and that the polls then stop."""
+    """Check that the usage table's build is canceled in place, once asked, and that the polls then stop."""
     tables = status_server.app.state.usage_tables
     run_job(status_server)
     tables._run = never
@@ -1770,7 +1770,7 @@ def test_cancel_background_build(page: Page, status_server: OwnServer) -> None:
     page.goto(f"{status_server.url}{STATUS}")
     mark(page)
     page.get_by_role("button", name="Cancel usage table").click()
-    expect(page.locator("#job-status")).to_contain_text("The usage table's build was cancelled")
+    expect(page.locator("#job-status")).to_contain_text("The usage table's build was canceled")
     expect(page.locator("#job-status .pill")).to_have_text("Ready")
     assert_polls_stopped(page)
     assert marked(page)
@@ -1827,9 +1827,9 @@ def start_upload(page: Page, server: OwnServer, held: HeldUpload) -> Locator:
     return button
 
 
-def assert_upload_cancelled(page: Page, server: OwnServer, generation: int, stage: str = "Upload Cancelled") -> None:
-    """Check that the page shows its own load as cancelled, without an alert, with the file and options kept."""
-    expect(page.locator("#job-status .step-cancelled .step-label")).to_have_text(stage)
+def assert_upload_cancelled(page: Page, server: OwnServer, generation: int, stage: str = "Upload Canceled") -> None:
+    """Check that the page shows its own load as canceled, without an alert, with the file and options kept."""
+    expect(page.locator("#job-status .step-canceled .step-label")).to_have_text(stage)
     expect(page.get_by_role("button", name="Upload")).to_be_enabled()
     expect(page.locator(".notice")).to_have_count(0)
     expect(page.locator(".upload-progress")).to_be_hidden()
@@ -1839,7 +1839,7 @@ def assert_upload_cancelled(page: Page, server: OwnServer, generation: int, stag
     assert marked(page)
     assert violations(page) == []
     state = server.app.state.jobs.state
-    assert (state.generation, state.reason) == (generation, "cancelled by an admin")
+    assert (state.generation, state.reason) == (generation, "canceled by an admin")
 
 
 @pytest.mark.parametrize("served", [True, False], ids=["served", "none-served"])
@@ -1912,7 +1912,7 @@ def test_refused_cancel_while_sending(page: Page, status_server: OwnServer, held
     answer_dialogs(page)
     start_upload(page, status_server, held_upload).click()
     refusal = page.locator("#cancel-refused")
-    expect(refusal).to_have_text("The load had already ended, so nothing was cancelled.")
+    expect(refusal).to_have_text("The load had already ended, so nothing was canceled.")
     wait_for_swap(page, "job-status")
     wait_for_swap(page, "job-status")
     expect(refusal).to_be_visible()
@@ -1950,7 +1950,7 @@ def test_failed_cancel_while_sending(
 
 @pytest.mark.parametrize("end", ["failed", "sent", "ready"])
 def test_upload_ends_during_question(page: Page, status_server: OwnServer, held_upload: HeldUpload, end: str) -> None:
-    """Check an upload that ends while the question is open, then accepted: it's cancelled, unless its load has ended.
+    """Check an upload that ends while the question is open, then accepted: it's canceled, unless its load has ended.
 
     If that has failed, the page says why; if it's ready, the upload's own response brings the page up to date.
     """
@@ -1970,7 +1970,7 @@ def test_upload_ends_during_question(page: Page, status_server: OwnServer, held_
         expect(page.locator("#upload-error")).to_have_text("The upload was refused: too odd")
         expect(page.locator("#job-status .pill")).to_have_text("Failed")
     elif end == "sent":
-        assert_upload_cancelled(page, status_server, 1, "Storing Cancelled")
+        assert_upload_cancelled(page, status_server, 1, "Storing Canceled")
     else:
         expect(page.locator(".notice")).to_have_count(0)
         expect(page.locator(".upload-progress")).to_be_hidden()
@@ -1979,7 +1979,7 @@ def test_upload_ends_during_question(page: Page, status_server: OwnServer, held_
 
 
 def test_upload_again_during_update(page: Page, status_server: OwnServer, held_upload: HeldUpload) -> None:
-    """Check an upload sent again while the page is updated after the first failed, and then cancelled.
+    """Check an upload sent again while the page is updated after the first failed, and then canceled.
 
     The update, which is of before the second upload, doesn't replace its notice; and the first's error goes.
     """
@@ -2040,7 +2040,7 @@ def test_own_cancel_not_shown_as_refused(page: Page, status_server: OwnServer, h
 def test_cancel_upload_from_another_tab(
     page: Page, status_server: OwnServer, held_upload: HeldUpload, monkeypatch: pytest.MonkeyPatch, answered: bool
 ) -> None:
-    """Check that a load cancelled elsewhere while its file is sent tells the sender so, and stops the sending.
+    """Check that a load canceled elsewhere while its file is sent tells the sender so, and stops the sending.
 
     A browser may read the refusal only once it has sent the file, so a poll says it too.
     """
@@ -2051,11 +2051,11 @@ def test_cancel_upload_from_another_tab(
     other.on("dialog", lambda dialog: dialog.accept())
     other.goto(f"{status_server.url}{STATUS}")
     other.get_by_role("button", name="Cancel load").click()
-    expect(other.locator("#job-status .step-cancelled .step-label")).to_have_text("Upload Cancelled")
+    expect(other.locator("#job-status .step-canceled .step-label")).to_have_text("Upload Canceled")
     alert = page.get_by_role("alert")
-    expect(alert).to_have_text("The upload was refused: cancelled by an admin")
+    expect(alert).to_have_text("The upload was refused: canceled by an admin")
     expect(page.get_by_role("button", name="Upload")).to_be_enabled()
-    expect(page.locator("#job-status .pill")).to_have_text("Cancelled")
+    expect(page.locator("#job-status .pill")).to_have_text("Canceled")
     expect(page.locator(".notice")).to_have_count(0)
     assert_polls_stopped(page)
     expect(alert).to_be_visible()
@@ -2086,7 +2086,7 @@ def test_earlier_cancel_not_taken_for_upload(page: Page, status_server: OwnServe
     page.route(f"{status_server.url}{UPLOAD}", hold)
     page.set_input_files("#ontology", DATA / "routing.ttl")
     page.get_by_role("button", name="Upload").click()
-    expect(page.locator("#job-status .pill")).to_have_text("Cancelled")
+    expect(page.locator("#job-status .pill")).to_have_text("Canceled")
     wait_for_swap(page, "job-status")
     expect(page.locator(".notice")).to_have_text("Uploading - stay on this page")
     expect(page.get_by_role("alert")).to_have_count(0)
@@ -13643,9 +13643,9 @@ def open_running_with_served(
     open_job_with_served(page, serve, False, NARROW)
 
 
-@scans("job cancelled")
+@scans("job canceled")
 def open_cancelled_job(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
-    """Open the admin status, signed in, after a load that was cancelled; the page says why a second cancel wasn't."""
+    """Open the admin status, signed in, after a load that was canceled; the page says why a second cancel wasn't."""
     server = serve_routing(serve)
     sign_in(page, server)
     start_endless_job(server)
@@ -13657,9 +13657,9 @@ def open_cancelled_job(page: Page, serve: Callable[[FastAPI], OwnServer], monkey
         jobs.cancel(Cancellable.LOAD, jobs.state.generation, stays_available=False, by=SEED_ADMIN)
 
     server.call(cancel())
-    until_sync(lambda: jobs._work is None, "the load to be cancelled")
+    until_sync(lambda: jobs._work is None, "the load to be canceled")
     page.get_by_role("button", name="Cancel load").click()
-    expect(page.locator("#job-status .step-cancelled")).to_have_count(1)
+    expect(page.locator("#job-status .step-canceled")).to_have_count(1)
     expect(page.locator("#cancel-refused")).to_be_visible()
 
 

@@ -872,7 +872,7 @@ code {
 
 .step-current,
 .step-failed,
-.step-cancelled {
+.step-canceled {
   border-width: 2px;
 }
 
@@ -889,8 +889,8 @@ code {
 }
 
 /* An admin's choice, not an error. */
-.pill-cancelled,
-.step-cancelled {
+.pill-canceled,
+.step-canceled {
   background: var(--bar-bg);
   color: var(--fg);
 }
@@ -905,7 +905,7 @@ code {
 
 .step-current .step-label,
 .step-failed .step-label,
-.step-cancelled .step-label {
+.step-canceled .step-label {
   font-weight: 700;
 }
 
@@ -939,7 +939,7 @@ code {
 }
 
 .step-failed .step-icon::before,
-.step-cancelled .step-icon::before {
+.step-canceled .step-icon::before {
   content: "✕";
 }
 
@@ -1231,7 +1231,7 @@ code {
   margin-top: var(--sp-1);
 }
 
-/* Upload and Cancel, and why nothing was cancelled, beside them if there's room. */
+/* Upload and Cancel, and why nothing was canceled, beside them if there's room. */
 .upload-actions {
   display: flex;
   flex-wrap: wrap;

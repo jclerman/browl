@@ -119,14 +119,14 @@ def status_context(
     """Return what the status fragment (`admin/_job_status.html`) renders.
 
     That's the job, its progress, with the IRI a stage is working on (`progress_context`), the background work, and what
-    can be cancelled: the job, or once it's over with, the background work. And the load that's served, if it's another
+    can be canceled: the job, or once it's over with, the background work. And the load that's served, if it's another
     than the job's (`served`): its job, and its progress.
 
     Args:
         job: The job state.
         tables: The usage tables, whose build of the ready generation's table shows once no job is running.
         finishing: What the ended job still holds up uploads for (`JobRunner.finishing`), if anything.
-        cancelling: Whether the job has been cancelled, but hasn't stopped yet (`JobRunner.cancelling`).
+        cancelling: Whether the job has been canceled, but hasn't stopped yet (`JobRunner.cancelling`).
         while_uploading: Whether it's for the upload page while that sends its form (`UPLOADING_POLL`).
     """
     background: Activity | None = None
@@ -148,7 +148,7 @@ def status_context(
         "finishing": finishing,
         "uploads_wait": job.running or finishing is not None,
         "cancel": None if cancelling else job_cancel_offer(job),
-        "cancelling": cancelling,
+        "canceling": cancelling,
         "cancel_refused": None,
         "background": background,
         "background_cancel": background_cancel,
@@ -195,9 +195,9 @@ async def cancel(
 ) -> Response:
     """Cancel the running load or rebuild, or the usage table's build (A-10), as the status's Cancel form asks.
 
-    Only what the form was shown for is cancelled, and only if the site still goes on serving an ontology, if the form
+    Only what the form was shown for is canceled, and only if the site still goes on serving an ontology, if the form
     said so; else the status says why not. A job stops in its own time, which the status shows. The log says who
-    cancelled what.
+    canceled what.
 
     An htmx request gets the status fragment, and the reason if refused, for the page it's on; any other request is
     redirected to the status page, or gets it, as a 409, with the reason.
@@ -218,7 +218,7 @@ async def cancel(
         refused = str(error)
     else:
         if cancelled:
-            logger.info("%s cancelled: generation %d, by %s", kind.capitalize(), generation, by)
+            logger.info("%s canceled: generation %d, by %s", kind.capitalize(), generation, by)
     htmx = is_htmx(request)
     if refused is None and not htmx:
         return RedirectResponse(route_href(request, "job_status"), status.HTTP_303_SEE_OTHER)
@@ -283,7 +283,7 @@ async def upload(request: Request) -> Response:
     (`wants_json`), the redirect's body has the job's `generation`, by which to follow it in the status route's JSON. A
     refused upload gets the page with the reason: 400 if the request was invalid, 403 if it came from another site's
     page, 409 if a job was already running, or what the last one no longer needs was still being removed, or an admin
-    cancelled this one as the file arrived, 413 if it's
+    canceled this one as the file arrived, 413 if it's
     larger than `MAX_UPLOAD_BYTES` (a gzipped file, than a fifth of it as sent, or than all of it decompressed), 507 if
     the jobs volume is full or would be, 500 if the file couldn't be stored for another reason. Or the reason as JSON,
     for a client that asks for it (`refusal`).

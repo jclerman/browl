@@ -53,7 +53,7 @@ from tests.helpers import (
 ADMIN = "/_browl/admin"
 CANCEL, STATUS, UPLOAD = f"{ADMIN}/cancel", f"{ADMIN}/status", f"{ADMIN}/upload"
 HTMX = {"HX-Request": "true"}
-BY_ADMIN = f"cancelled by {SEED_ADMIN}"
+BY_ADMIN = f"canceled by {SEED_ADMIN}"
 IRI = "http://example.org/o"
 UPLOADS = {
     ".ttl": turtle(IRI).encode(),
@@ -197,7 +197,7 @@ def cancel_load(client: TestClient, deployment: Deployment, stage: JobStage) -> 
 def test_cancel_stops_tool(
     deployment: Deployment, monkeypatch: pytest.MonkeyPatch, tool: str, suffix: str, reasoner: str, stage: JobStage
 ) -> None:
-    """Check that cancelling a load stops the tool that runs, with what it started, and deletes all it made."""
+    """Check that canceling a load stops the tool that runs, with what it started, and deletes all it made."""
     if suffix == ".ofn":
         monkeypatch.setattr(sys, "executable", str(deployment.tools["java"]))  # which starts the lister's JVM
     outbox, store = deployment.data_dir / "uploads" / "outbox", deployment.fuseki_base / "databases" / "gen-2"
@@ -212,7 +212,7 @@ def test_cancel_stops_tool(
 
 
 def test_cancel_stops_fetch(deployment: Deployment, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that cancelling a load closes the connection an import is being fetched on."""
+    """Check that canceling a load closes the connection an import is being fetched on."""
 
     async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         await reader.readuntil(b"\r\n\r\n")
@@ -236,7 +236,7 @@ def test_cancel_stops_fetch(deployment: Deployment, monkeypatch: pytest.MonkeyPa
 
 
 def test_cancel_pre_caching(deployment: Deployment) -> None:
-    """Check that cancelling a load as pre-caching waits for a query deletes the database it was building."""
+    """Check that canceling a load as pre-caching waits for a query deletes the database it was building."""
 
     async def loaded(context: JobContext) -> None:
         (deployment.fuseki_base / "databases" / "gen-2").mkdir()
@@ -251,7 +251,7 @@ def test_cancel_pre_caching(deployment: Deployment) -> None:
 
 
 def test_cancel_stops_rebuild(deployment: Deployment) -> None:
-    """Check that cancelling a rebuild deletes the database it was building, and keeps the store and the old one."""
+    """Check that canceling a rebuild deletes the database it was building, and keeps the store and the old one."""
     with derived.build(deployment.data_dir, Meta(1, Reasoner.NONE, LOADED_AT), {}):  # not current
         pass
     deployment.building = "gen-1"
@@ -290,9 +290,9 @@ def start_sending(address: urllib.parse.SplitResult, headers: dict[str, str]) ->
 def test_cancel_upload(
     live_server: Callable[[FastAPI], OwnServer], deployment: Deployment, caplog: pytest.LogCaptureFixture, json: bool
 ) -> None:
-    """Check that cancelling a load as its file arrives refuses the upload, saying why, and deletes the partial file.
+    """Check that canceling a load as its file arrives refuses the upload, saying why, and deletes the partial file.
 
-    The sender gets the response though it has sent only part of the file. The log says once who cancelled it, and that
+    The sender gets the response though it has sent only part of the file. The log says once who canceled it, and that
     it stopped, with no traceback.
     """
     caplog.set_level(logging.INFO)
@@ -317,13 +317,13 @@ def test_cancel_upload(
     until_sync(lambda: jobs._work is None, "the job to be over with")
     assert (jobs.state.failed_stage, jobs.state.reason) == (JobStage.UPLOADING, BY_ADMIN)
     assert deployment.files() == SERVED_FILES
-    assert cancels_logged(caplog) == [f"Load cancelled: generation 2, by {SEED_ADMIN}"]
-    assert caplog.messages.count("Load job 2 stopped in stage uploading: cancelled") == 1
+    assert cancels_logged(caplog) == [f"Load canceled: generation 2, by {SEED_ADMIN}"]
+    assert caplog.messages.count("Load job 2 stopped in stage uploading: canceled") == 1
     assert [record for record in caplog.records if record.exc_info] == []
 
 
 def test_cancel_upload_then_disconnect(live_server: Callable[[FastAPI], OwnServer], deployment: Deployment) -> None:
-    """Check that a sender who cancels and disconnects at once, as the upload page does, is recorded as cancelling."""
+    """Check that a sender who cancels and disconnects at once, as the upload page does, is recorded as canceling."""
     server = live_server(deployment.app)
     address = urllib.parse.urlsplit(server.url)
     cookie = {"Cookie": f"{SESSION_COOKIE}={session_cookie(server.data_dir, SEED_ADMIN)}"}
@@ -333,7 +333,7 @@ def test_cancel_upload_then_disconnect(live_server: Callable[[FastAPI], OwnServe
         fields = {"kind": "load", "generation": "2", "stays_available": "true"}
         answer = other.post(f"{CANCEL}?uploading", data=fields).text
         sender.close()
-    assert "Cancelling…" in answer and f'hx-get="{STATUS}?uploading"' in answer
+    assert "Canceling…" in answer and f'hx-get="{STATUS}?uploading"' in answer
     jobs = server.app.state.jobs
     until_sync(lambda: jobs._work is None, "the job to be over with")
     assert (jobs.state.failed_stage, jobs.state.reason) == (JobStage.UPLOADING, BY_ADMIN)
@@ -391,7 +391,7 @@ NO_OTHER = "The site has no other ontology, so it will be “not available” un
 def test_question_is_right(
     client: TestClient, app: FastAPI, page: str, served: bool, stage: JobStage, stop_serving: bool, outcome: str
 ) -> None:
-    """Check that both pages ask before a load is cancelled, and that what they say then happens to the site."""
+    """Check that both pages ask before a load is canceled, and that what they say then happens to the site."""
     if served:
         run_job(client, app)
     start_job(client, app, stage, stop_serving)
@@ -401,15 +401,15 @@ def test_question_is_right(
     state = wait_over(client, app)
     assert state.site is (SiteState.AVAILABLE if outcome == KEEPS else SiteState.NOT_AVAILABLE)
     text = client.get(page).text
-    assert '<span class="pill pill-cancelled">Cancelled</span>' in text
-    assert "step step-cancelled" in text and "step-failed" not in text
-    assert f"Cancelled</strong>: {BY_ADMIN}</p>" in text
-    assert "cancelled after" in " ".join(text.split())
+    assert '<span class="pill pill-canceled">Canceled</span>' in text
+    assert "step step-canceled" in text and "step-failed" not in text
+    assert f"Canceled</strong>: {BY_ADMIN}</p>" in text
+    assert "canceled after" in " ".join(text.split())
     assert 'class="cancel"' not in text
 
 
 def test_admin_named_only_to_admins(client: TestClient, app: FastAPI) -> None:
-    """Check that the public pages, once a load is cancelled, don't name the admin, or say it was cancelled."""
+    """Check that the public pages, once a load is canceled, don't name the admin, or say it was canceled."""
     start_job(client, app, JobStage.LOADING)
     cancel(client, offered(client)[0])
     wait_over(client, app)
@@ -421,7 +421,7 @@ def test_admin_named_only_to_admins(client: TestClient, app: FastAPI) -> None:
 
 
 def test_cancelling_shown(client: TestClient, app: FastAPI) -> None:
-    """Check that a load that hasn't stopped yet says it's being cancelled, with no Cancel; a second cancel is no error.
+    """Check that a load that hasn't stopped yet says it's being canceled, with no Cancel; a second cancel is no error.
 
     An htmx request gets the status fragment, and takes any earlier refusal away.
     """
@@ -442,7 +442,7 @@ def test_cancelling_shown(client: TestClient, app: FastAPI) -> None:
         response = cancel(client, fields, **HTMX)
         assert response.status_code == 200
         assert response.text.count('<section id="job-status"') == 1
-        assert "<p>Cancelling…</p>" in response.text
+        assert "<p>Canceling…</p>" in response.text
         assert 'class="cancel"' not in response.text
         assert '<p id="cancel-refused" class="failure" role="alert" hidden hx-swap-oob="true"></p>' in response.text
     client.call(stop.set)
@@ -468,10 +468,10 @@ def test_outdated_form_refused(client: TestClient, app: FastAPI) -> None:
     refusals = [cancel(client, fields), cancel(client, fields, **HTMX), cancel(client, {**fields, "generation": "1"})]
     assert [response.status_code for response in refusals] == [409, 200, 409]
     for response in refusals[:2]:
-        assert "The load wasn&#39;t cancelled: the current ontology has been taken down" in response.text
+        assert "The load wasn&#39;t canceled: the current ontology has been taken down" in response.text
         assert " hidden" not in response.text.split('id="cancel-refused"')[1].split(">")[0]
     assert "<title>Load status" in refusals[0].text and "<title>" not in refusals[1].text
-    assert "The load had already ended, so nothing was cancelled." in refusals[2].text
+    assert "The load had already ended, so nothing was canceled." in refusals[2].text
     assert app.state.jobs.state.running
     assert cancel(client, offered(client)[0]).status_code == 303
     assert wait_over(client, app).reason == BY_ADMIN
@@ -494,18 +494,18 @@ def test_no_cancel_while_finishing(client: TestClient, app: FastAPI) -> None:
     start_job(client, app, JobStage.LOADING)
     removed.clear()
     cancel(client, offered(client)[0])
-    client.call(until, lambda: app.state.jobs.finishing is not None, "the load to be cancelled")
+    client.call(until, lambda: app.state.jobs.finishing is not None, "the load to be canceled")
     text = client.get(STATUS).text
     assert 'class="cancel"' not in text
-    assert "Removing what the cancelled load left…" in text
+    assert "Removing what the canceled load left…" in text
     client.call(removed.set)
     wait_over(client, app)
 
 
 def test_cancel_rebuild(data_dir: Path, caplog: pytest.LogCaptureFixture) -> None:
-    """Check the question for a rebuild, and that it's cancelled, which a form for a load of its number can't do.
+    """Check the question for a rebuild, and that it's canceled, which a form for a load of its number can't do.
 
-    A load started then asks the same, and a restart, once that's cancelled too, does try the rebuild again.
+    A load started then asks the same, and a restart, once that's canceled too, does try the rebuild again.
     """
     caplog.set_level(logging.INFO)
     outcome = (
@@ -527,7 +527,7 @@ def test_cancel_rebuild(data_dir: Path, caplog: pytest.LogCaptureFixture) -> Non
             state = wait_over(client, app)
             assert (state.reason, state.site) == (f"{REBUILDING}: {BY_ADMIN}", SiteState.NOT_AVAILABLE)
             assert state.ready_generation == 1
-            assert cancels_logged(caplog) == [f"Rebuild cancelled: generation 1, by {SEED_ADMIN}"]
+            assert cancels_logged(caplog) == [f"Rebuild canceled: generation 1, by {SEED_ADMIN}"]
             start_job(client, app, JobStage.IMPORTS)
             fields, question = offered(client)
             assert question == f"Cancel this load? {outcome}"
@@ -541,7 +541,7 @@ def test_cancel_rebuild(data_dir: Path, caplog: pytest.LogCaptureFixture) -> Non
 def test_cancel_usage_table(
     client: TestClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Check that the usage table's build is cancelled by its form, and shown as cancelled, not failed (A-10)."""
+    """Check that the usage table's build is canceled by its form, and shown as canceled, not failed (A-10)."""
     caplog.set_level(logging.INFO)
     run_job(client, app)
     tables = app.state.usage_tables
@@ -554,16 +554,16 @@ def test_cancel_usage_table(
         " missing until browl restarts or a new ontology is loaded."
     )
     response = cancel(client, fields, **HTMX)
-    assert "The usage table's build was cancelled, so some usage lists and counts are missing" in response.text
+    assert "The usage table's build was canceled, so some usage lists and counts are missing" in response.text
     assert "build failed" not in response.text
     assert "hx-get" not in response.text  # nothing to poll for
     assert tables.state(1) == "failed"  # to the public pages
     assert app.state.jobs.state.site is SiteState.AVAILABLE
     assert cancel(client, fields).status_code == 303  # as a second admin's
-    assert cancels_logged(caplog) == [f"Usage-table cancelled: generation 1, by {SEED_ADMIN}"]
+    assert cancels_logged(caplog) == [f"Usage-table canceled: generation 1, by {SEED_ADMIN}"]
     refused = cancel(client, {**fields, "generation": "7"})
     assert refused.status_code == 409
-    assert "The build had already ended, so nothing was cancelled." in refused.text
+    assert "The build had already ended, so nothing was canceled." in refused.text
 
 
 def test_cancel_needs_admin(client: TestClient, app: FastAPI) -> None:
@@ -584,4 +584,4 @@ def test_cancel_without_authentication(data_dir: Path) -> None:
         client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, SEED_ADMIN))
         start_job(client, app, JobStage.LOADING)
         cancel(client, offered(client)[0])
-        assert wait_over(client, app).reason == "cancelled by an admin"
+        assert wait_over(client, app).reason == "canceled by an admin"

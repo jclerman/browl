@@ -439,10 +439,10 @@ def test_build_not_awaited(client: TestClient, monkeypatch: pytest.MonkeyPatch) 
     assert tables.building(generation)
 
 
-@pytest.mark.parametrize("how", ["failed", "cancelled"])
+@pytest.mark.parametrize("how", ["failed", "canceled"])
 def test_build_failed(client: TestClient, monkeypatch: pytest.MonkeyPatch, how: str) -> None:
-    """Check that if the table's build failed or was cancelled, a note says the counts can't be shown, with no link."""
-    {"failed": fail_build, "cancelled": cancel_build}[how](client, monkeypatch)
+    """Check that if the table's build failed or was canceled, a note says the counts can't be shown, with no link."""
+    {"failed": fail_build, "canceled": cancel_build}[how](client, monkeypatch)
     expect_as_before(client, FAILED)
     assert "data-reload" not in client.get(OBJECTS).text
 

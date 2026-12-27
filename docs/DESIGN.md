@@ -115,7 +115,7 @@ User's. Each one is marked **v1** or **Later**.
 | **A-6** · If a stage fails, the upload page says which stage failed and why. For a reasoner failure caused by a limit, it says which limit (time or memory) was hit, where possible. _(Q7)_ | v1 |
 | **A-7** · Admins can add and remove admins by email address, and make a user an admin, or an admin a user, in place. The seed admins (O-6) can't be changed or removed through the UI. _(Q16a; P-72)_ | v1 |
 | **A-8** · Detailed logs for each stage, inline or on a linked page. _(Q7b)_ | Later |
-| **A-10** · An admin can cancel a running load, rebuild or background build (such as P-27c's usage table), e.g. if it's taking too long. A cancelled load leaves the ontology being served as it was, unless it was told to stop serving that one and has begun to store its triples, when it's already deleted. After a cancelled rebuild, the site serves nothing until a restart or a new upload. | v1 |
+| **A-10** · An admin can cancel a running load, rebuild or background build (such as P-27c's usage table), e.g. if it's taking too long. A canceled load leaves the ontology being served as it was, unless it was told to stop serving that one and has begun to store its triples, when it's already deleted. After a canceled rebuild, the site serves nothing until a restart or a new upload. | v1 |
 | **A-11** · An admin can change, for the served ontology, the name properties and their order, the language ranking, which annotation properties search indexes, which of them are prose (U-50) and which it searches by default (U-47), choosing from the properties and languages the ontology has. The change applies without reloading the ontology, while the site keeps serving the current pages until it's ready. _(P-44)_ | v1 |
 | **A-14** · Admins can add and remove users who aren't admins (§1.1's API users) by email address, in the same list. Removing one ends their access, and their tokens', at once. _(P-72)_ | v1 |
 | **A-15** · Admins can issue read-only service tokens, for services, which have no account to sign in with, and any admin can see and revoke them. An admin's own tokens are read-only too, unless they choose read/write, which only an admin can have. Wherever a token is listed, its type is shown. _(P-72)_ | v1 |
@@ -819,15 +819,15 @@ On failure the job records the stage and reason (A-6), everything it made is del
 ontology it served. It's "not available", until an upload succeeds, only if there was none, or the load had taken it
 down (Replacing the served load, above). Q14a had accepted downtime during every replace, and after a failed one; P-86
 replaced that. A timeout's reason names what timed out and the limit (e.g. "HTTP request POST …
-timed out after 60 s (ReadTimeout)"); a job cancelled at shutdown records "interrupted by shutdown", one an admin
-cancelled "cancelled by" their email address (below), and any other cancellation "cancelled". A job that stops without
+timed out after 60 s (ReadTimeout)"); a job canceled at shutdown records "interrupted by shutdown", one an admin
+canceled "canceled by" their email address (below), and any other cancellation "canceled". A job that stops without
 recording why is still marked failed, so the status never shows it running for good, nor the site "loading" (P-5).
 
-**Cancelling** (P-36, A-10). While a load or rebuild runs, there's a Cancel button: in the status, or on the upload
+**Canceling** (P-36, A-10). While a load or rebuild runs, there's a Cancel button: in the status, or on the upload
 page, beside Upload. Once a load is over with, there's one for a background build, in its panel. It asks first, saying
 what the site will serve then.
 
-- **A load:** the job's task is cancelled, as at a shutdown, so the stage stops its tool's process group or its request,
+- **A load:** the job's task is canceled, as at a shutdown, so the stage stops its tool's process group or its request,
   interrupts its SQL, and deletes its partial output; then all the load made is deleted, as when one fails. While the
   file arrives, the job runs in the upload's request, whose handler is stopped by a timeout set to now
   (`JobRunner._cancellable`): the sender gets a refused upload with the reason. A browser may read that only once it has
@@ -838,19 +838,19 @@ what the site will serve then.
 - **The usage table's build** ("Cancel usage table"; `UsageTables.cancel_build`): its partial files are deleted, and
   pages act as after a build that failed: the property trees say that usage counts can't be shown just now, as do the
   Usage tabs of entities with over 20,000 usages (`MAX_STREAMED_USAGES`), without polling, and the API answers 500 for
-  them. The admin status says it was cancelled. A help control beside the button says what it costs. Only a restart, or
-  a newly loaded ontology, builds it again; that it was cancelled is kept in memory.
-- **The reason** is "cancelled by" and the admin's email address ("an admin" with `AUTH_DISABLED`). Of the pages, only
-  the admin ones show it. By how the reason starts, the status shows the job as cancelled rather than failed
+  them. The admin status says it was canceled. A help control beside the button says what it costs. Only a restart, or
+  a newly loaded ontology, builds it again; that it was canceled is kept in memory.
+- **The reason** is "canceled by" and the admin's email address ("an admin" with `AUTH_DISABLED`). Of the pages, only
+  the admin ones show it. By how the reason starts, the status shows the job as canceled rather than failed
   (`JobState.cancelled`), so the job's table needs no column for it.
 - **The log** names the admin once their cancel, of any kind, is accepted (`browl.admin.cancel`), as it does whoever
   changes a user or an API token: the job's state keeps the reason only until the next job.
 - **An outdated page:** the form says what it was shown for: a load, rebuild or build, its generation, and whether the
   site would go on serving an ontology. If that has ended, or the ontology has been taken down since, nothing is
-  cancelled, and the page says why.
+  canceled, and the page says why.
 - **Races:** once accepted, a cancel wins until "ready" is shown (Replacing the served load, above), and over a shutdown
-  that follows; a second one changes nothing. A task cancelled before its first step runs none of its own error
-  handling, so a callback on the task records its end. Until the job has stopped, the status says "Cancelling…".
+  that follows; a second one changes nothing. A task canceled before its first step runs none of its own error
+  handling, so a callback on the task records its end. Until the job has stopped, the status says "Canceling…".
 - **Other server workers:** only the one that runs the job can cancel it; another says so. There's one (2.1).
 
 **App restart:** the store stays on the Fuseki volume and the derived database on the data volume. Fuseki reopens the
@@ -1401,7 +1401,7 @@ by value. Fuseki can (`?s ?p <entity>`), so P-27 keeps two things instead ([S-7 
   - **While it's built** the build's Python work holds the GIL, as pre-caching's does, so pages served meanwhile are
     slower; that's accepted, as loads are rare and pages are still served. The process grows by about 1.3 GB on
     NCBITaxon, mostly the ranks and SQLite's caches (`BUILD_CACHE_KIB`, `SCRATCH_CACHE_KIB`).
-  - **A-10 and P-31:** an admin can cancel the build (`UsageTables.cancel_build`; 2.4, Cancelling), and its progress
+  - **A-10 and P-31:** an admin can cancel the build (`UsageTables.cancel_build`; 2.4, Canceling), and its progress
     (`browl.precache.usage_table.Progress`, `UsageTables.progress`) shows, on the admin status page.
 
 **Hierarchies** (P-12, `browl.precache.hierarchies`). Named direct parents: `rdfs:subClassOf` and `rdfs:subPropertyOf`
@@ -2055,7 +2055,7 @@ Tabs (U-28; see [2.9](#29-page-layout)):
       rate so far gives its time left, and the writing after it takes about a quarter of the whole (`WRITE_SHARE`;
       0.23–0.27 measured). The count is of the triples the scan reads, with the same filter (`usage-scan-count.rq`; 4 s
       on NCBITaxon, alongside the ranking), so the rate isn't biased. A build in another worker, or none, gives no
-      estimate. If the build failed or was cancelled, the tab says its usages can't be shown, and doesn't poll.
+      estimate. If the build failed or was canceled, the tab says its usages can't be shown, and doesn't poll.
   - **Not built:** walking `entity` in name order to fill a hub's first pages before the table is ready, and caching
     each hub's sorted list on first view. S-7 found the walk fast for the hubs too large to stream (7–75 ms for
     page 1 of the ranks and annotation properties), but slow for clustered ones: NCBITaxon's subclasses share name
@@ -3081,7 +3081,7 @@ too (P-38), and the JSON API's (P-33).
     any reason, or within a second, the page is as it would be without them, and they're never counted in Fuseki
     instead. While they're turned on, a note says "Usage counts are being prepared. Reload to see them.", directly under
     the "Bars" box, in the title's line, so it's in view wherever the page is scrolled when the chip is turned on, or
-    below the tree's box in the hierarchy column; or if the build or the read failed, or an admin cancelled the build,
+    below the tree's box in the hierarchy column; or if the build or the read failed, or an admin canceled the build,
     "Usage counts can't be shown just now." It's the chip's description too. The link is a reload, which keeps one's
     place, unlike a link to the same address; nothing polls. Nodes added to such a tree once the counts are ready have
     theirs, but the stylesheet hides them until the page is reloaded, so that rows with and without counts don't mix.
@@ -3637,7 +3637,7 @@ page from the cache or renders and keeps it:
   `page_cache.not_cached`, which marks the page being rendered, through a context variable that its tasks and threads
   share. That's a panel whose query or render failed, timed out or found no worker
   free, axioms or usages shown without their annotations because those failed, a failed usage count, a Usage tab
-  preparing or whose table's build failed or was cancelled, a property's page whose usage counts took too long to read,
+  preparing or whose table's build failed or was canceled, a property's page whose usage counts took too long to read,
   or whose table's state is no longer the key's, an individual whose types couldn't be read for its column, and a poll's
   page past the last, or a hash-IRI page's Individuals page past the last, which show the first, as the key has the page
   asked for. A page that's too large to show (`MAX_AXIOMS` and the like) is kept: it stays so until the next load.
@@ -3981,8 +3981,8 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 | `admin/…` | Upload, status, users, API tokens, sign-in and sign-out |
 | `admin/sign-in?next=…`, `admin/oidc-callback`, `admin/sign-out` | Sign-in with Google, Google's redirect back, and sign-out (a POST): the admin routes anyone may use ([2.11](#211-authentication-and-admins), P-22) |
 | `admin/upload` | The upload form (A-2, A-3) and the load job's status. The form is parsed as it streams in, the file written straight to the jobs volume, never held whole in memory or spooled to a temporary file; its reasoner field must come before its file. The job is claimed only once the file's name has been checked and its first 8 KiB found to look like the syntax the name says, so a malformed request or a mislabelled, OWL/XML or non-gzip compressed file leaves the served ontology alone; a gzipped file's start is decompressed for the check (P-29a). A post a browser sent from another site's page (by `Sec-Fetch-Site`) is refused, against CSRF (P-6). While uploads have to wait, a post (e.g. from a page loaded earlier) is refused with a 409 that says why. A client that accepts JSON and not HTML, such as the `browl` command (#241), gets a refused upload's reason as JSON, `{"detail": …}`, with the same status, and an accepted one's redirect with its load's number, `{"generation": …}`. The page's controls and updates are described below |
-| `admin/status` | The load job's outcome (running, ready, failed or cancelled), start time and elapsed time. A stepper: a box per stage, each the same width, colored by its state (done, running, not started, failed, or skipped, as reasoning is without a reasoner), with an icon, the state's label, a tooltip saying what the stage does (`browl.job_view.STAGE_LABELS`), the reasoner's name under reasoning's, and how long the stage took, or the current one's time so far (P-31). Below it, a details panel for the running stage: its label and time so far, what it's doing (`detail`, and the IRI it's on, `detail_iri`), and a progress bar when it can tell how far it has got (P-31). Then the failure's reason, the uploaded file (name, syntax, size), the triple count and the imports, collapsed unless one was dropped (A-5, A-6); and once the job has ended, "After publishing": a panel for each background build still running, such as the usage table's (P-27c), with its time so far and progress, or a line saying it failed (P-31) or was cancelled. A Cancel button for the running load or rebuild (beside Upload on the upload page), or else a background build, which asks first (P-36; 2.4, Cancelling); none while an ended job is only being finished. A cancelled job has a pill and a stage box of its own, in neutral colors. An HTML fragment for htmx requests (`HX-Request`), which polls itself while a job runs, and then until uploads can start again, with a line saying what's being deleted (2.4, Replacing the served load) (a poll that finds that over gets `HX-Redirect` to a fresh GET of the page it's on, the upload page if `HX-Current-URL` has its path, else the status page; `static/job-status.js` then stops the polls, as a later poll's redirect would abort the fresh page's navigation, #203; the upload page is updated in place instead, below), and while a background build runs, with `?background`, or while the upload page sends its form, with `?uploading`, neither of which gets a redirect; else a page, which polls the same way, or refreshes itself as long if JS is off (P-5). When the site serves another load than the latest, as while one runs, or once one failed or was cancelled, that load is shown below it, under a heading that says until when it's served: its start, times, stepper, file, triples and imports, and "After publishing", which is about it. On a phone, its stepper is a plain list. What's open or closed in the status, such as its imports or a help box, stays so as polls replace it. If the site serves none, a line says so (P-86, P-36). A client that accepts JSON and not HTML gets the latest job's `generation`, `stage`, `running`, `failed_stage` and `reason`, and the `served_generation` (null if none can be served), with which `browl demo` waits for the load it started (P-86) |
-| `admin/cancel` | _(P-36)_ A POST from the status's Cancel button, with what it was shown for (`kind`, `generation`, `stays_available`; 2.4, Cancelling). With JS, htmx sends it, and swaps in the status, so the upload page keeps the file chosen; a refusal's reason goes outside the status, whose polls would remove it. Without JS, it's sent without asking, as Remove is, and redirects to the status page, or gets it as a 409 with the reason |
+| `admin/status` | The load job's outcome (running, ready, failed or canceled), start time and elapsed time. A stepper: a box per stage, each the same width, colored by its state (done, running, not started, failed, or skipped, as reasoning is without a reasoner), with an icon, the state's label, a tooltip saying what the stage does (`browl.job_view.STAGE_LABELS`), the reasoner's name under reasoning's, and how long the stage took, or the current one's time so far (P-31). Below it, a details panel for the running stage: its label and time so far, what it's doing (`detail`, and the IRI it's on, `detail_iri`), and a progress bar when it can tell how far it has got (P-31). Then the failure's reason, the uploaded file (name, syntax, size), the triple count and the imports, collapsed unless one was dropped (A-5, A-6); and once the job has ended, "After publishing": a panel for each background build still running, such as the usage table's (P-27c), with its time so far and progress, or a line saying it failed (P-31) or was canceled. A Cancel button for the running load or rebuild (beside Upload on the upload page), or else a background build, which asks first (P-36; 2.4, Canceling); none while an ended job is only being finished. A canceled job has a pill and a stage box of its own, in neutral colors. An HTML fragment for htmx requests (`HX-Request`), which polls itself while a job runs, and then until uploads can start again, with a line saying what's being deleted (2.4, Replacing the served load) (a poll that finds that over gets `HX-Redirect` to a fresh GET of the page it's on, the upload page if `HX-Current-URL` has its path, else the status page; `static/job-status.js` then stops the polls, as a later poll's redirect would abort the fresh page's navigation, #203; the upload page is updated in place instead, below), and while a background build runs, with `?background`, or while the upload page sends its form, with `?uploading`, neither of which gets a redirect; else a page, which polls the same way, or refreshes itself as long if JS is off (P-5). When the site serves another load than the latest, as while one runs, or once one failed or was canceled, that load is shown below it, under a heading that says until when it's served: its start, times, stepper, file, triples and imports, and "After publishing", which is about it. On a phone, its stepper is a plain list. What's open or closed in the status, such as its imports or a help box, stays so as polls replace it. If the site serves none, a line says so (P-86, P-36). A client that accepts JSON and not HTML gets the latest job's `generation`, `stage`, `running`, `failed_stage` and `reason`, and the `served_generation` (null if none can be served), with which `browl demo` waits for the load it started (P-86) |
+| `admin/cancel` | _(P-36)_ A POST from the status's Cancel button, with what it was shown for (`kind`, `generation`, `stays_available`; 2.4, Canceling). With JS, htmx sends it, and swaps in the status, so the upload page keeps the file chosen; a refusal's reason goes outside the status, whose polls would remove it. Without JS, it's sent without asking, as Remove is, and redirects to the status page, or gets it as a 409 with the reason |
 | `admin/users` | _(P-23, P-72)_ Everyone with a role ([2.11](#211-authentication-and-admins)): a form to add a user, as an admin or not, and a list of them, each but a seed admin with buttons to change their role (a POST to `admin/users/role`) and to remove them (a POST to `admin/users/remove`) |
 | `admin/tokens` | _(P-33, P-72, P-73)_ For every user, not only admins: their own API tokens, or for an admin, everyone's ([2.11](#211-authentication-and-admins)). It has a form to create one, for an admin also for a user or a service, which the response shows once, and a list of them, with each one's type and when it was created and last used, and Revoke on those the viewer controls (a POST to `admin/tokens/revoke`, which asks first, as Remove on the users page does). With `AUTH_DISABLED`, a token could have no owner or issuer, so none is made |
 | `admin/docs`, `admin/openapi.json` | FastAPI's API docs (Swagger UI only, no ReDoc), as admin routes, so admin sign-in covers them; moved from FastAPI's default root paths, where they would shadow ontology entities. Swagger UI loads its assets from a CDN at an exact pinned version: an accepted exception to the no-CDN rule ([2.2](#22-libraries-and-components)), for admin pages and the public API docs, `api/v1/docs`, only, checked by Subresource Integrity (P-5, P-33) |
@@ -4010,7 +4010,7 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
   form is hidden on this page, and the button is its submit button (`form="cancel-job"`), so the form's fields and
   question are always the server's latest. `static/upload.js` shows or hides the button as each poll replaces the form.
   Its place is kept, so it moves nothing; on a narrow phone with a large font, that's a line of its own. It's no submit
-  button of the upload form, so Enter there never cancels. Why nothing was cancelled shows beside it, until the next
+  button of the upload form, so Enter there never cancels. Why nothing was canceled shows beside it, until the next
   Cancel is answered or upload is sent. If a load was still running, it goes once that load ends; if not, once a poll
   shows another load running.
 - **Pressing Cancel as a poll comes** (P-36): a click counts only if the button pressed is still there on release. So
@@ -4019,10 +4019,10 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
   script has it poll `admin/status` with `?uploading`, whose responses go on polling so and never redirect, so a poll
   that finds the job ended can't update the page and lose why the upload was refused. Until the job starts, once the
   server has read the form's first part, the status shows the latest load.
-  - **Cancelled on the page:** once the server accepts, the script stops sending. The file and options stay in the form,
-    and the status says it was cancelled. The upload's own response waits for the Cancel's, so it's not also shown as
+  - **Canceled on the page:** once the server accepts, the script stops sending. The file and options stay in the form,
+    and the status says it was canceled. The upload's own response waits for the Cancel's, so it's not also shown as
     refused.
-  - **Cancelled from elsewhere,** or refused for another reason: a poll gives the reason (`data-refused`), if the
+  - **Canceled from elsewhere,** or refused for another reason: a poll gives the reason (`data-refused`), if the
     response hasn't yet, and the script stops sending. It counts only for a load that a poll has shown running, as the
     status may still show an earlier upload's cancel.
 - **The option to stop serving** the current ontology during the load (`stop_serving`, before the file too; 2.4,
@@ -4237,7 +4237,7 @@ Settled in P-33:
     built, the stream is grouped as the tab's is. The HTML tab still pages by usage. A heavily used entity's usages
     waiting for the usage table get 503 with `Retry-After` (the tab's poll interval); usages or an individual's types
     that can't be read get 500, as do an entity's usages too many to stream when the usage table's build failed or was
-    cancelled, saying that the table isn't available. The annotations and axioms panels report theirs as the page does:
+    canceled, saying that the table isn't available. The annotations and axioms panels report theirs as the page does:
     no groups, with `too_many` or a reason annotations were left out.
   - One subject's usages have a route of their own, `entity/usage/subject` _(P-79)_, not a `subject` parameter on
     `entity/usage`, so what a page counts doesn't depend on a parameter: here `page_size` (`PAGE_USAGES` by default, at

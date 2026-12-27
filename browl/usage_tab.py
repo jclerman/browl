@@ -142,7 +142,7 @@ class UsageTab(BaseModel):
             (`browl.usage_tables.UsageTables.remaining_s`); None if that isn't known.
         too_many: Whether the page's axioms are too large to show (`fetch_usage_fragments`).
         table_failed: Whether the entity has more usages than `MAX_STREAMED_USAGES` and the usage table's build
-            failed or was cancelled, or it can't be read, so they can't be listed; the page says they can't be shown.
+            failed or was canceled, or it can't be read, so they can't be listed; the page says they can't be shown.
         annotations_left_out: Why the page's axioms are shown without their annotations, if they are
             (`UsageFragments`); else None.
         links: Each IRI the page mentions, by IRI (`browl.links.read_entity_links`).

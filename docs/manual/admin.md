@@ -9,7 +9,7 @@ menu).
 - [Signing in](#signing-in)
 - [Uploading an ontology](#uploading-an-ontology)
 - [Following a load](#following-a-load)
-- [Cancelling a load](#cancelling-a-load)
+- [Canceling a load](#canceling-a-load)
 - [Imports](#imports)
 - [When a load fails](#when-a-load-fails)
 - [Managing users](#managing-users)
@@ -132,11 +132,11 @@ The site shows "loading" too when the operator has upgraded browl or changed a s
 browl then rebuilds its derived data from the ontology already loaded, which the status page shows as a **Pre-Cache**
 stage. No upload is needed.
 
-## Cancelling a load
+## Canceling a load
 
 While a load runs, there's a **Cancel load** button beside **Upload** on the Upload page, and on the Status page. It
 asks first, saying what the site will serve then. The load stops, usually at once, and what it made is deleted. The
-status then shows who cancelled it and, below, the load that's still served.
+status then shows who canceled it and, below, the load that's still served.
 
 - **The current ontology stays served**, unless you chose to [stop serving
   it](#stopping-the-current-ontology-during-a-load) and the load has reached **Store Triples**. It's deleted by then, so
@@ -187,7 +187,7 @@ The common reasons:
 | Stack overflow | The reasoner hit very deeply nested expressions. Try the other reasoner |
 | Disk space | The server's disk filled; ask the operator. If it failed in Store Triples or Pre-Cache, [stopping the current ontology](#stopping-the-current-ontology-during-a-load) during the load may make enough room |
 | An import the reasoner found but browl didn't | See [Imports](#imports) |
-| Cancelled by an admin | See [Cancelling a load](#cancelling-a-load). Upload again when ready |
+| Canceled by an admin | See [Canceling a load](#canceling-a-load). Upload again when ready |
 | Interrupted by restart, or by shutdown | The server restarted during the load. Upload again |
 
 ## Managing users
