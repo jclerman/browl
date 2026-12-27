@@ -123,6 +123,20 @@ NO_JS = pytest.mark.browser_context_args(java_script_enabled=False)
 """Run a test's `page` with JavaScript disabled; its parser then shows `<noscript>`'s content."""
 
 ColorScheme = Literal["light", "dark"]
+PHONE_FONTS = [
+    pytest.param(16, id="default-font"),
+    pytest.param(
+        24,
+        marks=pytest.mark.not_in(
+            "webkit",
+            reason="WebKit can't set its default font size, and a root font size doesn't move media queries' "
+            "breakpoints",
+        ),
+        id="large-font",
+    ),
+]
+"""Font sizes to check pages at: the browser's default, and a raised one (`font_page`)."""
+
 """A color scheme the tests emulate (`page.emulate_media`), and a theme chosen on the switch other than "auto"."""
 
 
@@ -871,42 +885,95 @@ def test_upload_help(page: Page, status_server: OwnServer, width: int, running: 
     expect(summary).to_be_focused()
 
 
-@pytest.mark.parametrize("width", [1280, 375])
-def test_load_notice_moves_nothing(page: Page, status_server: OwnServer, width: int) -> None:
-    """Check that the notice of a running load is on the heading's line, moving nothing, and its help says more."""
+def widen_text(page: Page) -> None:
+    """Space out the letters of the page's content, as a font wider than macOS's would.
+
+    The upload page's heading is then about as wide as in CI's Linux font, a quarter wider.
+    """
+    page.evaluate(
+        """() => {
+            const sheet = new CSSStyleSheet(); // a <style> would break the Content-Security-Policy
+            sheet.replaceSync("main * { letter-spacing: 0.15em; }");
+            document.adoptedStyleSheets = [sheet];
+        }"""
+    )
+
+
+def place(locator: Locator) -> FloatRect:
+    """Return an element's bounding box in the page, wherever it's scrolled to."""
+    shown = box(locator)
+    return {**shown, "y": shown["y"] + locator.page.evaluate("scrollY")}
+
+
+def upload_layout(page: Page) -> list[FloatRect]:
+    """Return where the parts of the upload page around its notice are: the admin links, the heading and the form."""
+    parts = ("main nav[aria-label=Admin]", "main h1", ".upload-controls > fieldset")
+    return [place(page.locator(part)) for part in parts]
+
+
+def assert_nothing_moved(page: Page, before: list[FloatRect]) -> None:
+    """Check that `upload_layout` is as before, but for the browser's rounding."""
+    for part, was in zip(upload_layout(page), before, strict=True):
+        assert part == pytest.approx(was, abs=0.1)
+
+
+def assert_notice_fits(page: Page, before: list[FloatRect], width: int) -> None:
+    """Check that the upload page's notice has moved nothing, and covers nothing, and that its help box fits.
+
+    Args:
+        page: The upload page, with a notice.
+        before: `upload_layout` without one.
+        width: The window's width.
+    """
+    assert_nothing_moved(page, before)
+    links, heading, form = before
+    summary = page.locator(".heading-line .help summary")
+    for part in (place(page.locator(".notice")), place(summary)):
+        assert part["x"] + part["width"] <= width
+        assert part["y"] >= links["y"] + links["height"]
+        assert part["y"] + part["height"] <= form["y"]
+        beside = part["x"] >= heading["x"] + heading["width"]
+        assert beside or part["y"] >= heading["y"] + heading["height"]
+        assert beside or width < 640
+    summary.click()
+    shown = place(page.locator("#upload-wait"))
+    assert shown["x"] >= 0
+    assert shown["x"] + shown["width"] <= width
+    assert shown["y"] >= heading["y"] + heading["height"]
+    assert_nothing_moved(page, before)
+
+
+@pytest.mark.parametrize("font", PHONE_FONTS)
+@pytest.mark.parametrize("width", [1280, 375, 320])
+def test_load_notice_moves_nothing(font_page: Page, status_server: OwnServer, width: int, font: int) -> None:
+    """Check that the notice of a running load is beside the heading, or on a phone below it, moving nothing."""
+    page = font_page
     page.set_viewport_size({"width": width, "height": 800})
     page.goto(f"{status_server.url}{UPLOAD}")
-    heading, form = page.locator("main h1"), page.locator("form.upload")
-    before = box(heading), box(form)
+    widen_text(page)
+    before = upload_layout(page)
     start_endless_job(status_server)
     page.reload()
-    notice = page.locator(".notice")
-    expect(notice).to_have_text("Load in progress")
-    assert (box(heading), box(form)) == before
-    assert box(notice)["x"] >= before[0]["x"] + before[0]["width"]
-    page.locator(".heading-line .help summary").click()
-    shown = page.locator("#upload-wait")
-    expect(shown).to_have_text(REASON)
-    assert box(shown)["x"] + box(shown)["width"] <= width
+    widen_text(page)
+    expect(page.locator(".notice")).to_have_text("Load in progress")
+    assert_notice_fits(page, before, width)
+    expect(page.locator("#upload-wait")).to_have_text(REASON)
 
 
-@pytest.mark.parametrize("width", [1280, 375])
-def test_uploading_notice_moves_nothing(page: Page, status_server: OwnServer, width: int) -> None:
-    """Check that the notice shown while the form is sent is on the heading's line too, moving nothing."""
+@pytest.mark.parametrize("font", PHONE_FONTS)
+@pytest.mark.parametrize("width", [1280, 375, 320])
+def test_uploading_notice_moves_nothing(font_page: Page, status_server: OwnServer, width: int, font: int) -> None:
+    """Check that the longest notice, shown while the form is sent, is where a load's is, moving nothing either."""
+    page = font_page
     page.set_viewport_size({"width": width, "height": 800})
     page.goto(f"{status_server.url}{UPLOAD}")
     posts: list[Route] = []
     page.route(f"{status_server.url}{UPLOAD}", lambda route: posts.append(route))
     page.set_input_files("#ontology", DATA / "routing.ttl")
-    heading, reasoners = page.locator("main h1"), page.locator(".upload-controls > fieldset")
-    before = box(heading), box(reasoners)
+    before = upload_layout(page)
     page.get_by_role("button", name="Upload").click()
-    notice = page.locator(".notice")
-    expect(notice).to_be_visible()
-    assert (box(heading), box(reasoners)) == before
-    tabs = box(page.locator("main nav").first)
-    assert box(notice)["y"] >= tabs["y"] + tabs["height"]
-    assert box(notice)["y"] + box(notice)["height"] <= before[1]["y"]
+    expect(page.locator(".notice")).to_have_text("Uploading - stay on this page")
+    assert_notice_fits(page, before, width)
     posts[0].abort()
 
 
@@ -1046,6 +1113,7 @@ def test_loading_hash_page_reloads(page: Page, loading_server: tuple[OwnServer, 
     mark(page)
     server.call(release(loaded))
     expect(page.locator("main h1")).to_have_text(f"{EX}/vocab#Gamma")
+    widen_text(page)
     assert not marked(page)
 
 
@@ -11986,20 +12054,6 @@ def test_sort_tokens(page: Page, live_server: Callable[[FastAPI], OwnServer]) ->
 
 PHONE_WIDTHS = [320, 390]
 """Phone screen widths to check pages at: a small phone's, and a common one's."""
-
-PHONE_FONTS = [
-    pytest.param(16, id="default-font"),
-    pytest.param(
-        24,
-        marks=pytest.mark.not_in(
-            "webkit",
-            reason="WebKit can't set its default font size, and a root font size doesn't move media queries' "
-            "breakpoints",
-        ),
-        id="large-font",
-    ),
-]
-"""Font sizes to check pages at: the browser's default, and a raised one (`font_page`)."""
 
 PHONE_PAGES = [
     "/example.org/onto",
