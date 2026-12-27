@@ -142,7 +142,10 @@
           "property": {
             "description": "The annotation property's IRI.",
             "examples": [
-              "https://schema.org/Person"
+              "https://schema.org/Person",
+              "http://www.w3.org/2004/02/skos/core#Concept",
+              "http://www.wikidata.org/entity/Q42",
+              "urn:isbn:0451450523"
             ],
             "format": "iri",
             "title": "Property",
@@ -286,7 +289,10 @@
             "description": "The name and page of each IRI they mention, properties included, by IRI.",
             "propertyNames": {
               "examples": [
-                "https://schema.org/Person"
+                "https://schema.org/Person",
+                "http://www.w3.org/2004/02/skos/core#Concept",
+                "http://www.wikidata.org/entity/Q42",
+                "urn:isbn:0451450523"
               ],
               "format": "iri"
             },
@@ -605,7 +611,10 @@
             "description": "Under Equivalent To, the IRIs of the equivalent classes that no axiom states, only the class's equivalence group implies, through a chain of equivalences or a cycle of subclass axioms; else empty.",
             "items": {
               "examples": [
-                "https://schema.org/Person"
+                "https://schema.org/Person",
+                "http://www.w3.org/2004/02/skos/core#Concept",
+                "http://www.wikidata.org/entity/Q42",
+                "urn:isbn:0451450523"
               ],
               "format": "iri",
               "type": "string"
@@ -1778,7 +1787,10 @@
           "iri": {
             "description": "Its IRI.",
             "examples": [
-              "https://schema.org/Person"
+              "https://schema.org/Person",
+              "http://www.w3.org/2004/02/skos/core#Concept",
+              "http://www.wikidata.org/entity/Q42",
+              "urn:isbn:0451450523"
             ],
             "format": "iri",
             "title": "Iri",
@@ -1824,7 +1836,10 @@
             "description": "The name and page of each IRI the sections' axioms, their annotations and implied equivalents mention, by IRI.",
             "propertyNames": {
               "examples": [
-                "https://schema.org/Person"
+                "https://schema.org/Person",
+                "http://www.w3.org/2004/02/skos/core#Concept",
+                "http://www.wikidata.org/entity/Q42",
+                "urn:isbn:0451450523"
               ],
               "format": "iri"
             },
@@ -1834,7 +1849,10 @@
           "iri": {
             "description": "The entity's IRI.",
             "examples": [
-              "https://schema.org/Person"
+              "https://schema.org/Person",
+              "http://www.w3.org/2004/02/skos/core#Concept",
+              "http://www.wikidata.org/entity/Q42",
+              "urn:isbn:0451450523"
             ],
             "format": "iri",
             "title": "Iri",
@@ -1920,7 +1938,10 @@
           "iri": {
             "description": "Its IRI.",
             "examples": [
-              "https://schema.org/Person"
+              "https://schema.org/Person",
+              "http://www.w3.org/2004/02/skos/core#Concept",
+              "http://www.wikidata.org/entity/Q42",
+              "urn:isbn:0451450523"
             ],
             "format": "iri",
             "title": "Iri",
@@ -2000,7 +2021,10 @@
           "iri": {
             "description": "The entity's IRI.",
             "examples": [
-              "https://schema.org/Person"
+              "https://schema.org/Person",
+              "http://www.w3.org/2004/02/skos/core#Concept",
+              "http://www.wikidata.org/entity/Q42",
+              "urn:isbn:0451450523"
             ],
             "format": "iri",
             "title": "Iri",
@@ -2225,7 +2249,10 @@
           "facet": {
             "description": "The facet's IRI, such as `xsd:minInclusive`'s; Manchester syntax writes those OWL 2 names as symbols.",
             "examples": [
-              "https://schema.org/Person"
+              "https://schema.org/Person",
+              "http://www.w3.org/2004/02/skos/core#Concept",
+              "http://www.wikidata.org/entity/Q42",
+              "urn:isbn:0451450523"
             ],
             "format": "iri",
             "title": "Facet",
@@ -2541,7 +2568,10 @@
           "iri": {
             "description": "Its representative's IRI.",
             "examples": [
-              "https://schema.org/Person"
+              "https://schema.org/Person",
+              "http://www.w3.org/2004/02/skos/core#Concept",
+              "http://www.wikidata.org/entity/Q42",
+              "urn:isbn:0451450523"
             ],
             "format": "iri",
             "title": "Iri",
@@ -2569,7 +2599,10 @@
             "description": "The IRIs of the `equivalents` that are such annotation properties; a declared member doesn't make the others declared.",
             "items": {
               "examples": [
-                "https://schema.org/Person"
+                "https://schema.org/Person",
+                "http://www.w3.org/2004/02/skos/core#Concept",
+                "http://www.wikidata.org/entity/Q42",
+                "urn:isbn:0451450523"
               ],
               "format": "iri",
               "type": "string"
@@ -2595,7 +2628,10 @@
           "iri": {
             "description": "The IRI.",
             "examples": [
-              "https://schema.org/Person"
+              "https://schema.org/Person",
+              "http://www.w3.org/2004/02/skos/core#Concept",
+              "http://www.wikidata.org/entity/Q42",
+              "urn:isbn:0451450523"
             ],
             "format": "iri",
             "title": "Iri",
@@ -2630,7 +2666,10 @@
           "iri": {
             "description": "The IRI.",
             "examples": [
-              "https://schema.org/Person"
+              "https://schema.org/Person",
+              "http://www.w3.org/2004/02/skos/core#Concept",
+              "http://www.wikidata.org/entity/Q42",
+              "urn:isbn:0451450523"
             ],
             "format": "iri",
             "title": "Iri",
@@ -2727,7 +2766,10 @@
           "iri": {
             "description": "Its IRI.",
             "examples": [
-              "https://schema.org/Person"
+              "https://schema.org/Person",
+              "http://www.w3.org/2004/02/skos/core#Concept",
+              "http://www.wikidata.org/entity/Q42",
+              "urn:isbn:0451450523"
             ],
             "format": "iri",
             "title": "Iri",
@@ -2769,7 +2811,10 @@
           "iri": {
             "description": "The individual's IRI.",
             "examples": [
-              "https://schema.org/Person"
+              "https://schema.org/Person",
+              "http://www.w3.org/2004/02/skos/core#Concept",
+              "http://www.wikidata.org/entity/Q42",
+              "urn:isbn:0451450523"
             ],
             "format": "iri",
             "title": "Iri",
@@ -3040,7 +3085,10 @@
           "iri": {
             "description": "Its IRI.",
             "examples": [
-              "https://schema.org/Person"
+              "https://schema.org/Person",
+              "http://www.w3.org/2004/02/skos/core#Concept",
+              "http://www.wikidata.org/entity/Q42",
+              "urn:isbn:0451450523"
             ],
             "format": "iri",
             "title": "Iri",
@@ -3126,7 +3174,10 @@
           "iri": {
             "description": "Its IRI.",
             "examples": [
-              "https://schema.org/Person"
+              "https://schema.org/Person",
+              "http://www.w3.org/2004/02/skos/core#Concept",
+              "http://www.wikidata.org/entity/Q42",
+              "urn:isbn:0451450523"
             ],
             "format": "iri",
             "title": "Iri",
@@ -3182,7 +3233,10 @@
           "datatype": {
             "description": "Its datatype's IRI.",
             "examples": [
-              "https://schema.org/Person"
+              "https://schema.org/Person",
+              "http://www.w3.org/2004/02/skos/core#Concept",
+              "http://www.wikidata.org/entity/Q42",
+              "urn:isbn:0451450523"
             ],
             "format": "iri",
             "title": "Datatype",
@@ -3235,7 +3289,10 @@
           "datatype": {
             "description": "Its datatype's IRI.",
             "examples": [
-              "https://schema.org/Person"
+              "https://schema.org/Person",
+              "http://www.w3.org/2004/02/skos/core#Concept",
+              "http://www.wikidata.org/entity/Q42",
+              "urn:isbn:0451450523"
             ],
             "format": "iri",
             "title": "Datatype",
@@ -3319,7 +3376,10 @@
             "anyOf": [
               {
                 "examples": [
-                  "https://schema.org/Person"
+                  "https://schema.org/Person",
+                  "http://www.w3.org/2004/02/skos/core#Concept",
+                  "http://www.wikidata.org/entity/Q42",
+                  "urn:isbn:0451450523"
                 ],
                 "format": "iri",
                 "type": "string"
@@ -3363,7 +3423,10 @@
             "anyOf": [
               {
                 "examples": [
-                  "https://schema.org/Person"
+                  "https://schema.org/Person",
+                  "http://www.w3.org/2004/02/skos/core#Concept",
+                  "http://www.wikidata.org/entity/Q42",
+                  "urn:isbn:0451450523"
                 ],
                 "format": "iri",
                 "type": "string"
@@ -4319,7 +4382,10 @@
           "prefixes": {
             "additionalProperties": {
               "examples": [
-                "https://schema.org/Person"
+                "https://schema.org/Person",
+                "http://www.w3.org/2004/02/skos/core#Concept",
+                "http://www.wikidata.org/entity/Q42",
+                "urn:isbn:0451450523"
               ],
               "format": "iri",
               "type": "string"
@@ -4693,7 +4759,10 @@
           "iri": {
             "description": "The entity's IRI.",
             "examples": [
-              "https://schema.org/Person"
+              "https://schema.org/Person",
+              "http://www.w3.org/2004/02/skos/core#Concept",
+              "http://www.wikidata.org/entity/Q42",
+              "urn:isbn:0451450523"
             ],
             "format": "iri",
             "title": "Iri",
@@ -4728,7 +4797,10 @@
           "iri": {
             "description": "Its IRI.",
             "examples": [
-              "https://schema.org/Person"
+              "https://schema.org/Person",
+              "http://www.w3.org/2004/02/skos/core#Concept",
+              "http://www.wikidata.org/entity/Q42",
+              "urn:isbn:0451450523"
             ],
             "format": "iri",
             "title": "Iri",
@@ -4970,7 +5042,10 @@
           "iri": {
             "description": "Its IRI; a punned IRI is one result.",
             "examples": [
-              "https://schema.org/Person"
+              "https://schema.org/Person",
+              "http://www.w3.org/2004/02/skos/core#Concept",
+              "http://www.wikidata.org/entity/Q42",
+              "urn:isbn:0451450523"
             ],
             "format": "iri",
             "title": "Iri",
@@ -5055,7 +5130,10 @@
           "iri": {
             "description": "Its IRI, which `search` takes as `property=`.",
             "examples": [
-              "https://schema.org/Person"
+              "https://schema.org/Person",
+              "http://www.w3.org/2004/02/skos/core#Concept",
+              "http://www.wikidata.org/entity/Q42",
+              "urn:isbn:0451450523"
             ],
             "format": "iri",
             "title": "Iri",
@@ -5411,7 +5489,10 @@
             "description": "The name and page of each IRI the page's axioms and their annotations mention, by IRI.",
             "propertyNames": {
               "examples": [
-                "https://schema.org/Person"
+                "https://schema.org/Person",
+                "http://www.w3.org/2004/02/skos/core#Concept",
+                "http://www.wikidata.org/entity/Q42",
+                "urn:isbn:0451450523"
               ],
               "format": "iri"
             },
@@ -5650,7 +5731,10 @@
             "description": "The name and page of each IRI the page's axioms and their annotations mention, by IRI.",
             "propertyNames": {
               "examples": [
-                "https://schema.org/Person"
+                "https://schema.org/Person",
+                "http://www.w3.org/2004/02/skos/core#Concept",
+                "http://www.wikidata.org/entity/Q42",
+                "urn:isbn:0451450523"
               ],
               "format": "iri"
             },
@@ -6013,7 +6097,10 @@
             "schema": {
               "description": "The entity's IRI.",
               "examples": [
-                "https://schema.org/Person"
+                "https://schema.org/Person",
+                "http://www.w3.org/2004/02/skos/core#Concept",
+                "http://www.wikidata.org/entity/Q42",
+                "urn:isbn:0451450523"
               ],
               "format": "iri",
               "title": "Iri",
@@ -6607,7 +6694,10 @@
             "schema": {
               "description": "The entity's IRI.",
               "examples": [
-                "https://schema.org/Person"
+                "https://schema.org/Person",
+                "http://www.w3.org/2004/02/skos/core#Concept",
+                "http://www.wikidata.org/entity/Q42",
+                "urn:isbn:0451450523"
               ],
               "format": "iri",
               "title": "Iri",
@@ -6676,7 +6766,10 @@
             "schema": {
               "description": "The entity's IRI.",
               "examples": [
-                "https://schema.org/Person"
+                "https://schema.org/Person",
+                "http://www.w3.org/2004/02/skos/core#Concept",
+                "http://www.wikidata.org/entity/Q42",
+                "urn:isbn:0451450523"
               ],
               "format": "iri",
               "title": "Iri",
@@ -6745,7 +6838,10 @@
             "schema": {
               "description": "The entity's IRI.",
               "examples": [
-                "https://schema.org/Person"
+                "https://schema.org/Person",
+                "http://www.w3.org/2004/02/skos/core#Concept",
+                "http://www.wikidata.org/entity/Q42",
+                "urn:isbn:0451450523"
               ],
               "format": "iri",
               "title": "Iri",
@@ -6814,7 +6910,10 @@
             "schema": {
               "description": "The entity's IRI.",
               "examples": [
-                "https://schema.org/Person"
+                "https://schema.org/Person",
+                "http://www.w3.org/2004/02/skos/core#Concept",
+                "http://www.wikidata.org/entity/Q42",
+                "urn:isbn:0451450523"
               ],
               "format": "iri",
               "title": "Iri",
@@ -6929,7 +7028,10 @@
             "schema": {
               "description": "The entity's IRI.",
               "examples": [
-                "https://schema.org/Person"
+                "https://schema.org/Person",
+                "http://www.w3.org/2004/02/skos/core#Concept",
+                "http://www.wikidata.org/entity/Q42",
+                "urn:isbn:0451450523"
               ],
               "format": "iri",
               "title": "Iri",
@@ -7016,7 +7118,10 @@
             "schema": {
               "description": "The entity's IRI.",
               "examples": [
-                "https://schema.org/Person"
+                "https://schema.org/Person",
+                "http://www.w3.org/2004/02/skos/core#Concept",
+                "http://www.wikidata.org/entity/Q42",
+                "urn:isbn:0451450523"
               ],
               "format": "iri",
               "title": "Iri",
@@ -7113,7 +7218,10 @@
             "schema": {
               "description": "The IRI of the entity that's used.",
               "examples": [
-                "https://schema.org/Person"
+                "https://schema.org/Person",
+                "http://www.w3.org/2004/02/skos/core#Concept",
+                "http://www.wikidata.org/entity/Q42",
+                "urn:isbn:0451450523"
               ],
               "format": "iri",
               "title": "Iri",
@@ -7129,7 +7237,10 @@
               "anyOf": [
                 {
                   "examples": [
-                    "https://schema.org/Person"
+                    "https://schema.org/Person",
+                    "http://www.w3.org/2004/02/skos/core#Concept",
+                    "http://www.wikidata.org/entity/Q42",
+                    "urn:isbn:0451450523"
                   ],
                   "format": "iri",
                   "type": "string"
@@ -7232,7 +7343,10 @@
             "schema": {
               "description": "The entity's IRI.",
               "examples": [
-                "https://schema.org/Person"
+                "https://schema.org/Person",
+                "http://www.w3.org/2004/02/skos/core#Concept",
+                "http://www.wikidata.org/entity/Q42",
+                "urn:isbn:0451450523"
               ],
               "format": "iri",
               "title": "Iri",

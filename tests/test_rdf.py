@@ -6,7 +6,7 @@ import pickle
 import pytest
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from browl.iris import IRI_EXAMPLE
+from browl.iris import IRI_EXAMPLES, is_iri
 from browl.rdf import (
     IRI,
     RDF_DIR_LANG_STRING,
@@ -215,10 +215,10 @@ def test_iri_rejects(value: str) -> None:
 
 
 def test_iri_json_schema() -> None:
-    """Check that the JSON Schema gives an IRI's format, not a pattern, and an example that's an IRI."""
+    """Check that the JSON Schema gives an IRI's format, not a pattern, and examples that are IRIs."""
     schema = TypeAdapter(IRI).json_schema()
-    assert schema == {"type": "string", "format": "iri", "examples": [IRI_EXAMPLE]}
-    assert IRI(IRI_EXAMPLE) == IRI_EXAMPLE
+    assert schema == {"type": "string", "format": "iri", "examples": list(IRI_EXAMPLES)}
+    assert all(map(is_iri, IRI_EXAMPLES))
 
 
 @pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\x85", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e"])

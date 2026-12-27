@@ -16,7 +16,7 @@ from pydantic import AfterValidator, GetCoreSchemaHandler, GetJsonSchemaHandler,
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema, core_schema
 
-from browl.iris import IRI_EXAMPLE, is_iri
+from browl.iris import IRI_EXAMPLES, is_iri
 
 # Namespaces, and the IRIs of datatypes browl handles by name.
 XSD = "http://www.w3.org/2001/XMLSchema#"
@@ -235,8 +235,8 @@ class IRI(_CheckedStr):
 
     @classmethod
     def __get_pydantic_json_schema__(cls, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
-        """Give JSON Schema's format for RFC 3987's IRIs, and an example, as docs make up odd ones otherwise."""
-        return {**handler(schema), "format": "iri", "examples": [IRI_EXAMPLE]}
+        """Give JSON Schema's format for RFC 3987's IRIs, and examples, as docs make up odd ones otherwise."""
+        return {**handler(schema), "format": "iri", "examples": list(IRI_EXAMPLES)}
 
 
 class BlankNode(_CheckedStr):
