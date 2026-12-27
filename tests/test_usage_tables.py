@@ -1296,3 +1296,59 @@ async def test_count_reads_no_rows(store: UsageStore, monkeypatch: pytest.Monkey
     monkeypatch.setattr(store.sparql, "select", no_fuseki)
     assert await count_usages(store, f"{NS}Animal") == page.count > 0
     assert await browl.usages.read_table_count(store, "http://example.org/nothing") is None
+
+
+async def test_cancel_build(tables: UsageTables, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that an admin's cancel ends a build, leaving no file, and pages as they were; a later start builds it."""
+    derived_file(tmp_path, 1)
+    running = threading.Event()
+
+    async def fill(sparql: object, dataset: str, graphs: object, db: DerivedWriter, progress: Progress) -> None:
+        await db.run(lambda connection: run_signalling(connection, LONG_STATEMENT, running))
+
+    monkeypatch.setattr(browl.usage_tables, "fill_usage_table", fill)
+    assert not await tables.cancel_build(1)  # none runs
+    await tables.start(1, ())
+    await until(running.is_set, "the build's statement")
+    assert not await tables.cancel_build(2)
+    assert tables.building(1)
+    async with asyncio.timeout(5):
+        assert await asyncio.gather(tables.cancel_build(1), tables.cancel_build(1)) == [True, True]
+    assert (tables.cancelled(1), tables.failed(1), tables.state(1), tables.progress(1)) == (
+        True,
+        False,
+        "preparing",
+        None,
+    )
+    assert [path.name for path in (tmp_path / "usages").iterdir()] == ["build.lock"]
+
+    async def nothing(*args: object) -> None:
+        pass
+
+    monkeypatch.setattr(browl.usage_tables, "fill_usage_table", nothing)
+    await tables.start(1, ())
+    await tables.wait()
+    assert (tables.cancelled(1), tables.state(1)) == (False, "ready")
+
+
+async def test_cancel_build_in_place(tables: UsageTables, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a build cancelled once its table is in place counts as ended: the table is ready."""
+    derived_file(tmp_path, 1)
+    warming, release = threading.Event(), threading.Event()
+
+    def warm_up(self: UsageTables, generation: int) -> None:
+        warming.set()
+        release.wait(WAIT_S)
+
+    async def nothing(*args: object) -> None:
+        pass
+
+    monkeypatch.setattr(browl.usage_tables, "fill_usage_table", nothing)
+    monkeypatch.setattr(UsageTables, "_warm_up", warm_up)
+    await tables.start(1, ())
+    await until(warming.is_set, "the table to be in place")
+    cancelling = asyncio.create_task(tables.cancel_build(1))
+    await until(lambda: tables._build is None, "the cancel")
+    release.set()
+    assert not await cancelling
+    assert (tables.cancelled(1), tables.state(1)) == (False, "ready")

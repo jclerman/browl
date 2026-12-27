@@ -27,6 +27,7 @@ from browl.enums import JobStage, Reasoner, SiteState, TokenType
 from browl.job_view import job_elapsed
 from browl.jobs import (
     CANCELLED,
+    CANCELLED_BY,
     INTERRUPTED_BY_RESTART,
     INTERRUPTED_BY_SHUTDOWN,
     JOB_LOCK,
@@ -34,12 +35,14 @@ from browl.jobs import (
     REBUILDING,
     STATE_DB,
     STOPPED_UNRECORDED,
+    JobCancelledError,
     JobContext,
     JobLock,
     JobRunner,
     JobRunningError,
     JobState,
     JobStore,
+    NotCancelledError,
     ServedLoad,
     StageFunction,
     time_limit,
@@ -890,13 +893,35 @@ def hold_write(
     return held, go_on
 
 
-async def close_while_held(runner: JobRunner, held: threading.Event, go_on: threading.Event) -> None:
-    """Close the runner, which cancels its job, while a write is held (`hold_write`)."""
+ADMIN = "admin@example.org"
+BY_ADMIN = f"cancelled by {ADMIN}"
+"""The reason of a job that `ADMIN` cancelled."""
+
+STOPS = {"shutdown": INTERRUPTED_BY_SHUTDOWN, "admin": BY_ADMIN, "both": BY_ADMIN}
+"""How `stop_while_held` stops a job, and the reason recorded."""
+
+
+def cancel(runner: JobRunner, by: str | None = ADMIN) -> None:
+    """Cancel the runner's running job, as an admin whose page is up to date does."""
+    state = runner.state
+    assert state.generation is not None
+    runner.cancel(state.generation, state.is_rebuild, state.site is SiteState.AVAILABLE, by)
+
+
+async def stop_while_held(
+    runner: JobRunner, held: threading.Event, go_on: threading.Event, how: str = "shutdown"
+) -> None:
+    """Stop the runner's job while a write is held (`hold_write`): an admin's cancel, closing the runner, or both."""
     assert await asyncio.to_thread(held.wait, WAIT_S)
-    closing = asyncio.create_task(runner.close())
+    if how != "shutdown":
+        cancel(runner)
+        assert runner.cancelling
+    closing = asyncio.create_task(runner.close()) if how != "admin" else None
     await asyncio.sleep(0)  # so it has cancelled the job
     go_on.set()
-    await closing
+    if closing is not None:
+        await closing
+    await until(lambda: runner._work is None, "the job to be over with")
 
 
 async def open_recording(kept: list[frozenset[int]]) -> JobRunner:
@@ -913,8 +938,9 @@ async def open_recording(kept: list[frozenset[int]]) -> JobRunner:
     [(JobStage.READY, JobStage.PRE_CACHING), (JobStage.LOADING, JobStage.REASONING)],
     ids=["ready", "taken down"],
 )
+@pytest.mark.parametrize("how", STOPS)
 async def test_cancelled_while_storing(
-    data_dir: Path, monkeypatch: pytest.MonkeyPatch, stage: JobStage, failed_stage: JobStage
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, stage: JobStage, failed_stage: JobStage, how: str
 ) -> None:
     """Check that a job cancelled while a change of what's served is stored fails, and changes nothing of it.
 
@@ -925,9 +951,9 @@ async def test_cancelled_while_storing(
     await run_job(runner)
     held, go_on = hold_write(runner, monkeypatch, stage)
     await runner.start(stop_serving=stage is JobStage.LOADING)
-    await close_while_held(runner, held, go_on)
+    await stop_while_held(runner, held, go_on, how)
     state = runner.state
-    assert (state.failed_stage, state.reason) == (failed_stage, INTERRUPTED_BY_SHUTDOWN)
+    assert (state.failed_stage, state.reason) == (failed_stage, STOPS[how])
     assert state.ready_generation == 1
     assert JobStore(data_dir / STATE_DB).read() == state
     assert kept[-1] == {1}
@@ -944,7 +970,7 @@ async def test_cancelled_ready_end_not_stored(data_dir: Path, monkeypatch: pytes
     await runner.start()
     assert await asyncio.to_thread(held.wait, WAIT_S)
     kept.clear()
-    await close_while_held(runner, held, go_on)
+    await stop_while_held(runner, held, go_on)
     assert runner.state.ready_generation == 1
     assert kept == []
     monkeypatch.setattr(browl.jobs, "STATE_TTL_S", 0)
@@ -986,6 +1012,165 @@ async def test_close_cancelled(data_dir: Path, monkeypatch: pytest.MonkeyPatch) 
     await until(lambda: runner._work is None, "the job lock to be released")
     assert kept == [frozenset()]
     assert JobStore(data_dir / STATE_DB).read() == runner.state
+
+
+async def cancel_and_wait(runner: JobRunner, by: str | None = ADMIN) -> JobState:
+    """Cancel the runner's running job, wait until it's over with, and return the state, which the database has too."""
+    cancel(runner, by)
+    await until(lambda: runner._work is None, "the job to be over with")
+    assert not runner.cancelling
+    assert runner._store.read() == runner.state
+    return runner.state
+
+
+def endless(entered: asyncio.Event) -> StageFunction:
+    """Return a stage that says when it has started, and never ends."""
+
+    async def stage(context: JobContext) -> None:
+        entered.set()
+        await asyncio.Event().wait()
+
+    return stage
+
+
+@pytest.mark.parametrize("stop_serving", [False, True])
+@pytest.mark.parametrize("stage", browl.jobs.BACKGROUND_STAGES)
+async def test_admin_cancels_in_stage(
+    data_dir: Path, caplog: pytest.LogCaptureFixture, stage: JobStage, stop_serving: bool
+) -> None:
+    """Check an admin's cancel in each stage: what's recorded, served and kept, and that another job can run (A-10).
+
+    The served load stays so, unless the job had taken it down. The log doesn't name the admin.
+    """
+    caplog.set_level(logging.DEBUG)
+    kept: list[frozenset[int]] = []
+    runner = await open_recording(kept)
+    await run_job(runner)
+    entered = asyncio.Event()
+    runner.register(stage, endless(entered))
+    await runner.start(stop_serving=stop_serving)
+    await asyncio.wait_for(entered.wait(), WAIT_S)
+    state = await cancel_and_wait(runner)
+    taken_down = stop_serving and stage in (JobStage.LOADING, JobStage.PRE_CACHING)
+    assert (state.generation, state.failed_stage, state.reason, state.cancelled) == (2, stage, BY_ADMIN, True)
+    assert state.site is (SiteState.NOT_AVAILABLE if taken_down else SiteState.AVAILABLE)
+    assert kept[-1] == (frozenset() if taken_down else {1})
+    assert ADMIN not in caplog.text
+    assert f"Load job 2 stopped in stage {stage}: cancelled by an admin" in caplog.text
+    assert (await open_recording(kept)).state == state
+
+    async def pass_by(context: JobContext) -> None:
+        pass
+
+    runner.register(stage, pass_by)
+    assert (await run_job(runner)).ready_generation == 3
+
+
+async def test_admin_cancels_before_first_step(data_dir: Path) -> None:
+    """Check that a job cancelled before its task has run a step records who cancelled it, and frees the runner."""
+    runner = await open_runner(data_dir)
+    await runner.start()
+    state = await cancel_and_wait(runner)
+    assert (state.failed_stage, state.reason) == (JobStage.UPLOADING, BY_ADMIN)
+    assert (await run_job(runner)).site == SiteState.AVAILABLE
+
+
+@pytest.mark.parametrize("ending", [False, True], ids=["waiting", "ending"])
+async def test_admin_cancels_upload(data_dir: Path, ending: bool) -> None:
+    """Check that an upload cancelled by an admin ends in the request that runs it, even if just as the file is in."""
+    runner = await open_runner(data_dir)
+    started = asyncio.Event()
+
+    async def upload() -> None:
+        async with runner.upload():
+            started.set()
+            if ending:
+                cancel(runner)
+            else:
+                await asyncio.Event().wait()
+
+    task = asyncio.create_task(upload())
+    await asyncio.wait_for(started.wait(), WAIT_S)
+    if not ending:
+        cancel(runner)
+    with pytest.raises(JobCancelledError, match=f"^{BY_ADMIN}$"):
+        await asyncio.wait_for(task, WAIT_S)
+    assert (runner.state.failed_stage, runner.state.reason) == (JobStage.UPLOADING, BY_ADMIN)
+    assert runner._store.read() == runner.state
+    assert (await run_job(runner)).site == SiteState.AVAILABLE
+
+
+async def test_admin_cancels_failing_upload(data_dir: Path) -> None:
+    """Check that an upload that fails as it's cancelled counts as cancelled."""
+    runner = await open_runner(data_dir)
+    with pytest.raises(JobCancelledError):
+        async with runner.upload():
+            cancel(runner)
+            raise OSError("disk full")
+    assert runner.state.reason == BY_ADMIN
+
+
+async def test_second_cancel(data_dir: Path) -> None:
+    """Check that cancelling a job twice changes nothing: the first admin's reason is recorded; None gives no name."""
+    entered = asyncio.Event()
+    runner = await open_runner(data_dir, {JobStage.IMPORTS: endless(entered)})
+    await runner.start()
+    await asyncio.wait_for(entered.wait(), WAIT_S)
+    cancel(runner, None)
+    assert runner.cancelling
+    assert (await cancel_and_wait(runner)).reason == f"{CANCELLED_BY}an admin"
+
+
+async def test_cancel_refused(data_dir: Path) -> None:
+    """Check that a cancel from an outdated page changes nothing, and says why."""
+    runner = await open_runner(data_dir)
+    await run_job(runner)
+    ended = "^The load had already ended, so nothing was cancelled.$"
+    with pytest.raises(NotCancelledError, match=ended):
+        runner.cancel(1, False, True, ADMIN)
+    entered = asyncio.Event()
+    runner.register(JobStage.LOADING, endless(entered))
+    await runner.start(stop_serving=True)
+    with pytest.raises(NotCancelledError, match=ended):
+        runner.cancel(1, False, True, ADMIN)
+    with pytest.raises(NotCancelledError, match=r"^The rebuild had already ended"):
+        runner.cancel(2, True, True, ADMIN)
+    await asyncio.wait_for(entered.wait(), WAIT_S)
+    with pytest.raises(NotCancelledError, match="the current ontology has been taken down since you were asked"):
+        runner.cancel(2, False, True, ADMIN)
+    assert runner.state.running and not runner.cancelling
+    other = await open_runner(data_dir)
+    with pytest.raises(NotCancelledError, match=r"^The load runs in another of browl's server processes"):
+        cancel(other)
+    assert not other.cancelling
+    runner.cancel(2, False, False, ADMIN)  # told so
+    assert runner.cancelling
+    await runner.close()
+
+
+async def test_admin_cancels_rebuild(data_dir: Path) -> None:
+    """Check that a cancelled rebuild keeps the store, leaves the site "not available", and is tried again at a start.
+
+    Unlike one that a restart interrupted.
+    """
+    kept: list[frozenset[int]] = []
+    await run_job(await open_runner(data_dir))
+    runner = await open_recording(kept)
+    entered = asyncio.Event()
+    assert await runner.rebuild(endless(entered), not_current)
+    await asyncio.wait_for(entered.wait(), WAIT_S)
+    state = await cancel_and_wait(runner)
+    assert (state.failed_stage, state.reason) == (JobStage.PRE_CACHING, f"{REBUILDING}: {BY_ADMIN}")
+    assert state.cancelled and state.site == SiteState.NOT_AVAILABLE
+    assert kept[-1] == {1}
+    restarted = await open_runner(data_dir)
+
+    async def pre_caching(context: JobContext) -> None:
+        pass
+
+    assert await restarted.rebuild(pre_caching, not_current)
+    await restarted.wait()
+    assert restarted.state.site == SiteState.AVAILABLE
 
 
 async def test_wait_cancelled(data_dir: Path) -> None:

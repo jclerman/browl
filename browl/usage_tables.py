@@ -85,8 +85,8 @@ class TableStuckError(Exception):
 
 type TableState = Literal["ready", "preparing", "failed"]
 """Whether a generation's usage table is ready, as this process knows it (`UsageTables.state`): `preparing` if it isn't
-known to be, as it's being built, or about to be, or another process has built it; `failed` if its build failed, or if
-it was ready but then couldn't be read.
+known to be, as it's being built, or about to be, or its build was cancelled, or another process has built it; `failed`
+if its build failed, or if it was ready but then couldn't be read.
 
 Not an enum, which would be in `browl.enums`, as other modules use it: a change there makes every derived database out
 of date."""
@@ -301,8 +301,9 @@ class UsageTables:
         self.key = usage_table_key(derived_keys)
         self._sparql = sparql
         self._build: _Build | None = None
-        # What became of each generation's table, once its build has ended; `failed` is the build's failure
-        self._ended: dict[int, Literal["ready", "failed", "unreadable"]] = {}
+        # What became of each generation's table, once its build has ended; `failed` is the build's failure, and
+        # `cancelled` an admin's choice (`cancel_build`)
+        self._ended: dict[int, Literal["ready", "failed", "cancelled", "unreadable"]] = {}
         self._late: dict[asyncio.Task[Any], int] = {}  # the reads still running past their time, and their generations
         self._starting = asyncio.Lock()  # so a start or cancel sees no other's half done
         self._closing = False
@@ -335,6 +336,21 @@ class UsageTables:
         """Cancel the running build, if any, and wait for it to end."""
         async with self._starting:
             await self._cancel()
+
+    async def cancel_build(self, generation: int) -> bool:
+        """Cancel a generation's build for an admin, and wait for it to end; return whether it was cancelled.
+
+        It isn't if it had ended, or ends first. Only a restart, or another load, builds a cancelled table; until then
+        pages show what they did while it was built.
+        """
+        async with self._starting:
+            if not self.building(generation):
+                return self.cancelled(generation)  # by another admin
+            self._ended[generation] = "cancelled"  # first, in case this is itself cancelled
+            await self._cancel()
+            if await to_thread_shielded(is_current, self.data_dir, generation, self.key):  # it was in place already
+                await self._set_ready(generation)
+            return self.cancelled(generation)
 
     async def _cancel(self) -> None:
         build, self._build = self._build, None
@@ -383,10 +399,14 @@ class UsageTables:
         """Return whether a generation's build failed in this process, not whether its table became unreadable."""
         return self._ended.get(generation) == "failed"
 
+    def cancelled(self, generation: int) -> bool:
+        """Return whether an admin cancelled a generation's build in this process (`cancel_build`)."""
+        return self._ended.get(generation) == "cancelled"
+
     def state(self, generation: int) -> TableState:
         """Return whether a generation's table is ready, as this process knows it, without reading the file."""
         ended = self._ended.get(generation)
-        if ended is None:
+        if ended in (None, "cancelled"):
             return "preparing"
         return "ready" if ended == "ready" else "failed"
 

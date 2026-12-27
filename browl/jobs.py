@@ -10,7 +10,7 @@ import json
 import logging
 import sqlite3
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager, closing, contextmanager, suppress
 from dataclasses import dataclass, field, fields, replace
 from datetime import UTC, datetime
@@ -47,6 +47,11 @@ INTERRUPTED_BY_RESTART = "interrupted by restart"
 REBUILDING = "rebuilding after a restart"
 INTERRUPTED_BY_SHUTDOWN = "interrupted by shutdown"
 CANCELLED = "cancelled"
+"""A job's reason when its request's task was cancelled, not by an admin (`CANCELLED_BY`)."""
+CANCELLED_BY = "cancelled by "
+"""How the reason of a job an admin cancelled starts, followed by their email address, which only admins may see."""
+AN_ADMIN = "an admin"
+"""Who cancelled a job, where that isn't known, as with `AUTH_DISABLED`, or mustn't be told, as in the log."""
 REBUILD_INTERRUPTED_BY_RESTART = f"{REBUILDING}: {INTERRUPTED_BY_RESTART}"
 """A rebuild's reason when a restart found it running (`_recover`): it may have crashed the app, so isn't retried."""
 STOPPED_UNRECORDED = "internal error: the job stopped without recording why"
@@ -384,6 +389,16 @@ class JobState(LoadRecord):
         return self.started_at is not None and self.finished_at is None
 
     @property
+    def is_rebuild(self) -> bool:
+        """Whether the running job is a rebuild of the served load's derived data (`JobRunner.rebuild`)."""
+        return self.running and self.generation == self.ready_generation
+
+    @property
+    def cancelled(self) -> bool:
+        """Whether an admin cancelled the job (`JobRunner.cancel`)."""
+        return self.reason is not None and self.reason.removeprefix(f"{REBUILDING}: ").startswith(CANCELLED_BY)
+
+    @property
     def site(self) -> SiteState:
         """Return what the site serves: the served load whenever it's usable, whatever the latest job does."""
         if self.served is not None and self.served.usable:
@@ -396,7 +411,7 @@ class JobState(LoadRecord):
         A rebuild's reason (`JobRunner.rebuild`, a job running under the served generation) starts with `REBUILDING`,
         however it failed. A reason longer than `MAX_REASON_CHARS` is cut short.
         """
-        if self.generation is not None and self.generation == self.ready_generation:
+        if self.is_rebuild:
             reason = f"{REBUILDING}: {reason}"
         if len(reason) > MAX_REASON_CHARS:
             reason = f"{reason[:MAX_REASON_CHARS]}… (cut short; the app's log has it all)"
@@ -761,6 +776,14 @@ class JobFinishingError(JobRunningError):
         super().__init__(f"browl is still {work}; try again shortly")
 
 
+class JobCancelledError(Exception):
+    """An upload's job was cancelled by an admin while the file arrived. Admins see the message, the job's reason."""
+
+
+class NotCancelledError(Exception):
+    """A job or build wasn't cancelled, as it isn't what the admin was asked about. Admins see the message."""
+
+
 @asynccontextmanager
 async def time_limit(seconds: float, operation: str, reason: str | None = None) -> AsyncIterator[None]:
     """Fail the stage if the block takes longer than `seconds`, with a reason that names the operation (A-6).
@@ -847,7 +870,9 @@ class JobRunner:
             self.register(stage, function)
         self._work: Work | None = None  # set before a job is claimed, until its end releases the job lock
         self._closing = False
-        self._task: asyncio.Task[None] | None = None
+        self._task: asyncio.Task[None] | None = None  # the latest job's stages after its upload
+        self._uploading: asyncio.Timeout | None = None  # the uploading stage's scope, which `cancel` expires
+        self._cancelled: str | None = None  # the running job's reason once an admin has cancelled it, until it's over
         self._writes: set[asyncio.Task[None]] = set()
         self._unstored: JobState | None = None  # the end of this runner's last job, if it couldn't be stored
         self._progress_write: asyncio.Future[None] | None = None  # the last progress write
@@ -915,6 +940,46 @@ class JobRunner:
         """
         return None if self._work is Work.JOB else self._work
 
+    @property
+    def cancelling(self) -> bool:
+        """Whether an admin has cancelled the running job, which hasn't stopped yet; of this server worker's only."""
+        return self._cancelled is not None and self._state.running
+
+    def cancel(self, generation: int, rebuild: bool, stays_available: bool, by: str | None) -> None:
+        """Cancel the running job, if it's the one the admin was asked about, and with the outcome they were told.
+
+        It stops in its own time, as at a shutdown, but with a reason that names the admin; until it has, `cancelling`
+        is true. From when this returns until "ready" is shown, the cancellation wins: the job can't become ready
+        (`_record`). A second cancel of the job changes nothing.
+
+        Args:
+            generation: The job's generation.
+            rebuild: Whether it's a rebuild, which has the served load's generation.
+            stays_available: Whether the admin was told that the site goes on serving an ontology.
+            by: The admin's email address; None if not known.
+
+        Raises:
+            NotCancelledError: The job has ended, or another runs; the site would no longer serve an ontology; or the
+                job runs in another server worker.
+        """
+        state, what = self._state, "rebuild" if rebuild else "load"
+        if not state.running or (state.generation, state.is_rebuild) != (generation, rebuild):
+            raise NotCancelledError(f"The {what} had already ended, so nothing was cancelled.")
+        if stays_available and state.site is not SiteState.AVAILABLE:
+            raise NotCancelledError(
+                "The load wasn't cancelled: the current ontology has been taken down since you were asked, so the"
+                " site would have none to serve. To cancel it anyway, choose Cancel again."
+            )
+        if self._cancelled is not None or self._closing:
+            return  # it's stopping already
+        if self._uploading is None and (self._task is None or self._task.done()):
+            raise NotCancelledError(f"The {what} runs in another of browl's server processes, so it wasn't cancelled.")
+        self._cancelled = f"{CANCELLED_BY}{by or AN_ADMIN}"
+        if self._uploading is not None:
+            self._uploading.reschedule(asyncio.get_running_loop().time())
+        elif self._task is not None:
+            self._task.cancel()
+
     async def current(self) -> JobState:
         """Return the job state, reading the database at most every `STATE_TTL_S` (this runner's changes show at once).
 
@@ -962,13 +1027,14 @@ class JobRunner:
         A request handler streams the upload inside the block, as it can't hand its request body to a background task.
         If the block raises, the job fails in the uploading stage and the exception propagates. A time limit on the
         upload belongs inside the block (`time_limit`), so the reason names it; a cancellation from outside is
-        recorded only as "cancelled".
+        recorded only as "cancelled". An admin's (`cancel`) cancels the block's await, then raises `JobCancelledError`.
 
         The load served stays so until this one is ready; with `stop_serving`, only until its loading stage starts.
 
         Raises:
             JobRunningError: A job is already running, in this server worker or another; or the last one hasn't
                 released the job lock (`JobFinishingError`).
+            JobCancelledError: An admin cancelled the job before the block ended.
         """
         if (work := self.finishing) is not None:
             raise JobFinishingError(work)
@@ -986,18 +1052,44 @@ class JobRunner:
         logger.info("Load job %d started", context.generation)
         self._progress_at = time.monotonic()
         try:
-            await self._clean_up()  # what an earlier removal failed to
-            try:
-                yield context
-            finally:
-                self._set(replace(self._state, upload_bytes=context.upload_bytes))  # stored with the end or next stage
+            async with self._cancellable():
+                await self._clean_up()  # what an earlier removal failed to
+                try:
+                    yield context
+                finally:  # stored with the end or next stage
+                    self._set(replace(self._state, upload_bytes=context.upload_bytes))
         except BaseException as error:
             try:
                 await self._fail(error)
             finally:
                 self._settle()
             raise
-        self._task = asyncio.create_task(self._run(context), name=f"load job {context.generation}")
+        self._start_task(self._run(context), f"load job {context.generation}")
+
+    @asynccontextmanager
+    async def _cancellable(self) -> AsyncIterator[None]:
+        """Let an admin cancel the block (`cancel`), which runs in a request's task, not one of the runner's.
+
+        Raises:
+            JobCancelledError: They did, however the block then ended, but for a cancellation from outside.
+        """
+        self._uploading = asyncio.timeout(None)
+        try:
+            async with self._uploading:
+                yield
+        except Exception as error:
+            if self._cancelled is not None:
+                raise JobCancelledError(self._cancelled) from error
+            raise
+        finally:
+            self._uploading = None
+        if self._cancelled is not None:  # as the block ended
+            raise JobCancelledError(self._cancelled)
+
+    def _start_task(self, run: Coroutine[Any, Any, None], name: str) -> None:
+        """Run a job's stages in a task of their own; however it ends, even unstarted, the job is settled."""
+        self._task = asyncio.create_task(run, name=name)
+        self._task.add_done_callback(lambda _: self._settle())
 
     async def start(self, reasoner: Reasoner = Reasoner.NONE, stop_serving: bool = False) -> JobContext:
         """Start a job with nothing to upload, running all its other stages in the background.
@@ -1048,8 +1140,8 @@ class JobRunner:
             on_progress=self._report,
         )
         logger.warning("Load job %d's derived data isn't current; %s", context.generation, REBUILDING)
-        self._task = asyncio.create_task(
-            self._run(context, {JobStage.PRE_CACHING: function}), name=f"rebuild of load job {context.generation}"
+        self._start_task(
+            self._run(context, {JobStage.PRE_CACHING: function}), f"rebuild of load job {context.generation}"
         )
         return True
 
@@ -1080,7 +1172,6 @@ class JobRunner:
             self._task.cancel()
             with suppress(asyncio.CancelledError):
                 await self._task
-            self._settle()  # if the task was cancelled before it started, it recorded nothing
         if self._writes:
             await asyncio.wait(self._writes)  # not `gather`, which would cancel them if this is cancelled
 
@@ -1233,9 +1324,10 @@ class JobRunner:
         return retired
 
     async def _fail(self, error: BaseException) -> None:
-        if isinstance(error, asyncio.CancelledError):
-            reason = INTERRUPTED_BY_SHUTDOWN if self._closing else CANCELLED
-            logger.warning("Load job %d was %s in stage %s", self._state.generation, reason, self._state.stage)
+        if self._cancelled is not None or isinstance(error, asyncio.CancelledError):
+            reason = self._stop_reason(CANCELLED)
+            if isinstance(error, Exception) and not isinstance(error, JobCancelledError):
+                logger.warning("Load job %d failed as it was cancelled", self._state.generation, exc_info=error)
         else:
             reason = _reason(error)
             logger.error(
@@ -1248,6 +1340,14 @@ class JobRunner:
         # Shielded: a second cancellation, e.g. from an anyio cancel scope, mustn't stop the failure being stored.
         await asyncio.shield(self._record_end(self._state.failed(reason)))
 
+    def _stop_reason(self, default: str) -> str:
+        """Return why the running job was stopped, and log it: by an admin, else a shutdown, else as `default` says."""
+        reason = self._cancelled or (INTERRUPTED_BY_SHUTDOWN if self._closing else default)
+        logged = reason if self._cancelled is None else f"{CANCELLED_BY}{AN_ADMIN}"  # not their address
+        level = logging.ERROR if reason == STOPPED_UNRECORDED else logging.WARNING
+        logger.log(level, "Load job %d stopped in stage %s: %s", self._state.generation, self._state.stage, logged)
+        return reason
+
     def _record_end(self, state: JobState) -> asyncio.Task[None]:
         """Show the job's end at once, so the site stops serving "loading", and store it in a task of its own.
 
@@ -1255,7 +1355,7 @@ class JobRunner:
         may need it (`_can_clean_up`), then frees the runner and releases the job lock.
         """
         self._drop_progress()
-        self._work = Work.REMOVING_FAILED
+        self._work = Work.REMOVING_CANCELLED if state.cancelled else Work.REMOVING_FAILED
         self._set(state)
         task = asyncio.create_task(self._store_end(state))
         self._writes.add(task)
@@ -1292,14 +1392,12 @@ class JobRunner:
     def _unlock(self) -> None:
         self._lock.release()
         self._work = None
+        self._cancelled = None
 
     def _settle(self) -> None:
         """Fail a job that stopped while still recorded as running, so the site can't stay on "loading" for good."""
         if self._state.running:
-            logger.error(
-                "Load job %d stopped in stage %s without recording why", self._state.generation, self._state.stage
-            )
-            self._record_end(self._state.failed(INTERRUPTED_BY_SHUTDOWN if self._closing else STOPPED_UNRECORDED))
+            self._record_end(self._state.failed(self._stop_reason(STOPPED_UNRECORDED)))
 
     def _with_results(self, context: JobContext) -> JobState:
         """Return the state with what the stages have found so far: imports, triples, prefixes, declarations, hashes."""
@@ -1343,8 +1441,6 @@ class JobRunner:
         except Exception as error:  # noqa: BLE001  # any stage failure fails the job; _fail logs it
             await self._fail(error)
             return
-        finally:
-            self._settle()
         logger.info("Load job %d is ready", context.generation)
         try:
             if self._on_ready is not None:
