@@ -6,40 +6,41 @@
 |-------------------------------- | -------: | -------: | ---------: | --------: |
 | browl/\_\_init\_\_.py           |        6 |        0 |    100.00% |           |
 | browl/accounts.py               |      120 |        0 |    100.00% |           |
-| browl/admin.py                  |       87 |        0 |    100.00% |           |
+| browl/admin.py                  |      103 |        0 |    100.00% |           |
 | browl/annotation\_properties.py |       67 |        0 |    100.00% |           |
 | browl/annotations.py            |      160 |        2 |     98.75% |  208, 210 |
 | browl/api.py                    |      499 |        1 |     99.80% |       281 |
 | browl/api\_models.py            |      274 |        1 |     99.64% |       502 |
 | browl/api\_tokens.py            |      349 |        1 |     99.71% |       209 |
-| browl/app.py                    |      170 |        2 |     98.82% |   109-110 |
+| browl/app.py                    |      174 |        4 |     97.70% |111-112, 121-122 |
 | browl/auth.py                   |      264 |        2 |     99.24% |   116-117 |
 | browl/axioms.py                 |      328 |        2 |     99.39% |  639, 688 |
 | browl/caches.py                 |       80 |        0 |    100.00% |           |
-| browl/cli.py                    |      537 |        5 |     99.07% |239, 496, 544, 631, 879 |
+| browl/cli.py                    |      547 |        5 |     99.09% |239, 511, 559, 646, 894 |
 | browl/compressed.py             |       86 |        0 |    100.00% |           |
 | browl/database\_file.py         |       17 |        0 |    100.00% |           |
-| browl/derived.py                |      189 |        0 |    100.00% |           |
+| browl/derived.py                |      199 |        0 |    100.00% |           |
 | browl/documented.py             |       71 |        0 |    100.00% |           |
-| browl/download.py               |      543 |        0 |    100.00% |           |
+| browl/download.py               |      544 |        0 |    100.00% |           |
 | browl/durable.py                |       11 |        0 |    100.00% |           |
 | browl/emails.py                 |       17 |        0 |    100.00% |           |
 | browl/entity\_lists.py          |       84 |        0 |    100.00% |           |
 | browl/entity\_rdf.py            |      100 |        0 |    100.00% |           |
-| browl/enums.py                  |       85 |        0 |    100.00% |           |
+| browl/enums.py                  |       90 |        0 |    100.00% |           |
 | browl/frames.py                 |      160 |        0 |    100.00% |           |
 | browl/fuseki.py                 |      286 |        1 |     99.65% |       521 |
+| browl/generations.py            |       39 |        0 |    100.00% |           |
 | browl/hierarchy.py              |      151 |        0 |    100.00% |           |
 | browl/hierarchy\_column.py      |      182 |        2 |     98.90% |  200, 375 |
 | browl/home.py                   |       65 |        0 |    100.00% |           |
 | browl/imports.py                |      507 |        8 |     98.42% |247, 447, 455, 458, 780, 782-787, 801 |
 | browl/individuals.py            |       81 |        0 |    100.00% |           |
 | browl/job\_view.py              |       96 |        0 |    100.00% |           |
-| browl/jobs.py                   |      548 |        2 |     99.64% |  941, 951 |
+| browl/jobs.py                   |      645 |        4 |     99.38% |1113, 1287-1289 |
 | browl/jobtypes.py               |       11 |        0 |    100.00% |           |
 | browl/links.py                  |       32 |        0 |    100.00% |           |
 | browl/list\_index.py            |       29 |        0 |    100.00% |           |
-| browl/loading.py                |      190 |        6 |     96.84% |163, 316-317, 328-330 |
+| browl/loading.py                |      192 |        3 |     98.44% |164, 338-339 |
 | browl/logs.py                   |        4 |        0 |    100.00% |           |
 | browl/lookup.py                 |      316 |        0 |    100.00% |           |
 | browl/names.py                  |       91 |        0 |    100.00% |           |
@@ -51,7 +52,7 @@
 | browl/owlapi.py                 |       55 |        0 |    100.00% |           |
 | browl/page\_cache.py            |       57 |        0 |    100.00% |           |
 | browl/pager.py                  |       52 |        0 |    100.00% |           |
-| browl/pages.py                  |      325 |        2 |     99.38% |   279-280 |
+| browl/pages.py                  |      324 |        2 |     99.38% |   279-280 |
 | browl/prctl.py                  |       21 |        0 |    100.00% |           |
 | browl/precache/\_\_init\_\_.py  |        0 |        0 |    100.00% |           |
 | browl/precache/axiom\_counts.py |      104 |        2 |     98.08% |     78-79 |
@@ -67,7 +68,7 @@
 | browl/precache/names.py         |       63 |        0 |    100.00% |           |
 | browl/precache/owner\_map.py    |      283 |        2 |     99.29% |  151, 161 |
 | browl/precache/search.py        |        5 |        0 |    100.00% |           |
-| browl/precache/stage.py         |      209 |        0 |    100.00% |           |
+| browl/precache/stage.py         |      207 |        0 |    100.00% |           |
 | browl/precache/usage\_table.py  |      173 |        0 |    100.00% |           |
 | browl/precache/values.py        |      126 |        1 |     99.21% |       231 |
 | browl/prefixes.py               |       92 |        1 |     98.91% |        95 |
@@ -78,6 +79,7 @@
 | browl/rdf\_formats.py           |       42 |        0 |    100.00% |           |
 | browl/render.py                 |      300 |        9 |     97.00% |323, 357-358, 537, 553-555, 577-578 |
 | browl/render\_worker.py         |       87 |       18 |     79.31% |137-138, 148-149, 180-192, 196 |
+| browl/requests\_in\_progress.py |       39 |        0 |    100.00% |           |
 | browl/robot.py                  |      182 |        0 |    100.00% |           |
 | browl/routes.py                 |       11 |        0 |    100.00% |           |
 | browl/sandbox.py                |      145 |        3 |     97.93% |74-75, 150 |
@@ -90,14 +92,14 @@
 | browl/tasks.py                  |       38 |        0 |    100.00% |           |
 | browl/token\_labels.py          |       29 |        0 |    100.00% |           |
 | browl/trees.py                  |      473 |        1 |     99.79% |       604 |
-| browl/upload.py                 |      388 |        0 |    100.00% |           |
+| browl/upload.py                 |      403 |        0 |    100.00% |           |
 | browl/urls.py                   |       84 |        0 |    100.00% |           |
 | browl/usage\_axioms.py          |       61 |        0 |    100.00% |           |
 | browl/usage\_tab.py             |      333 |        0 |    100.00% |           |
-| browl/usage\_tables.py          |      310 |        2 |     99.35% |   171-172 |
-| browl/usages.py                 |      276 |        2 |     99.28% |  297, 397 |
+| browl/usage\_tables.py          |      315 |        2 |     99.37% |   171-172 |
+| browl/usages.py                 |      275 |        2 |     99.27% |  294, 394 |
 | browl/users\_page.py            |      139 |        0 |    100.00% |           |
-| **TOTAL**                       | **14840** |   **88** | **99.41%** |           |
+| **TOTAL**                       | **15079** |   **89** | **99.41%** |           |
 
 
 ## Setup coverage badge
