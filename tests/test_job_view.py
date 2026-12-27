@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from browl.admin import status_context
-from browl.enums import JobStage, Reasoner
+from browl.enums import JobStage, Reasoner, Work
 from browl.job_view import Activity, StepState, job_elapsed, job_steps, running_activity, usage_table_activity
 from browl.jobs import JobState
 from browl.pages import templates
@@ -112,11 +112,32 @@ def test_rebuild_times() -> None:
     assert job_elapsed(rebuilt, later) == "2 min 53 s"
 
 
-def status_page(state: JobState, tables: FakeTables | None = None) -> str:
+def status_page(state: JobState, tables: FakeTables | None = None, **options: Any) -> str:
     """Return the status fragment of a job state, with whitespace collapsed."""
-    context = status_context(state, tables)  # type: ignore[arg-type]  # a stand-in
+    context = status_context(state, tables, **options)  # type: ignore[arg-type]  # a stand-in
     url_for = lambda name: SimpleNamespace(path=f"/{name}")  # noqa: E731
     return " ".join(templates.get_template("admin/_job_status.html").render(**context, url_for=url_for).split())
+
+
+def test_no_usage_table_cancel_while_finishing() -> None:
+    """Check that the usage table's build has no Cancel while its load still holds up uploads, as its state changes."""
+    tables = FakeTables(Progress(triples=200, scanned=50))
+    assert 'id="cancel-usage-table"' in status_page(SERVED.job, tables)
+    page = status_page(SERVED.job, tables, finishing=Work.REMOVING_PREVIOUS)
+    assert "Building the usage table" in page and "cancel-usage-table" not in page
+
+
+@pytest.mark.parametrize(("reason", "ended"), [("cancelled by an admin", "it was cancelled"), ("boom", "the failure")])
+def test_upload_ended(reason: str, ended: str) -> None:
+    """Check how much of the file the status says was received, and that it gives the upload page the reason (P-36).
+
+    It does that only once another upload can start, which the page then offers.
+    """
+    state = JobState(1, JobStage.UPLOADING, NOW, NOW, JobStage.UPLOADING, reason, upload_name="o.ttl", upload_bytes=9)
+    state = replace(state, upload_syntax="Turtle")
+    assert f"received before {ended}." in status_page(state)
+    assert f'data-refused="{reason}"' in status_page(state, while_uploading=True)
+    assert "data-refused" not in status_page(state, finishing=Work.REMOVING_CANCELLED, while_uploading=True)
 
 
 STARTED = datetime(2026, 1, 1, tzinfo=UTC)

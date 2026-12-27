@@ -76,13 +76,13 @@ Load {{ job.generation }} · started {{ time_element(job.started_at, seconds=Tru
     <li>The property trees can't show usage counts beside the properties.</li>
   </ul>
   <p>Everything else works, including the Usage tabs of all other entities. If you cancel, this lasts until browl
-    restarts or another load ends, when the table is built again.</p>
+    restarts or a new ontology is loaded, when the table is built again.</p>
   {% endcall %}
 </div>
 {% endif %}
 {% if background_cancelled %}
-<p>The usage table's build was cancelled, so some usage lists and counts are missing until browl restarts or another
-  load ends.</p>
+<p>The usage table's build was cancelled, so some usage lists and counts are missing until browl restarts or a new
+  ontology is loaded.</p>
 {% endif %}
 {% if background_failed %}
 <p class="failure">The usage table's build failed, so the property trees have no usage counts, and the most used

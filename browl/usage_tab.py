@@ -142,7 +142,7 @@ class UsageTab(BaseModel):
             (`browl.usage_tables.UsageTables.remaining_s`); None if that isn't known.
         too_many: Whether the page's axioms are too large to show (`fetch_usage_fragments`).
         table_failed: Whether the entity has more usages than `MAX_STREAMED_USAGES` and the usage table's build
-            failed, so they can't be listed until it's built again; the page says they can't be shown.
+            failed or was cancelled, or it can't be read, so they can't be listed; the page says they can't be shown.
         annotations_left_out: Why the page's axioms are shown without their annotations, if they are
             (`UsageFragments`); else None.
         links: Each IRI the page mentions, by IRI (`browl.links.read_entity_links`).
@@ -279,13 +279,16 @@ async def read_usage_tab(
     if page > pages:
         raise PageNotFoundError(f"page {page} of {pages}")
 
-    def unshown(preparing: bool = False, too_many: bool = False, table_failed: bool = False) -> UsageTab:
+    def unshown(needs_table: bool = False, too_many: bool = False) -> UsageTab:
         """Return the page without its usages, which can't be shown; the page says why.
 
+        If they need the usage table, it's being prepared, unless it failed (`UsageTables.state`).
         Only a page too large to show is cached: the others failed, or change once the usage table is ready.
         """
         if not too_many:
             not_cached()
+        table_failed = needs_table and store.tables is not None and store.tables.state(store.generation) == "failed"
+        preparing = needs_table and not table_failed
         remaining = store.tables.remaining_s(store.generation) if preparing and store.tables is not None else None
         return UsageTab(
             count=count,
@@ -307,13 +310,12 @@ async def read_usage_tab(
         chunk, continued, sizes = table.usages, False, table.sizes
     else:
         if count > MAX_STREAMED_USAGES:
-            failed = store.tables is not None and store.tables.failed(store.generation)
-            return unshown(preparing=not failed, table_failed=failed)
+            return unshown(needs_table=True)
         try:
             usages = await read_usages(store, iri, MAX_STREAMED_USAGES)
         except TooManyUsagesError:  # more listed than counted, which the counts' rules don't allow
-            logger.warning("Preparing the usages of %s, which has more than its count of %d", logged_iri(iri), count)
-            return unshown(preparing=True)
+            logger.warning("Can't stream the usages of %s: more than its count of %d", logged_iri(iri), count)
+            return unshown(needs_table=True)
         except (SparqlError, RDFSyntaxError):
             logger.exception("Couldn't read the usages of %s", logged_iri(iri))
             return unshown()

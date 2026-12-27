@@ -718,10 +718,11 @@ def preparing(page: str) -> tuple[str, str | None] | None:
     return " ".join(text.split()), poll and poll.group(1)
 
 
-def test_preparing_polls(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("ended", ["failed", "cancelled"])
+def test_preparing_polls(client: TestClient, monkeypatch: pytest.MonkeyPatch, ended: str) -> None:
     """Check that "Preparing…" polls its own page's panel, and says how long the table's build has left if known.
 
-    If the build failed, it says the usages can't be shown, without polling.
+    If the build failed or was cancelled, it says the usages can't be shown, without polling, as the API does.
     """
     monkeypatch.setattr(browl.usage_tab, "MAX_STREAMED_USAGES", 4)
     monkeypatch.setattr(browl.usage_tab, "PAGE_USAGES", 3)
@@ -730,15 +731,16 @@ def test_preparing_polls(client: TestClient, monkeypatch: pytest.MonkeyPatch) ->
     assert preparing(panel(client, "Animal", page="2").text) == ("10 usages. Preparing…", poll)
     monkeypatch.setattr(tables, "remaining_s", lambda generation: 130.0)
     assert preparing(panel(client, "Animal").text) == ("10 usages. Preparing… Ready in about 3 minutes.", POLL)
-    monkeypatch.setattr(tables, "failed", lambda generation: True)
+    monkeypatch.setitem(tables._ended, client.app.state.jobs.state.ready_generation, ended)
     page = panel(client, "Animal").text
     assert preparing(page) is None
     assert MESSAGE in page
     for route in ("entity/usage", "entity/usage/subject"):
         api = client.get(f"/_browl/api/v1/{route}", params={"iri": f"{NS}Animal"})
+        assert "Retry-After" not in api.headers
         assert (api.status_code, api.json()) == (
             500,
-            {"detail": "The entity has too many usages to list without the usage table, whose build failed."},
+            {"detail": "The entity has too many usages to list without the usage table, which isn't available."},
         )
 
 

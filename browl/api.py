@@ -628,7 +628,7 @@ async def _usage_tab(
     if usage.table_failed:
         raise HTTPException(
             status.HTTP_500_INTERNAL_SERVER_ERROR,
-            "The entity has too many usages to list without the usage table, whose build failed.",
+            "The entity has too many usages to list without the usage table, which isn't available.",
         )
     if usage.groups is None or usage.count is None:
         raise _unreadable("usages")
@@ -652,7 +652,8 @@ async def entity_usage(
 
     A page holds `page_size` subjects, by name, those with no single subject as one, each with how many usages it has
     and the axioms of its first `PAGE_USAGES`; `more` says if it has others, which `entity/usage/subject` gives. An
-    entity with very many usages may wait for the usage table's build after a load: 503, with `Retry-After`.
+    entity with very many usages may wait for the usage table's build after a load: 503, with `Retry-After`. If there's
+    no table to wait for, they can't be listed: 500.
     """
     usage = await _usage_tab(request, iri, page, page_size, per_subject=PAGE_USAGES)
     assert usage.groups is not None and usage.count is not None and usage.subjects is not None  # read by subject

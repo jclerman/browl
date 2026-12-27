@@ -836,12 +836,15 @@ what the site will serve then.
 - **A rebuild:** its partial file is deleted, and the store stays. The site is "not available" until a restart, which
   tries again, unlike after a rebuild that a restart interrupted; or until a new upload is loaded.
 - **The usage table's build** ("Cancel usage table"; `UsageTables.cancel_build`): its partial files are deleted, and
-  pages go on as they did while it ran: the property trees have no usage counts, the Usage tabs of entities with over
-  20,000 usages (`MAX_STREAMED_USAGES`) say "Preparing…", and the API answers 503 for them. A help control beside the
-  button says so. Only a restart, or the next load, builds it again; that it was cancelled is kept in memory.
-- **The reason** is "cancelled by" and the admin's email address ("an admin" with `AUTH_DISABLED`). Only the admin pages
-  show it, and the log leaves the address out. By how the reason starts, the status shows the job as cancelled rather
-  than failed (`JobState.cancelled`), so the job's table needs no column for it.
+  pages act as after a build that failed: the property trees say that usage counts can't be shown just now, as do the
+  Usage tabs of entities with over 20,000 usages (`MAX_STREAMED_USAGES`), without polling, and the API answers 500 for
+  them. The admin status says it was cancelled. A help control beside the button says what it costs. Only a restart, or
+  a newly loaded ontology, builds it again; that it was cancelled is kept in memory.
+- **The reason** is "cancelled by" and the admin's email address ("an admin" with `AUTH_DISABLED`). Of the pages, only
+  the admin ones show it. By how the reason starts, the status shows the job as cancelled rather than failed
+  (`JobState.cancelled`), so the job's table needs no column for it.
+- **The log** names the admin once their cancel, of any kind, is accepted (`browl.admin.cancel`), as it does whoever
+  changes a user or an API token: the job's state keeps the reason only until the next job.
 - **An outdated page:** the form says what it was shown for: a load, rebuild or build, its generation, and whether the
   site would go on serving an ontology. If that has ended, or the ontology has been taken down since, nothing is
   cancelled, and the page says why.
@@ -1389,7 +1392,7 @@ by value. Fuseki can (`?s ?p <entity>`), so P-27 keeps two things instead ([S-7 
     generation (2.4, Replacing the served load). A build writes a temporary file, and a scratch file for the staged
     rows, and renames the table into place only once complete, so a restart during the build leaves only temporary
     files, which the next start's build replaces. A build that fails is logged, and tried again only at the next start
-      or load; meanwhile the largest entities' tabs say their usages can't be shown. A shutdown cancels it, once the load
+    or load; meanwhile the largest entities' tabs say their usages can't be shown. A shutdown cancels it, once the load
     job is, so none starts after.
   - **Workers:** a build takes a lock (`usages/build.lock`, an `flock` like the job lock), waiting for one another
     server worker holds, so two never write the same files; there's one worker (2.1).
@@ -2052,7 +2055,7 @@ Tabs (U-28; see [2.9](#29-page-layout)):
       rate so far gives its time left, and the writing after it takes about a quarter of the whole (`WRITE_SHARE`;
       0.23–0.27 measured). The count is of the triples the scan reads, with the same filter (`usage-scan-count.rq`; 4 s
       on NCBITaxon, alongside the ranking), so the rate isn't biased. A build in another worker, or none, gives no
-      estimate. If the build failed, the tab says its usages can't be shown, and doesn't poll.
+      estimate. If the build failed or was cancelled, the tab says its usages can't be shown, and doesn't poll.
   - **Not built:** walking `entity` in name order to fill a hub's first pages before the table is ready, and caching
     each hub's sorted list on first view. S-7 found the walk fast for the hubs too large to stream (7–75 ms for
     page 1 of the ranks and annotation properties), but slow for clustered ones: NCBITaxon's subclasses share name
@@ -3078,10 +3081,10 @@ too (P-38), and the JSON API's (P-33).
     any reason, or within a second, the page is as it would be without them, and they're never counted in Fuseki
     instead. While they're turned on, a note says "Usage counts are being prepared. Reload to see them.", directly under
     the "Bars" box, in the title's line, so it's in view wherever the page is scrolled when the chip is turned on, or
-    below the tree's box in the hierarchy column; or if the build or the read failed, "Usage counts can't be shown just
-    now." It's the chip's description too. The link is a reload, which keeps one's place, unlike a link to the same
-    address; nothing polls. Nodes added to such a tree once the counts are ready have theirs, but the stylesheet hides
-    them until the page is reloaded, so that rows with and without counts don't mix.
+    below the tree's box in the hierarchy column; or if the build or the read failed, or an admin cancelled the build,
+    "Usage counts can't be shown just now." It's the chip's description too. The link is a reload, which keeps one's
+    place, unlike a link to the same address; nothing polls. Nodes added to such a tree once the counts are ready have
+    theirs, but the stylesheet hides them until the page is reloaded, so that rows with and without counts don't mix.
   - **Failed reads:** a ready table that can't be read is recorded as failed (`UsageTables.set_unreadable`), and logged
     once. Pages still try to read it, and the first that can marks it ready again, so it needs no restart, e.g. after a
     passing disk error. A damaged file stays failed until the next load; a restart builds it again only if it can't be
@@ -3634,9 +3637,9 @@ page from the cache or renders and keeps it:
   `page_cache.not_cached`, which marks the page being rendered, through a context variable that its tasks and threads
   share. That's a panel whose query or render failed, timed out or found no worker
   free, axioms or usages shown without their annotations because those failed, a failed usage count, a Usage tab
-  preparing or whose table's build failed, a property's page whose usage counts took too long to read, or whose table's
-  state is no longer the key's, an individual whose types couldn't be read for its column, and a poll's page
-  past the last, or a hash-IRI page's Individuals page past the last, which show the first, as the key has the page
+  preparing or whose table's build failed or was cancelled, a property's page whose usage counts took too long to read,
+  or whose table's state is no longer the key's, an individual whose types couldn't be read for its column, and a poll's
+  page past the last, or a hash-IRI page's Individuals page past the last, which show the first, as the key has the page
   asked for. A page that's too large to show (`MAX_AXIOMS` and the like) is kept: it stays so until the next load.
 - **Search pages** aren't cached yet.
 - **Where it lives:** each app's own `LRUCache` (`browl.caches`), in `app.state.page_cache`: an `OrderedDict`, as no
@@ -4231,9 +4234,9 @@ Settled in P-33:
     capped range of `usage` per subject, or one range of `usage` where each subject has one usage (2.5); before it's
     built, the stream is grouped as the tab's is. The HTML tab still pages by usage. A heavily used entity's usages
     waiting for the usage table get 503 with `Retry-After` (the tab's poll interval); usages or an individual's types
-    that can't be read get 500, as do an entity's usages too many to stream when the usage table's build failed, saying
-    so. The annotations and axioms panels report theirs as the page does: no groups, with `too_many` or a reason
-    annotations were left out.
+    that can't be read get 500, as do an entity's usages too many to stream when the usage table's build failed or was
+    cancelled, saying that the table isn't available. The annotations and axioms panels report theirs as the page does:
+    no groups, with `too_many` or a reason annotations were left out.
   - One subject's usages have a route of their own, `entity/usage/subject` _(P-79)_, not a `subject` parameter on
     `entity/usage`, so what a page counts doesn't depend on a parameter: here `page_size` (`PAGE_USAGES` by default, at
     most 500) and `total` count the subject's usages, as the RDF states them. An axiom stated twice with blank nodes,

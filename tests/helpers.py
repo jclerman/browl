@@ -520,19 +520,6 @@ RACE_DELAY_S = stress.scaled(0.2)
 """How long `CancelInMove`'s move waits for its output's removal, which a cleanup that waits for the move never does."""
 
 
-LONG_STATEMENT = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n LIMIT 99999999) SELECT count(*) FROM n"
-"""A statement that runs for many seconds."""
-
-
-def run_signalling(connection: sqlite3.Connection, statement: str, running: threading.Event) -> None:
-    """Run a statement, setting an event once it starts; it leaves the build's progress handler, which may stop it."""
-    connection.set_trace_callback(lambda sql: running.set())
-    try:
-        connection.execute(statement).fetchone()
-    finally:
-        connection.set_trace_callback(None)
-
-
 def endless(entered: asyncio.Event | threading.Event | None = None) -> Callable[..., Coroutine[Any, Any, None]]:
     """Return a stand-in, for a stage or other work, that sets the event, if given, once it's called, and never ends."""
 

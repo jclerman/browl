@@ -19,7 +19,7 @@ from typing import IO, Any, Self
 
 import httpx2
 
-from browl.enums import JobStage, Reasoner, SiteState, Work
+from browl.enums import Cancellable, JobStage, Reasoner, SiteState, Work
 from browl.jobtypes import ImportResult, StageError
 from browl.settings import Settings
 from browl.tasks import to_thread_shielded, wait_to_end
@@ -51,7 +51,7 @@ CANCELLED = "cancelled"
 CANCELLED_BY = "cancelled by "
 """How the reason of a job an admin cancelled starts, followed by their email address, which only admins may see."""
 AN_ADMIN = "an admin"
-"""Who cancelled a job, where that isn't known, as with `AUTH_DISABLED`, or mustn't be told, as in the log."""
+"""Who cancelled a job, where that isn't known, as with `AUTH_DISABLED`."""
 REBUILD_INTERRUPTED_BY_RESTART = f"{REBUILDING}: {INTERRUPTED_BY_RESTART}"
 """A rebuild's reason when a restart found it running (`_recover`): it may have crashed the app, so isn't retried."""
 STOPPED_UNRECORDED = "internal error: the job stopped without recording why"
@@ -406,6 +406,11 @@ class JobState(LoadRecord):
     def is_rebuild(self) -> bool:
         """Whether the running job is a rebuild of the served load's derived data (`JobRunner.rebuild`)."""
         return self.running and self.generation == self.ready_generation
+
+    @property
+    def kind(self) -> Cancellable:
+        """What a cancel of the running job cancels: a load, or a rebuild."""
+        return Cancellable.REBUILD if self.is_rebuild else Cancellable.LOAD
 
     @property
     def cancelled(self) -> bool:
@@ -957,40 +962,44 @@ class JobRunner:
         """Whether an admin has cancelled the running job, which hasn't stopped yet; of this server worker's only."""
         return self._cancelled is not None and self._state.running
 
-    def cancel(self, generation: int, rebuild: bool, stays_available: bool, by: str | None) -> None:
+    def cancel(self, kind: Cancellable, generation: int, *, stays_available: bool, by: str) -> bool:
         """Cancel the running job, if it's the one the admin was asked about, and with the outcome they were told.
 
         It stops in its own time, as at a shutdown, but with a reason that names the admin; until it has, `cancelling`
         is true. From when this returns until "ready" is shown, the cancellation wins: the job can't become ready
-        (`_record`). A second cancel of the job changes nothing.
+        (`_record`).
 
         Args:
+            kind: Whether it's a load, or a rebuild, which has the served load's generation.
             generation: The job's generation.
-            rebuild: Whether it's a rebuild, which has the served load's generation.
             stays_available: Whether the admin was told that the site goes on serving an ontology.
-            by: The admin's email address; None if not known.
+            by: The admin's email address, or `AN_ADMIN`.
+
+        Returns:
+            Whether this cancelled it; if not, it was stopping already, and this changes nothing.
 
         Raises:
             NotCancelledError: The job has ended, or another runs; the site would no longer serve an ontology; or the
                 job runs in another server worker.
         """
-        state, what = self._state, "rebuild" if rebuild else "load"
-        if not state.running or (state.generation, state.is_rebuild) != (generation, rebuild):
-            raise NotCancelledError(f"The {what} had already ended, so nothing was cancelled.")
+        state = self._state
+        if not state.running or (state.kind, state.generation) != (kind, generation):
+            raise NotCancelledError(f"The {kind} had already ended, so nothing was cancelled.")
         if stays_available and state.site is not SiteState.AVAILABLE:
             raise NotCancelledError(
                 "The load wasn't cancelled: the current ontology has been taken down since you were asked, so the"
                 " site would have none to serve. To cancel it anyway, choose Cancel again."
             )
         if self._cancelled is not None or self._closing:
-            return  # it's stopping already
+            return False
         if self._uploading is None and (self._task is None or self._task.done()):
-            raise NotCancelledError(f"The {what} runs in another of browl's server processes, so it wasn't cancelled.")
-        self._cancelled = f"{CANCELLED_BY}{by or AN_ADMIN}"
+            raise NotCancelledError(f"The {kind} runs in another of browl's server processes, so it wasn't cancelled.")
+        self._cancelled = f"{CANCELLED_BY}{by}"
         if self._uploading is not None:
             self._uploading.reschedule(asyncio.get_running_loop().time())
         elif self._task is not None:
             self._task.cancel()
+        return True
 
     async def current(self) -> JobState:
         """Return the job state, reading the database at most every `STATE_TTL_S` (this runner's changes show at once).
@@ -1337,7 +1346,8 @@ class JobRunner:
 
     async def _fail(self, error: BaseException) -> None:
         if self._cancelled is not None or isinstance(error, asyncio.CancelledError):
-            reason = self._stop_reason(CANCELLED)
+            reason = self._stop_reason() or CANCELLED
+            self._log_stop(logging.WARNING, reason)
             if isinstance(error, Exception) and not isinstance(error, JobCancelledError):
                 logger.warning("Load job %d failed as it was cancelled", self._state.generation, exc_info=error)
         else:
@@ -1352,13 +1362,14 @@ class JobRunner:
         # Shielded: a second cancellation, e.g. from an anyio cancel scope, mustn't stop the failure being stored.
         await asyncio.shield(self._record_end(self._state.failed(reason)))
 
-    def _stop_reason(self, default: str) -> str:
-        """Return why the running job was stopped, and log it: by an admin, else a shutdown, else as `default` says."""
-        reason = self._cancelled or (INTERRUPTED_BY_SHUTDOWN if self._closing else default)
-        logged = reason if self._cancelled is None else f"{CANCELLED_BY}{AN_ADMIN}"  # not their address
-        level = logging.ERROR if reason == STOPPED_UNRECORDED else logging.WARNING
+    def _stop_reason(self) -> str | None:
+        """Return why the running job was stopped: by an admin, else a shutdown; None if by neither."""
+        return self._cancelled or (INTERRUPTED_BY_SHUTDOWN if self._closing else None)
+
+    def _log_stop(self, level: int, reason: str) -> None:
+        """Log that the running job stopped, and why; who cancelled it is logged as they do (`browl.admin.cancel`)."""
+        logged = reason if self._cancelled is None else CANCELLED
         logger.log(level, "Load job %d stopped in stage %s: %s", self._state.generation, self._state.stage, logged)
-        return reason
 
     def _record_end(self, state: JobState) -> asyncio.Task[None]:
         """Show the job's end at once, so the site stops serving "loading", and store it in a task of its own.
@@ -1409,7 +1420,9 @@ class JobRunner:
     def _settle(self) -> None:
         """Fail a job that stopped while still recorded as running, so the site can't stay on "loading" for good."""
         if self._state.running:
-            self._record_end(self._state.failed(self._stop_reason(STOPPED_UNRECORDED)))
+            reason = self._stop_reason()
+            self._log_stop(logging.ERROR if reason is None else logging.WARNING, reason or STOPPED_UNRECORDED)
+            self._record_end(self._state.failed(reason or STOPPED_UNRECORDED))
 
     def _with_results(self, context: JobContext) -> JobState:
         """Return the state with what the stages have found so far: imports, triples, prefixes, declarations, hashes."""

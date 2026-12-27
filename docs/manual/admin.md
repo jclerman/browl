@@ -144,8 +144,8 @@ status then shows who cancelled it and, below, the load that's still served.
 - **A rebuild** after an upgrade or a changed setting has **Cancel rebuild**. The site is then "not available" until the
   operator restarts browl, which tries again, or until a new upload is loaded.
 - **After a load**, **Cancel usage table** stops the work on the usage table; the **?** beside it says what that costs.
-  The site stays up, but until browl restarts or another load ends, the property trees have no usage counts, and the
-  most used entities' **Usage** tabs go on saying "Preparing…".
+  The site stays up, but until browl restarts or a new ontology is loaded, the property trees have no usage counts, and
+  the most used entities' **Usage** tabs say that the usages can't be shown just now.
 
 You can cancel while the file is still being sent, too: the browser stops sending it, and the file stays chosen in the
 form. If someone else cancels it, your page says who.

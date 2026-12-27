@@ -23,7 +23,15 @@ from browl.job_view import (
     usage_table_activity,
     usage_table_cancel_offer,
 )
-from browl.jobs import JobCancelledError, JobFinishingError, JobRunner, JobRunningError, JobState, NotCancelledError
+from browl.jobs import (
+    AN_ADMIN,
+    JobCancelledError,
+    JobFinishingError,
+    JobRunner,
+    JobRunningError,
+    JobState,
+    NotCancelledError,
+)
 from browl.pages import API_PATH, FORM_LIMITS, is_htmx, link_root, route_href, same_origin, templates
 from browl.routes import router_path
 from browl.swagger_ui import swagger_ui_html
@@ -188,22 +196,29 @@ async def cancel(
     """Cancel the running load or rebuild, or the usage table's build (A-10), as the status's Cancel form asks.
 
     Only what the form was shown for is cancelled, and only if the site still goes on serving an ontology, if the form
-    said so; else the status says why not. A job stops in its own time, which the status shows.
+    said so; else the status says why not. A job stops in its own time, which the status shows. The log says who
+    cancelled what.
 
     An htmx request gets the status fragment, and the reason if refused, for the page it's on; any other request is
     redirected to the status page, or gets it, as a 409, with the reason.
     """
+    state = request.app.state
+    jobs: JobRunner = state.jobs
+    tables: UsageTables = state.usage_tables
+    # Not whom an old session names, with authentication off
+    by: str = (None if state.settings.auth_disabled else request.state.user) or AN_ADMIN
     refused: str | None = None
-    jobs: JobRunner = request.app.state.jobs
     await jobs.current()  # another server worker's job, too
-    if kind is Cancellable.USAGE_TABLE:
-        if not await request.app.state.usage_tables.cancel_build(generation):
-            refused = "The build had already ended, so nothing was cancelled."
+    try:
+        if kind is Cancellable.USAGE_TABLE:
+            cancelled = await tables.cancel_build(generation)
+        else:
+            cancelled = jobs.cancel(kind, generation, stays_available=stays_available, by=by)
+    except NotCancelledError as error:
+        refused = str(error)
     else:
-        try:
-            jobs.cancel(generation, kind is Cancellable.REBUILD, stays_available, request.state.user)
-        except NotCancelledError as error:
-            refused = str(error)
+        if cancelled:
+            logger.info("%s cancelled: generation %d, by %s", kind.capitalize(), generation, by)
     htmx = is_htmx(request)
     if refused is None and not htmx:
         return RedirectResponse(route_href(request, "job_status"), status.HTTP_303_SEE_OTHER)

@@ -9,10 +9,11 @@ import sqlite3
 import threading
 import time
 from collections import defaultdict
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import asynccontextmanager, closing
 from pathlib import Path
+from typing import Any
 
 import httpx2
 import pytest
@@ -24,7 +25,7 @@ import browl.usage_tables
 import browl.usages
 from browl.enums import UsageSource, UsageTableSource
 from browl.fuseki import UNION_GRAPHS, FusekiClient, SparqlError
-from browl.jobs import JobLock, JobState
+from browl.jobs import JobLock, JobState, NotCancelledError
 from browl.pager import PageNotFoundError
 from browl.precache.core import DerivedWriter
 from browl.precache.keys import build_keys
@@ -55,7 +56,6 @@ from browl.usages import (
     read_usages,
 )
 from tests.helpers import (
-    LONG_STATEMENT,
     WAIT_S,
     EndlessStatement,
     LocalRenderer,
@@ -63,7 +63,6 @@ from tests.helpers import (
     loaded,
     make_settings,
     ontology_ntriples,
-    run_signalling,
     served_load,
     until,
 )
@@ -789,17 +788,15 @@ def test_kinds_cover_vocabulary() -> None:
 async def test_cancel_interrupts(tmp_path: Path) -> None:
     """Check that cancelling a build interrupts the statement it's running, so it ends at once, leaving no files."""
     derived_file(tmp_path, 1)
-    endless = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n"
-    running = threading.Event()
 
-    async def build() -> None:
+    async def build(statement: EndlessStatement) -> None:
         async with on_thread(build_file(tmp_path, 1, "k"), "test") as db:
-            await db.run(lambda connection: run_signalling(connection, endless, running))
+            await db.run(statement.run)
 
-    task = asyncio.create_task(build())
-    await until(running.is_set, "the statement to run")
-    task.cancel()
-    async with asyncio.timeout(5):
+    with EndlessStatement() as statement:
+        task = asyncio.create_task(build(statement))
+        await until(statement.running.is_set, "the statement to run")
+        task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
     assert list((tmp_path / "usages").iterdir()) == []
@@ -820,19 +817,18 @@ async def test_cancel_stops_later_statements(tmp_path: Path, monkeypatch: pytest
     def later(connection: sqlite3.Connection) -> None:
         working.set()
         interrupted.wait(WAIT_S)  # Python work, e.g. a sort, which the interrupt doesn't stop, until it's interrupted
-        connection.execute(LONG_STATEMENT).fetchone()
+        statement.run(connection)
 
     async def build() -> None:
         async with on_thread(build_file(tmp_path, 1, "k"), "test") as db:
             await db.run(later)
 
-    task = asyncio.create_task(build())
-    await until(working.is_set, "the Python work to start")
-    task.cancel()
-    cancelled = time.monotonic()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    assert time.monotonic() - cancelled < 2
+    with EndlessStatement() as statement:
+        task = asyncio.create_task(build())
+        await until(working.is_set, "the Python work to start")
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
     assert list((tmp_path / "usages").iterdir()) == []
 
 
@@ -1256,21 +1252,22 @@ async def test_cancel_waits_for_thread(tables: UsageTables, tmp_path: Path, monk
     assert not any(released_early)  # the lock is released only once the thread has ended
 
 
+def filling_with(statement: EndlessStatement) -> Callable[..., Coroutine[Any, Any, None]]:
+    """Return a stand-in for `fill_usage_table` that runs a statement."""
+
+    async def fill(sparql: object, dataset: str, graphs: object, db: DerivedWriter, progress: Progress) -> None:
+        await db.run(statement.run)
+
+    return fill
+
+
 async def test_cancel_interrupts_build(tables: UsageTables, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that cancelling a build interrupts its SQL statement, so the cancel returns at once."""
     derived_file(tmp_path, 1)
-
-    running = threading.Event()
-
-    async def long_sql(
-        sparql: object, dataset: str, graphs: tuple[IRI, ...], db: DerivedWriter, progress: Progress
-    ) -> None:
-        await db.run(lambda connection: run_signalling(connection, LONG_STATEMENT, running))
-
-    monkeypatch.setattr(browl.usage_tables, "fill_usage_table", long_sql)
-    await tables.start(1, ())
-    await until(running.is_set, "the statement to run")
-    async with asyncio.timeout(2):
+    with EndlessStatement() as statement:
+        monkeypatch.setattr(browl.usage_tables, "fill_usage_table", filling_with(statement))
+        await tables.start(1, ())
+        await until(statement.running.is_set, "the statement to run")
         await tables.cancel()
     assert list((tmp_path / "usages").iterdir()) == [tmp_path / "usages" / "build.lock"]
 
@@ -1328,27 +1325,22 @@ async def test_count_reads_no_rows(store: UsageStore, monkeypatch: pytest.Monkey
 
 
 async def test_cancel_build(tables: UsageTables, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that an admin's cancel ends a build, leaving no file, and pages as they were; a later start builds it."""
+    """Check that an admin's cancel ends a build, leaving no file, and that a later start builds it.
+
+    A second cancel changes nothing. The build hasn't failed, but to pages its table's state is the same.
+    """
     derived_file(tmp_path, 1)
-    running = threading.Event()
-
-    async def fill(sparql: object, dataset: str, graphs: object, db: DerivedWriter, progress: Progress) -> None:
-        await db.run(lambda connection: run_signalling(connection, LONG_STATEMENT, running))
-
-    monkeypatch.setattr(browl.usage_tables, "fill_usage_table", fill)
-    assert not await tables.cancel_build(1)  # none runs
-    await tables.start(1, ())
-    await until(running.is_set, "the build's statement")
-    assert not await tables.cancel_build(2)
-    assert tables.building(1)
-    async with asyncio.timeout(5):
-        assert await asyncio.gather(tables.cancel_build(1), tables.cancel_build(1)) == [True, True]
-    assert (tables.cancelled(1), tables.failed(1), tables.state(1), tables.progress(1)) == (
-        True,
-        False,
-        "preparing",
-        None,
-    )
+    with EndlessStatement() as statement:
+        monkeypatch.setattr(browl.usage_tables, "fill_usage_table", filling_with(statement))
+        with pytest.raises(NotCancelledError):  # none runs
+            await tables.cancel_build(1)
+        await tables.start(1, ())
+        await until(statement.running.is_set, "the build's statement")
+        with pytest.raises(NotCancelledError):
+            await tables.cancel_build(2)
+        assert tables.building(1)
+        assert await asyncio.gather(tables.cancel_build(1), tables.cancel_build(1)) == [True, False]
+    assert (tables.cancelled(1), tables.failed(1), tables.state(1), tables.progress(1)) == (True, False, "failed", None)
     assert [path.name for path in (tmp_path / "usages").iterdir()] == ["build.lock"]
 
     async def nothing(*args: object) -> None:
@@ -1358,6 +1350,31 @@ async def test_cancel_build(tables: UsageTables, tmp_path: Path, monkeypatch: py
     await tables.start(1, ())
     await tables.wait()
     assert (tables.cancelled(1), tables.state(1)) == (False, "ready")
+
+
+async def test_cancel_build_cancelled(tables: UsageTables, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a build counts as cancelled though the admin's request is itself cancelled as it waits for the end."""
+    derived_file(tmp_path, 1)
+    filling, ending, end = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def slow_end(*args: object) -> None:
+        filling.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            ending.set()
+            await end.wait()
+
+    monkeypatch.setattr(browl.usage_tables, "fill_usage_table", slow_end)
+    await tables.start(1, ())
+    await asyncio.wait_for(filling.wait(), WAIT_S)
+    request = asyncio.create_task(tables.cancel_build(1))
+    await asyncio.wait_for(ending.wait(), WAIT_S)
+    request.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await request
+    end.set()
+    assert tables.cancelled(1)
 
 
 async def test_cancel_build_in_place(tables: UsageTables, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1379,5 +1396,6 @@ async def test_cancel_build_in_place(tables: UsageTables, tmp_path: Path, monkey
     cancelling = asyncio.create_task(tables.cancel_build(1))
     await until(lambda: tables._build is None, "the cancel")
     release.set()
-    assert not await cancelling
+    with pytest.raises(NotCancelledError):
+        await cancelling
     assert (tables.cancelled(1), tables.state(1)) == (False, "ready")

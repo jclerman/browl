@@ -238,7 +238,7 @@ def job_cancel_offer(job: JobState) -> CancelOffer | None:
     """Return the offer to cancel the running job; None if none runs."""
     if not job.running or job.generation is None:
         return None
-    kind = Cancellable.REBUILD if job.is_rebuild else Cancellable.LOAD
+    kind = job.kind
     stays_available = job.site is SiteState.AVAILABLE
     if stays_available:
         outcome = "The site keeps serving the current ontology."
@@ -256,7 +256,7 @@ def usage_table_cancel_offer(generation: int) -> CancelOffer:
     """Return the offer to cancel the build of a generation's usage table, which is running."""
     question = (
         "Cancel building the usage table? The site keeps serving the ontology, but some usage lists and counts will be"
-        " missing until browl restarts or another load ends."
+        " missing until browl restarts or a new ontology is loaded."
     )
     return CancelOffer(Cancellable.USAGE_TABLE, generation, True, "Cancel usage table", question)
 

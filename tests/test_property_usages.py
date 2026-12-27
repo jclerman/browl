@@ -1,6 +1,5 @@
 """Tests for the property trees' usage counts (P-74, DESIGN.md §2.9 "Usage counts"): reading them, and their HTML."""
 
-import asyncio
 import logging
 import re
 import sqlite3
@@ -23,7 +22,16 @@ from browl.precache.core import DerivedWriter
 from browl.precache.usage_table import DERIVED
 from browl.property_usages import NodeUsages, PropertyUsages
 from browl.usage_tables import TableState, most_usages, table_path
-from tests.helpers import WAIT_S, TestClient, app_request, derived_stage, make_app, until_sync, write_usage_counts
+from tests.helpers import (
+    WAIT_S,
+    TestClient,
+    app_request,
+    derived_stage,
+    endless,
+    make_app,
+    until_sync,
+    write_usage_counts,
+)
 from tests.test_hierarchy_column import Column
 from tests.test_trees import SUB_CLASS, SUB_PROPERTY, ex, fetch, loaded
 
@@ -378,11 +386,7 @@ def drop_counts(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def hang(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Make every read of the table take forever."""
-
-    async def forever(*args: object) -> None:
-        await asyncio.Event().wait()
-
-    monkeypatch.setattr(client.app.state.usage_tables, "read", forever)
+    monkeypatch.setattr(client.app.state.usage_tables, "read", endless())
     monkeypatch.setattr(browl.property_usages, "READ_TIMEOUT_S", 0.01)
 
 
@@ -427,11 +431,7 @@ def test_preparing(client: TestClient) -> None:
 
 def test_build_not_awaited(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that pages are served while the table is built, without waiting for it."""
-
-    async def endless(*args: object) -> None:
-        await asyncio.Event().wait()
-
-    monkeypatch.setattr(browl.usage_tables, "fill_usage_table", endless)
+    monkeypatch.setattr(browl.usage_tables, "fill_usage_table", endless())
     tables, generation = client.app.state.usage_tables, client.app.state.jobs.state.ready_generation
     client.call(tables.start, generation, ())
     assert tables.building(generation)
@@ -439,9 +439,10 @@ def test_build_not_awaited(client: TestClient, monkeypatch: pytest.MonkeyPatch) 
     assert tables.building(generation)
 
 
-def test_build_failed(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that if the table's build failed, a note says the counts can't be shown, with no link."""
-    fail_build(client, monkeypatch)
+@pytest.mark.parametrize("how", ["failed", "cancelled"])
+def test_build_failed(client: TestClient, monkeypatch: pytest.MonkeyPatch, how: str) -> None:
+    """Check that if the table's build failed or was cancelled, a note says the counts can't be shown, with no link."""
+    {"failed": fail_build, "cancelled": cancel_build}[how](client, monkeypatch)
     expect_as_before(client, FAILED)
     assert "data-reload" not in client.get(OBJECTS).text
 
@@ -509,7 +510,15 @@ def fail_build(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     start(client)
 
 
-@pytest.mark.parametrize("break_", [break_ready, fail_build])
+def cancel_build(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Have an admin cancel the table's build."""
+    monkeypatch.setattr(browl.usage_tables, "fill_usage_table", endless())
+    tables, generation = client.app.state.usage_tables, client.app.state.jobs.state.ready_generation
+    client.call(tables.start, generation, ())
+    assert client.call(tables.cancel_build, generation)
+
+
+@pytest.mark.parametrize("break_", [break_ready, fail_build, cancel_build])
 def test_readable_again(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, break_: Callable[[TestClient, pytest.MonkeyPatch], None]
 ) -> None:
