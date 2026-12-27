@@ -533,7 +533,7 @@ class UsageTables:
                 start = time.perf_counter()
                 logger.info("Building the usage table of generation %d", generation)
                 manager = build_file(self.data_dir, generation, self.key)
-                async with on_thread(manager, "usage-table", interrupt=True) as db:
+                async with on_thread(manager, "usage-table") as db:
                     await fill_usage_table(self._sparql, dataset_name(generation), default_graphs, db, progress)
                 await self._set_ready(generation)
                 logger.info("Built the usage table of generation %d in %.0f s", generation, time.perf_counter() - start)

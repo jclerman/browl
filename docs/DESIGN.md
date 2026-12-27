@@ -808,6 +808,13 @@ DOID it matched HermiT's class hierarchy in about a quarter of the time and memo
 6 GB (v1.4.9 ran out of memory), and its output drops axiom annotations. In the same study HermiT, with either
 existential strategy, also ran out of memory on Uberon with a 5 GB heap.
 
+**Time limit on pre-caching** (P-36): the stage fails once it has taken `PRE_CACHING_TIMEOUT_S`, by default an hour
+(NCBITaxon takes 6.5 min), with the reason "time limit: pre-caching took longer than PRE_CACHING_TIMEOUT_S (3600 s)". A
+rebuild after a restart has the same limit, from when Fuseki has answered. The limit, like a cancel or a shutdown,
+interrupts the SQL statement running, and the last indexes are built where it can; it waits only for the build's end:
+`ANALYZE`, the sync to disk and the rename. The usage table's build has no limit: it holds nothing up, and an admin can
+cancel it.
+
 On failure the job records the stage and reason (A-6), everything it made is deleted, and the site goes on serving the
 ontology it served. It's "not available", until an upload succeeds, only if there was none, or the load had taken it
 down (Replacing the served load, above). Q14a had accepted downtime during every replace, and after a failed one; P-86
@@ -3859,6 +3866,7 @@ validated at startup (`browl/settings.py`). Lists and mappings are given as JSON
 | `PAGE_CACHE_MAX_MB` | `64` | The pages' bytes, bodies and headers, in MiB; about 100 MiB of memory; `0` for no byte limit; O-10 |
 | `REASONER_TIMEOUT_S`, `REASONER_MAX_HEAP` | `3600`, `8g` (S-2) | O-8; ELK needs 1 GB for Uberon and 16 GB for NCBITaxon, so set `16g` for ontologies of that size |
 | `CONVERSION_TIMEOUT_S`, `CONVERSION_MAX_HEAP` | `600`, `6g` (P-65) | `riot`'s limits when it converts a download to another RDF format, in the app's container (2.4, Downloads, Formats); enough for NCBITaxon but for JSON-LD |
+| `PRE_CACHING_TIMEOUT_S` | `3600` (P-36) | the pre-caching stage's time limit, a load's or a rebuild's (2.4, Time limit on pre-caching) |
 | `MATERIALIZE_PROPERTIES` | `[]` | object property IRIs, or CURIEs with ROBOT's default prefixes (e.g. `obo:BFO_0000050`), for which reasoning materializes `SubClassOf(C, P some D)` (2.4) |
 | `RENDER_WORKERS` | `3` (P-35) | how many render workers (2.1, Isolating page work) |
 | `RENDER_WAIT_S`, `RENDER_DEADLINE_S` | `1`, `3` (P-35) | the longest a panel waits for a free render worker, and then for its render |

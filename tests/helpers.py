@@ -519,6 +519,18 @@ GONE_S = 5.0
 RACE_DELAY_S = stress.scaled(0.2)
 """How long `CancelInMove`'s move waits for its output's removal, which a cleanup that waits for the move never does."""
 
+LONG_STATEMENT = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n LIMIT 99999999) SELECT count(*) FROM n"
+"""A statement that runs for many seconds."""
+
+
+def run_signalling(connection: sqlite3.Connection, statement: str, running: threading.Event) -> None:
+    """Run a statement, setting an event once it starts; it leaves the build's progress handler, which may stop it."""
+    connection.set_trace_callback(lambda sql: running.set())
+    try:
+        connection.execute(statement).fetchone()
+    finally:
+        connection.set_trace_callback(None)
+
 
 def cancel_from_thread(loop: asyncio.AbstractEventLoop, task: asyncio.Task[Any]) -> None:
     """Cancel a task from another thread, such as a patched function's it awaits; return once the cancel is requested.

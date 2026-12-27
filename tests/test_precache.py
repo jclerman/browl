@@ -49,7 +49,7 @@ from browl.precache.header import OntologyHeader, ontology_header
 from browl.precache.keys import build_keys
 from browl.precache.lists import lists
 from browl.precache.search import search
-from browl.precache.stage import HOOKS, build, pre_cache, pre_caching_stage, rebuild
+from browl.precache.stage import FINISHING, HOOKS, build, pre_cache, pre_caching_stage, rebuild
 from browl.precache.values import annotation_values
 from browl.rdf import IRI, RDFS
 from browl.requests_in_progress import RequestsInProgress
@@ -68,12 +68,14 @@ from tests.helpers import (
     HEADER,
     LABEL,
     LOADED_AT,
+    LONG_STATEMENT,
     ONTOLOGY,
     ONTOLOGY_RESULT,
     OWL,
     VERSION,
     VERSION_INFO,
     VERSION_IRI,
+    WAIT_S,
     TestClient,
     algebra_nodes,
     answer,
@@ -90,7 +92,9 @@ from tests.helpers import (
     named,
     new_dataset,
     query_name,
+    run_signalling,
     sent_query,
+    until,
     until_sync,
     values_of,
 )
@@ -319,6 +323,74 @@ async def test_stage_hook_query_fails(settings: Settings) -> None:
             await pre_caching_stage(job(settings, 5), http, hooks=[entities])
     assert derived_files(settings) == ["4.sqlite3"]
     assert is_current(settings, 4)
+
+
+@pytest.mark.parametrize("how", ["cancelled", "time limit"])
+async def test_stage_stopped_during_statement(settings: Settings, how: str) -> None:
+    """Check that a cancel, or the time limit, interrupts pre-caching's running statement, and leaves no file (P-36)."""
+    make_previous(settings, 1)
+    running = threading.Event()
+
+    @hook()
+    async def slow(context: PreCacheContext) -> None:
+        await context.db.run(lambda connection: run_signalling(connection, LONG_STATEMENT, running))
+
+    context = job(settings, 2)
+    if how == "time limit":
+        context.settings = make_settings({"PRE_CACHING_TIMEOUT_S": 1})
+    async with fuseki() as http, asyncio.timeout(WAIT_S):
+        task = asyncio.create_task(pre_caching_stage(context, http, hooks=[slow]))
+        await until(running.is_set, "the statement to run")
+        assert "2.sqlite3.tmp" in derived_files(settings)
+        if how == "cancelled":
+            task.cancel()
+            stopping = time.monotonic()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert time.monotonic() - stopping < 2
+        else:
+            reason = r"^time limit: pre-caching took longer than PRE_CACHING_TIMEOUT_S \(1 s\)$"
+            with pytest.raises(StageError, match=reason):
+                await task
+    assert derived_files(settings) == ["1.sqlite3"]
+
+
+async def test_stage_cancelled_during_last_indexes(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a cancel interrupts the last indexes too, those no hook creates, once the hooks have run (P-36)."""
+    monkeypatch.setattr(derived, "INDEXES", {"slow": (f"CREATE TABLE slow AS {LONG_STATEMENT}",)})
+    finishing = asyncio.Event()
+    context = job(settings, 2)
+    context.on_progress = lambda detail, fraction, iri: finishing.set() if detail == FINISHING else None
+    async with fuseki() as http, asyncio.timeout(WAIT_S):
+        task = asyncio.create_task(pre_caching_stage(context, http, hooks=[]))
+        await finishing.wait()
+        await asyncio.sleep(0.05)  # so the statement has most likely started; if not, it stops as it starts
+        task.cancel()
+        cancelled = time.monotonic()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert time.monotonic() - cancelled < 2
+    assert derived_files(settings) == []
+
+
+async def test_rebuild_time_limit_without_wait(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a rebuild's wait for Fuseki, which has a limit of its own, doesn't count in pre-caching's (P-36)."""
+    monkeypatch.setattr(browl.precache.stage, "FUSEKI_RETRY_S", (1.5, 1.5))
+    pings = 0
+
+    async def handle(request: httpx2.Request) -> httpx2.Response:
+        nonlocal pings
+        if request.url.path == "/$/ping":
+            pings += 1
+            return httpx2.Response(503 if pings == 1 else 200)
+        return httpx2.Response(200, headers={"Content-Type": TSV}, content=answer(sent_query(request)[0]))
+
+    context = job(settings, 2)
+    context.settings = make_settings({"PRE_CACHING_TIMEOUT_S": 1})
+    async with httpx2.AsyncClient(base_url="http://fuseki:3030", transport=httpx2.MockTransport(handle)) as http:
+        await rebuild(context, http, hooks=[])
+    assert pings == 2
+    assert derived_files(settings) == ["2.sqlite3"]
 
 
 @pytest.mark.parametrize(

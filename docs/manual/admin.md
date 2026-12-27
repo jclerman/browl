@@ -163,7 +163,7 @@ The common reasons:
 | Parse error | The file isn't valid in its syntax; the message quotes the parser. Check it with ROBOT or Protégé |
 | Inconsistent ontology | The reasoner found the ontology inconsistent. Fix it, or upload without a reasoner |
 | Unsatisfiable classes | The reasoner found classes that can have no members; the message lists them. Fix them, or upload without a reasoner |
-| Time limit | The reasoner ran past the operator's time limit. Try ELK, or ask the operator to raise `REASONER_TIMEOUT_S` |
+| Time limit | The stage ran past the operator's time limit. For reasoning, try ELK, or ask the operator to raise `REASONER_TIMEOUT_S`; for Pre-Cache, `PRE_CACHING_TIMEOUT_S` |
 | Memory limit, or killed | The reasoner ran out of memory. Try ELK, or ask the operator to raise `REASONER_MAX_HEAP` |
 | Stack overflow | The reasoner hit very deeply nested expressions. Try the other reasoner |
 | Disk space | The server's disk filled; ask the operator. If it failed in Store Triples or Pre-Cache, [stopping the current ontology](#stopping-the-current-ontology-during-a-load) during the load may make enough room |
