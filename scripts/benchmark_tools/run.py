@@ -58,7 +58,8 @@ class Stack:
     """The benchmark's Compose project: the packaged compose file and its defaults, built from the checkout."""
 
     def __init__(self, settings: Path, cpus: float) -> None:
-        """Write the app's settings to the file `settings`, and limit each container to `cpus` cores."""
+        """Write the app's settings to the file `settings`; `start` limits each container to `cpus` cores."""
+        self.cpus = cpus
         settings.write_text(f"BASE_URL={BASE}/\nAUTH_DISABLED=true\n")
         # In place of the checkout's .env, for the app and for the compose files' variables.
         self.command: list[str | Path] = [
@@ -71,19 +72,27 @@ class Stack:
             "-p",
             PROJECT,
         ]
-        for file in (ROOT / "browl/deploy/docker-compose.yml", ROOT / "docker/build.yml", HERE / "stack.yml"):
+        for file in (ROOT / "browl/deploy/docker-compose.yml", ROOT / "docker/build.yml"):
             self.command += ["-f", file]
         self.environment = {
             **os.environ,
             "BROWL_ENV_FILE": str(settings),
             "BROWL_PORT": ADDRESS,
-            "BENCHMARK_CPUS": str(cpus),
             "BROWL_VERSION": output(ROOT / "scripts/version.sh").strip(),
         }
 
     def compose(self, *arguments: str) -> None:
         """Run a Compose command on the project."""
         subprocess.run([*self.command, *arguments], check=True, env=self.environment)
+
+    def start(self) -> None:
+        """Start the project, and limit its containers' CPU use.
+
+        The limit is set on the containers, as only the packaged compose file may configure the sandbox
+        (tests/test_compose.py).
+        """
+        self.compose("up", "--detach", "--wait")
+        output("docker", "update", "--cpus", str(self.cpus), *map(container, report.CONTAINERS))
 
     def remove(self) -> None:
         """Remove the project's containers and volumes, and the sampler."""
@@ -136,11 +145,11 @@ def load(file: Path) -> dict[str, Any]:
         time.sleep(1)
 
 
-def measure(stack: Stack, file: Path, cpus: float) -> report.Result:
+def measure(stack: Stack, file: Path) -> report.Result:
     """Return the results of one run, on new containers and empty volumes."""
     stack.remove()
     try:
-        stack.compose("up", "--detach", "--wait")
+        stack.start()
         start_sampler()
         job = load(file)
         time.sleep(SETTLE_S)
@@ -151,7 +160,7 @@ def measure(stack: Stack, file: Path, cpus: float) -> report.Result:
         return {
             "file": file.name,
             "browl": stack.environment["BROWL_VERSION"],
-            "cpus": cpus,
+            "cpus": stack.cpus,
             "triples": job["triples"],
             "started_at": datetime.fromisoformat(job["started_at"]).timestamp(),
             "finished_at": datetime.fromisoformat(job["finished_at"]).timestamp(),
@@ -183,7 +192,7 @@ def main() -> None:
         stack.compose("build")
         for number in range(1, arguments.runs + 1):
             path = arguments.out / f"{label}-{number}.json"
-            path.write_text(json.dumps(measure(stack, file, arguments.cpus)) + "\n")
+            path.write_text(json.dumps(measure(stack, file)) + "\n")
             paths.append(path)
     report.main(paths)
     print("\nSaved:", *paths, sep="\n")
