@@ -75,10 +75,10 @@ For people browsing the ontology (no account needed):
   and children.
 - **Individuals**: a list of every named individual, with its types, and on each class a tab of its direct
   individuals.
-- **Search**: suggestions from names, IDs and synonyms, matching the start of any word and ignoring case and accents. A
-  suggestion found through a synonym shows the synonym and the entity's name. An Advanced search page lists every
-  result, with filters by entity type, annotation property and deprecation, optionally including the values of
-  sub-properties.
+- **Autocomplete search**: suggestions as you type, from names, IDs and synonyms, matching the start of any word and
+  ignoring case and accents. A suggestion found through a synonym shows the synonym and the entity's name. An Advanced
+  search page lists every result, with filters by entity type, annotation property and deprecation, optionally including
+  the values of sub-properties.
 - **The home page**: the ontology's IRI, version, annotations, imports, prefixes, entity and axiom counts, and the
   reasoner applied.
 - **Downloads**: the ontology as served and as uploaded, with SHA-256 checksums, in four RDF formats, and each entity's
