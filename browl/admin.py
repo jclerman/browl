@@ -50,12 +50,11 @@ async def job_status(request: Request) -> Response:
     A client that accepts JSON and not HTML, such as the `browl` command, gets the state as JSON (`status_json`).
     """
     htmx = is_htmx(request)
-    jobs = request.app.state.jobs
-    job = await jobs.current()
+    job = await request.app.state.jobs.current()
     headers = {"Cache-Control": "no-store"}
     if wants_json(request):
         return JSONResponse(status_json(job), headers=headers)
-    context = status_context(job, getattr(request.app.state, "usage_tables", None), jobs.finishing)
+    context = _status_context(request, job)
     if htmx and not context["uploads_wait"] and BACKGROUND_POLL not in request.query_params:
         headers["HX-Redirect"] = _polling_page(request)
     return templates.TemplateResponse(
@@ -115,6 +114,12 @@ def status_context(job: JobState, tables: UsageTables | None = None, finishing: 
     }
 
 
+def _status_context(request: Request, job: JobState) -> dict[str, Any]:
+    """Return `status_context` for the app that got the request."""
+    state = request.app.state
+    return status_context(job, getattr(state, "usage_tables", None), state.jobs.finishing)
+
+
 def _polling_page(request: Request) -> str:
     """Return the path of the admin page an htmx poll came from (`HX-Current-URL`), or else the status page's.
 
@@ -133,13 +138,12 @@ REASONER_LABELS = {Reasoner.NONE: "None", Reasoner.ELK: "ELK", Reasoner.HERMIT: 
 async def _upload_page(
     request: Request, error: str | None = None, status_code: int = status.HTTP_200_OK
 ) -> HTMLResponse:
-    jobs = request.app.state.jobs
-    job = await jobs.current()
+    job = await request.app.state.jobs.current()
     return templates.TemplateResponse(
         request,
         "admin/upload.html",
         {
-            **status_context(job, getattr(request.app.state, "usage_tables", None), jobs.finishing),
+            **_status_context(request, job),
             "reasoners": list(REASONER_LABELS.items()),
             "accept": ",".join([*sorted(FORMATS), GZIP_SUFFIX]),  # browsers match only a file's last suffix
             "error": error,

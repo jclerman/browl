@@ -17,7 +17,7 @@ from starlette.types import Receive, Scope, Send
 
 import browl.app
 import browl.generations
-from browl.enums import EntityType, JobStage, Reasoner, SiteState
+from browl.enums import EntityType, JobStage, SiteState
 from browl.generations import OTHER_WORKERS_S
 from browl.jobs import (
     INTERRUPTED_BY_RESTART,
@@ -34,7 +34,6 @@ from browl.jobtypes import ImportResult, StageError
 from browl.loading import dataset_name
 from browl.outbox import OUTBOX_DIR
 from browl.requests_in_progress import RequestsInProgress, TrackRequests
-from browl.settings import Settings
 from browl.usage_tables import UsageTables, table_path
 from tests.helpers import (
     WAIT_S,
@@ -42,7 +41,6 @@ from tests.helpers import (
     derived_stage,
     empty_fuseki,
     make_app,
-    make_settings,
     served_load,
     until,
     until_sync,
@@ -385,7 +383,9 @@ def test_restart_during_load(data_dir: Path, disk: DiskFuseki, stage: JobStage, 
     running = JobState(2, stage, STARTED, last_generation=2, served=None if taken_down else before.served)
     store.write(dataclasses.replace(running, stop_serving=taken_down))
     make_files(data_dir, disk, 2)
+    (data_dir / "uploads" / OUTBOX_DIR / "partial.ttl").write_text("left")
     with TestClient(loading_app(disk)) as client:
+        assert list((data_dir / "uploads" / OUTBOX_DIR).iterdir()) == []
         state = client.app.state.jobs.state
         assert (state.failed_stage, state.reason) == (stage, INTERRUPTED_BY_RESTART)
         assert state == store.read()
@@ -751,13 +751,13 @@ async def test_request_ends_as_body_starts() -> None:
 
     async def slow_download(scope: Scope, receive: Receive, send: Send) -> None:
         await send({"type": "http.response.start", "status": 200, "headers": []})
-        assert len(requests._answered) == 1
+        assert len(requests._in_progress) == 1
         await send({"type": "http.response.body", "body": b"a", "more_body": True})
         await more.wait()
         await send({"type": "http.response.body", "body": b"b", "more_body": False})
 
     async def broken(scope: Scope, receive: Receive, send: Send) -> None:
-        assert len(requests._answered) == 1
+        assert len(requests._in_progress) == 1
         raise ValueError("boom")
 
     app = FastAPI()
@@ -772,15 +772,15 @@ async def test_request_ends_as_body_starts() -> None:
 
     download = asyncio.create_task(TrackRequests(slow_download)(scope, receive, send))
     await until(lambda: len(sent) == 2, "the first piece")
-    assert not requests._answered
+    assert not requests._in_progress
     more.set()
     await download
     with pytest.raises(ValueError, match="boom"):
         await TrackRequests(broken)(scope, receive, send)
-    assert not requests._answered
+    assert not requests._in_progress
 
 
-def test_removes_nothing_kept(data_dir: Path, disk: DiskFuseki) -> None:
+def test_kept_generations() -> None:
     """Check which generations each job state keeps, so that none served or running is ever deleted."""
     running = JobState(3, JobStage.LOADING, STARTED, served=served_load(1))
     assert running.kept_generations == {1, 3}
@@ -789,4 +789,3 @@ def test_removes_nothing_kept(data_dir: Path, disk: DiskFuseki) -> None:
     assert dataclasses.replace(running, served=None).kept_generations == {3}
     assert running.rebuilding(STARTED).kept_generations == {1}
     assert running.rebuilding(STARTED).failed("boom").kept_generations == {1}
-    assert make_settings() is not None and Settings is not None and Reasoner.NONE

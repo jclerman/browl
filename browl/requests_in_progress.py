@@ -17,28 +17,28 @@ class RequestsInProgress:
 
     def __init__(self) -> None:
         """Hold none yet."""
-        self._answered: set[asyncio.Event] = set()  # one for each request, set once it's answered
+        self._in_progress: set[asyncio.Event] = set()  # one for each request, set once it's answered
 
     def begin(self) -> asyncio.Event:
         """Add a request, returning what to give `end`."""
         answered = asyncio.Event()
-        self._answered.add(answered)
+        self._in_progress.add(answered)
         return answered
 
     def end(self, answered: asyncio.Event) -> None:
         """Take a request out, if it's still here."""
-        self._answered.discard(answered)
+        self._in_progress.discard(answered)
         answered.set()
 
     async def wait(self, limit_s: float) -> None:
         """Wait for the requests in progress now, but not for later ones, for at most `limit_s`."""
-        waiting = set(self._answered)
+        waiting = set(self._in_progress)
         try:
             async with asyncio.timeout(limit_s):
                 for answered in waiting:
                     await answered.wait()
         except TimeoutError:
-            left = len(waiting & self._answered)
+            left = len(waiting & self._in_progress)
             logger.warning("%d requests are still in progress after %g s, so they may fail", left, limit_s)
 
 

@@ -8,8 +8,9 @@ It's always run after the state is recorded, so if it's interrupted, the next ru
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from functools import partial
 
 import httpx2
 
@@ -69,21 +70,14 @@ class Generations:
         self.reader.drop(keep)
         await self.tables.drop(keep)  # its build reads the store and the derived database
         data_dir = self.settings.data_dir
-
-        async def stores(keep: Collection[int]) -> None:
-            await remove_other_stores(self.settings, FusekiAdmin(self.http), keep)
-
-        def in_thread(remove: Callable[[], None]) -> Callable[[], Awaitable[None]]:
-            return lambda: asyncio.to_thread(remove)
-
         removals: dict[str, Callable[[], Awaitable[None]]] = {
-            "stores": lambda: stores(keep),
-            "derived databases": in_thread(lambda: derived.remove_others(data_dir, keep)),
-            "usage tables": in_thread(lambda: usage_tables.remove_others(data_dir, keep)),
-            "uploads": in_thread(lambda: remove_other_uploads(data_dir, keep)),
+            "stores": partial(remove_other_stores, self.settings, FusekiAdmin(self.http), keep),
+            "derived databases": partial(asyncio.to_thread, derived.remove_others, data_dir, keep),
+            "usage tables": partial(asyncio.to_thread, usage_tables.remove_others, data_dir, keep),
+            "uploads": partial(asyncio.to_thread, remove_other_uploads, data_dir, keep),
         }
         if not state.running:
-            removals["tools' outputs"] = in_thread(lambda: clear_outbox(data_dir))
+            removals["tools' outputs"] = partial(asyncio.to_thread, clear_outbox, data_dir)
         for what, remove in removals.items():
             try:
                 await remove()

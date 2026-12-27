@@ -21,7 +21,6 @@ import httpx2
 
 from browl.enums import JobStage, Reasoner, SiteState, Work
 from browl.jobtypes import ImportResult, StageError
-from browl.outbox import clear_outbox
 from browl.settings import Settings
 from browl.tasks import to_thread_shielded, wait_to_end
 from browl.token_labels import number_repeated
@@ -1414,9 +1413,9 @@ def _recover(store: JobStore, lock: JobLock, data_dir: Path, kept_hashes: KeptHa
     """Return the stored job state, failing a job recorded as running unless another process holds the job lock.
 
     The stage it was interrupted in gets no time: it ended at some unknown point before the restart, which would
-    count the app's downtime. The tools' outbox is cleared of what the job left, so the next upload's space check
-    doesn't count it. A served load that lacks a hash of a file it kept, as one stored by browl 0.2.1 or earlier, gets
-    it from `kept_hashes`, if given, so downloads have it (`_record_hashes`).
+    count the app's downtime. What the job left is deleted next (`JobRunner.open`). A served load that lacks a hash
+    of a file it kept, as one stored by browl 0.2.1 or earlier, gets it from `kept_hashes`, if given, so downloads have
+    it (`_record_hashes`).
     """
     if not lock.acquire():
         return store.read()  # another server worker is running the job, or recovering it
@@ -1425,7 +1424,6 @@ def _recover(store: JobStore, lock: JobLock, data_dir: Path, kept_hashes: KeptHa
         if state.running:
             logger.warning("Load job %d was interrupted by a restart in stage %s", state.generation, state.stage)
             state = state.failed(INTERRUPTED_BY_RESTART)
-            clear_outbox(data_dir)
             seconds = {stage: time for stage, time in state.stage_seconds.items() if stage != state.stage}
             state = replace(state, stage_seconds=seconds)
             store.write(state)
