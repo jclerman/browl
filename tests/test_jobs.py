@@ -47,11 +47,15 @@ from browl.jobs import (
 from browl.jobtypes import ImportResult, StageError
 from browl.outbox import outbox_dir
 from browl.progress_text import format_duration
-from tests.helpers import make_settings, served_load, state_at_version, until
+from tests import stress
+from tests.helpers import WAIT_S, make_settings, served_load, state_at_version, until, with_served
 
 pytestmark = pytest.mark.anyio
 
 STARTED = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+
+NOT_YET_S = stress.scaled(0.1)
+"""How long a held write waits for another that mustn't overtake it."""
 
 
 async def open_runner(data_dir: Path, stages: Mapping[JobStage, StageFunction] | None = None) -> JobRunner:
@@ -863,6 +867,132 @@ async def test_close_cancels_job(data_dir: Path) -> None:
     assert (state.failed_stage, state.reason) == (JobStage.PRE_CACHING, INTERRUPTED_BY_SHUTDOWN)
 
 
+def hold_write(
+    runner: JobRunner, monkeypatch: pytest.MonkeyPatch, stage: JobStage, fail_end: bool = False
+) -> tuple[threading.Event, threading.Event]:
+    """Hold the write that a job has reached a stage until told, then to see whether the job's failure overtakes it.
+
+    Returns:
+        An event set once the write is held, and the one that lets it go on. With `fail_end`, the failure's write fails.
+    """
+    held, go_on, failure_written = threading.Event(), threading.Event(), threading.Event()
+    write = runner._store.write
+
+    def holding(state: JobState) -> None:
+        if state.failed_stage is not None:
+            if fail_end:
+                raise sqlite3.OperationalError("disk I/O error")
+            write(state)
+            failure_written.set()
+            return
+        if state.stage is stage:
+            held.set()
+            go_on.wait(WAIT_S)
+            failure_written.wait(NOT_YET_S)
+        write(state)
+
+    monkeypatch.setattr(runner._store, "write", holding)
+    return held, go_on
+
+
+async def close_while_held(runner: JobRunner, held: threading.Event, go_on: threading.Event) -> None:
+    """Close the runner, which cancels its job, while a write is held (`hold_write`)."""
+    assert await asyncio.to_thread(held.wait, WAIT_S)
+    closing = asyncio.create_task(runner.close())
+    await asyncio.sleep(0)  # so it has cancelled the job
+    go_on.set()
+    await closing
+
+
+async def open_recording(kept: list[frozenset[int]]) -> JobRunner:
+    """Open a runner that lists the generations each of its removals keeps, instead of deleting the others."""
+
+    async def remove(state: JobState, retired: bool) -> None:
+        kept.append(state.kept_generations)
+
+    return await JobRunner.open(make_settings(), remove_unserved=remove)
+
+
+@pytest.mark.parametrize(
+    ("stage", "failed_stage"),
+    [(JobStage.READY, JobStage.PRE_CACHING), (JobStage.LOADING, JobStage.REASONING)],
+    ids=["ready", "taken down"],
+)
+async def test_cancelled_while_storing(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, stage: JobStage, failed_stage: JobStage
+) -> None:
+    """Check that a job cancelled while a change of what's served is stored fails, and changes nothing of it.
+
+    The database, the runner, its removal and the next start agree on what's served: the load from before.
+    """
+    kept: list[frozenset[int]] = []
+    runner = await open_recording(kept)
+    await run_job(runner)
+    held, go_on = hold_write(runner, monkeypatch, stage)
+    await runner.start(stop_serving=stage is JobStage.LOADING)
+    await close_while_held(runner, held, go_on)
+    state = runner.state
+    assert (state.failed_stage, state.reason) == (failed_stage, INTERRUPTED_BY_SHUTDOWN)
+    assert state.ready_generation == 1
+    assert JobStore(data_dir / STATE_DB).read() == state
+    assert kept[-1] == {1}
+    assert (await open_recording(kept)).state == state
+    assert kept[-1] == {1}
+
+
+async def test_cancelled_ready_end_not_stored(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that nothing is deleted if "ready" was stored but not the cancellation after it: the new load is served."""
+    kept: list[frozenset[int]] = []
+    runner = await open_recording(kept)
+    await run_job(runner)
+    held, go_on = hold_write(runner, monkeypatch, JobStage.READY, fail_end=True)
+    await runner.start()
+    assert await asyncio.to_thread(held.wait, WAIT_S)
+    kept.clear()
+    await close_while_held(runner, held, go_on)
+    assert runner.state.ready_generation == 1
+    assert kept == []
+    monkeypatch.setattr(browl.jobs, "STATE_TTL_S", 0)
+    assert (await runner.current()).ready_generation == 2
+    assert (await open_recording(kept)).state.ready_generation == 2
+    assert kept == [{2}]
+
+
+async def test_close_cancelled(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that cancelling a runner's closing doesn't stop its job's end being stored, or what follows it."""
+    kept: list[frozenset[int]] = []
+    runner = await open_recording(kept)
+    entered = asyncio.Event()
+
+    async def forever(context: JobContext) -> None:
+        entered.set()
+        await asyncio.Event().wait()
+
+    runner.register(JobStage.IMPORTS, forever)
+    await runner.start()
+    async with asyncio.timeout(WAIT_S):
+        await entered.wait()
+    held, go_on = threading.Event(), threading.Event()
+    write = runner._store.write
+
+    def holding(state: JobState) -> None:
+        held.set()
+        go_on.wait(WAIT_S)
+        write(state)
+
+    monkeypatch.setattr(runner._store, "write", holding)
+    kept.clear()
+    closing = asyncio.create_task(runner.close())
+    assert await asyncio.to_thread(held.wait, WAIT_S)
+    while not closing.done():  # the first cancel ends its wait for the job, the next its wait for the write
+        closing.cancel()
+        await asyncio.sleep(0)
+    go_on.set()
+    await until(lambda: runner._work is None, "the job lock to be released")
+    assert kept == [frozenset()]
+    assert JobStore(data_dir / STATE_DB).read() == runner.state
+
+
 async def test_wait_cancelled(data_dir: Path) -> None:
     """Check that cancelling a caller waiting for a job doesn't cancel the job."""
     entered, release = asyncio.Event(), asyncio.Event()
@@ -1442,6 +1572,29 @@ async def test_rebuild_claim_cancelled(data_dir: Path, monkeypatch: pytest.Monke
     assert (await run_job(await open_runner(data_dir))).ready_generation == 4
 
 
+async def test_rebuild_claim_cancelled_usable(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a claim cancelled while it records the served load usable, with no rebuild to run, fails nothing."""
+    JobStore(data_dir / STATE_DB).write(with_served(READY, usable=False))
+    runner = await open_runner(data_dir)
+    entered, release = threading.Event(), threading.Event()
+
+    def current(generation: int) -> bool:
+        entered.set()
+        return release.wait(WAIT_S)
+
+    task = asyncio.create_task(runner.rebuild(lambda context: asyncio.sleep(0), current))
+    assert await asyncio.to_thread(entered.wait, WAIT_S)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    release.set()
+    await until(lambda: runner._work is None, "the runner to be idle")
+    state = runner.state
+    assert (state.failed_stage, state.reason, state.site) == (None, None, SiteState.AVAILABLE)
+    assert JobStore(data_dir / STATE_DB).read() == state
+    assert (await run_job(runner)).ready_generation == 4  # the lock was released
+
+
 async def test_restart_fails_running_rebuild(data_dir: Path) -> None:
     """Check that a rebuild left running by a previous process is recorded as a rebuild interrupted by a restart."""
     JobStore(data_dir / STATE_DB).write(READY.rebuilding(STARTED))
@@ -1720,6 +1873,35 @@ async def test_stage_change_waits_for_progress_write(data_dir: Path, monkeypatch
     await run_job(runner)
     assert stored[:3] == [(JobStage.IMPORTS, None), (JobStage.IMPORTS, "reading"), (JobStage.REASONING, None)]
     assert JobStore(data_dir / STATE_DB).read().stage == JobStage.READY
+
+
+async def test_late_report_not_recorded(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a report made while "ready" is being stored is dropped, as its write could undo that one."""
+    monkeypatch.setattr(browl.jobs, "PROGRESS_S", 0)
+    contexts: list[JobContext] = []
+
+    async def keep(context: JobContext) -> None:
+        contexts.append(context)
+
+    runner = await open_runner(data_dir, {JobStage.PRE_CACHING: keep})
+    loop, reported = asyncio.get_running_loop(), threading.Event()
+    late: list[JobState] = []
+    write = runner._store.write
+
+    def reporting(state: JobState) -> None:
+        if state.detail is not None:
+            late.append(state)
+            reported.set()
+        elif state.stage is JobStage.READY:
+            loop.call_soon_threadsafe(contexts[0].report, "late")
+            reported.wait(NOT_YET_S)
+        write(state)
+
+    monkeypatch.setattr(runner._store, "write", reporting)
+    state = await run_job(runner)
+    assert late == []
+    assert JobStore(data_dir / STATE_DB).read() == state
+    assert state.ready_generation == 1
 
 
 async def test_progress_writes_dont_queue(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:

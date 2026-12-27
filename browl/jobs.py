@@ -24,7 +24,7 @@ from browl.enums import JobStage, Reasoner, SiteState
 from browl.jobtypes import ImportResult, StageError
 from browl.outbox import clear_outbox
 from browl.settings import Settings
-from browl.tasks import wait_to_end
+from browl.tasks import to_thread_shielded, wait_to_end
 from browl.token_labels import number_repeated
 
 logger = logging.getLogger(__name__)
@@ -868,6 +868,7 @@ class JobRunner:
         self._progress_at = 0.0  # when progress was last recorded
         self._progress: tuple[str, float | None, str | None] | None = None  # reported, not yet recorded
         self._progress_flush: asyncio.TimerHandle | None = None  # when it will be
+        self._recording = False  # whether a stage or "ready" is being stored, so the last stage's reports are too late
         self._refreshing = asyncio.Lock()
         self._changes = 0
         self._state = state
@@ -1093,7 +1094,8 @@ class JobRunner:
             with suppress(asyncio.CancelledError):
                 await self._task
             self._settle()  # if the task was cancelled before it started, it recorded nothing
-        await asyncio.gather(*self._writes)
+        if self._writes:
+            await asyncio.wait(self._writes)  # not `gather`, which would cancel them if this is cancelled
 
     async def record_upload_progress(self, context: JobContext) -> None:
         """Record the running upload's size so far, if it has grown and `PROGRESS_S` has passed since last time.
@@ -1110,7 +1112,7 @@ class JobRunner:
 
     def _report(self, detail: str, fraction: float | None, iri: str | None) -> None:
         """Keep the running stage's progress, to record once `PROGRESS_S` has passed since the last record."""
-        if not self._state.running:
+        if self._recording or not self._state.running:
             return
         self._progress = (detail, fraction, iri)
         if self._progress_flush is None:
@@ -1160,7 +1162,7 @@ class JobRunner:
         state, self._progress_pending = self._progress_pending, None
         assert state is not None  # set when this write was made, and taken only by it
         try:
-            await asyncio.to_thread(self._store.write, state)
+            await self._write(state)
         except Exception:
             logger.warning("Couldn't record load job %d's progress", state.generation, exc_info=True)
 
@@ -1169,6 +1171,10 @@ class JobRunner:
         self._drop_progress()
         if self._progress_write is not None:
             await asyncio.wait({self._progress_write})
+
+    async def _write(self, state: JobState) -> None:
+        """Store a state; if cancelled meanwhile, end only once the write has, so it can't overtake a later one."""
+        await to_thread_shielded(self._store.write, state)
 
     def _set(self, state: JobState) -> None:
         before, self._state = self._state, state
@@ -1218,13 +1224,24 @@ class JobRunner:
             self._work = None
             return
         self._set(state)
-        self._record_end(self._state.failed(CANCELLED))
+        if state.running:
+            self._record_end(state.failed(CANCELLED))
+        else:  # no rebuild was needed: the served load was only recorded usable
+            self._unlock()
 
     async def _record(self, state: JobState) -> bool:
-        """Store a state, then show it; return whether it retires a load, which requests in progress may still read."""
+        """Store a state, then show it; return whether it retires a load, which requests in progress may still read.
+
+        If cancelled, it never shows the state, though it may have stored it. The job's failure, stored next, replaces
+        it, so the load served before stays served, even if the state was "ready", or took that load down.
+        """
         retired = self._state.ready_generation not in (None, state.ready_generation)
-        await self._progress_written()
-        await asyncio.to_thread(self._store.write, state)
+        self._recording = True
+        try:
+            await self._progress_written()
+            await self._write(state)
+        finally:
+            self._recording = False
         self._set(state)
         return retired
 
@@ -1247,8 +1264,8 @@ class JobRunner:
     def _record_end(self, state: JobState) -> asyncio.Task[None]:
         """Show the job's end at once, so the site stops serving "loading", and store it in a task of its own.
 
-        Once it's stored, or couldn't be, the task deletes what the job left (`RemoveUnserved`), then frees the runner
-        and releases the job lock.
+        Once it's stored, or couldn't be, the task deletes what the job left (`RemoveUnserved`), unless the database
+        may need it (`_can_clean_up`), then frees the runner and releases the job lock.
         """
         self._drop_progress()
         self._work = Work.REMOVING_FAILED
@@ -1261,15 +1278,29 @@ class JobRunner:
     async def _store_end(self, state: JobState) -> None:
         try:
             await self._progress_written()
-            await asyncio.to_thread(self._store.write, state)
+            await self._write(state)
         except Exception:
             # Other workers keep reading it as running until the next job or a restart; this one serves its end.
             logger.exception("Couldn't record the end of load job %d", state.generation)
             self._unstored = state
         try:
-            await self._clean_up()
+            if self._unstored is not state or await self._can_clean_up(state):
+                await self._clean_up()
         finally:
             self._unlock()
+
+    async def _can_clean_up(self, state: JobState) -> bool:
+        """Return whether what a job's end doesn't need can be deleted, though that end couldn't be stored.
+
+        Not if the database has another load served, as when the job was cancelled just as "ready" was stored, or can't
+        be read: this runner and the next start go by the database, so they'd serve a deleted load and delete the other.
+        """
+        try:
+            stored = await asyncio.to_thread(self._store.read)
+        except Exception:
+            logger.exception("Couldn't read the job state, so nothing is deleted for now")
+            return False
+        return stored.ready_generation in (None, state.ready_generation)
 
     def _unlock(self) -> None:
         self._lock.release()

@@ -521,6 +521,10 @@ Formats). They're slower, as they compete with the load.
   failed or interrupted job made. It runs under the job lock, once the job state that says so is stored: as a job
   starts, once it's ready, when it fails, and at startup, so what one run couldn't delete, or a stop interrupted, the
   next deletes. If Fuseki can't say which datasets it has open, the stores are left until then.
+- **A job cancelled as the database stores** that it's ready, or that it takes the served load down, still fails, and
+  what was served stays so: that write is left to end, then the failure is stored over it, and only then is anything
+  deleted. If the failure can't be stored after "ready" was, nothing is deleted, and the site goes by the database,
+  serving the new load.
 - **Requests in progress** may still read a load that's no longer served, so its deletion waits 2 s, for other server
   workers to see the new job state, then for this one's requests that haven't started their response's body, for at most
   60 s (twice a query's time limit); one that takes longer, such as a long conversion, may fail. The job lock is held
