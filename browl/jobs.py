@@ -261,11 +261,44 @@ BACKGROUND_STAGES = (JobStage.IMPORTS, JobStage.REASONING, JobStage.LOADING, Job
 """The stages that run as registered functions, after the upload and before ready."""
 
 
-@dataclass(frozen=True)
-class ServedLoad:
-    """The record of the load whose ontology the site serves, kept apart from the latest job's (`JobState.served`).
+@dataclass(frozen=True, kw_only=True)
+class LoadRecord:
+    """What's recorded of a load both while its job is the latest and while it's served.
 
-    Attributes not described here are the load's `JobState`'s.
+    A field added here goes from the job's state to the served load's record, and back for a rebuild (`_shared`).
+
+    Attributes:
+        reasoner: The reasoner chosen for it.
+        upload_name: The name of the file uploaded for it, as the admin's browser gave it; None if it had none.
+        upload_syntax: The file's syntax, e.g. "RDF/XML".
+        upload_bytes: The file's size, or while uploading or after a failed upload, how much had arrived.
+        imports: The ontology's imports, direct and indirect, once the imports stage has listed them.
+        triples: How many triples the store's default graph holds, once loaded: the ontology without its imports.
+        prefixes: The prefixes the ontology file declares, name → namespace, once the loading stage has read them.
+        stage_seconds: How long each stage that ended took, in seconds, the stage the job failed in included.
+        declared_annotation_properties: The IRIs the upload and its imports declare annotation properties, as
+            uploaded, once the imports stage has listed them (`JobContext.declared_annotation_properties`).
+        sha256: The SHA-256 of each file it kept to download, by name (`JobContext.sha256`); empty until recorded.
+        single_gzip_member: Whether the upload is gzipped as one member (`JobContext.single_gzip_member`); False until
+            recorded, as with `sha256`.
+    """
+
+    reasoner: Reasoner = Reasoner.NONE
+    upload_name: str | None = None
+    upload_syntax: str | None = None
+    upload_bytes: int | None = None
+    imports: tuple[ImportResult, ...] = ()
+    triples: int | None = None
+    prefixes: Mapping[str, str] = field(default_factory=dict)
+    stage_seconds: Mapping[JobStage, float] = field(default_factory=dict)
+    declared_annotation_properties: frozenset[str] | None = None
+    sha256: Mapping[str, str] = field(default_factory=dict)
+    single_gzip_member: bool = False
+
+
+@dataclass(frozen=True)
+class ServedLoad(LoadRecord):
+    """The record of the load whose ontology the site serves, kept apart from the latest job's (`JobState.served`).
 
     Attributes:
         generation: The load's generation number.
@@ -279,17 +312,6 @@ class ServedLoad:
     started_at: datetime
     ready_at: datetime
     usable: bool = True
-    reasoner: Reasoner = Reasoner.NONE
-    upload_name: str | None = None
-    upload_syntax: str | None = None
-    upload_bytes: int | None = None
-    imports: tuple[ImportResult, ...] = ()
-    triples: int | None = None
-    prefixes: Mapping[str, str] = field(default_factory=dict)
-    stage_seconds: Mapping[JobStage, float] = field(default_factory=dict)
-    declared_annotation_properties: frozenset[str] | None = None
-    sha256: Mapping[str, str] = field(default_factory=dict)
-    single_gzip_member: bool = False
 
     @property
     def version(self) -> tuple[int, datetime]:
@@ -298,8 +320,8 @@ class ServedLoad:
 
 
 @dataclass(frozen=True)
-class JobState:
-    """The state of the latest load job, and the load that's served.
+class JobState(LoadRecord):
+    """The state of the latest load job, and the load that's served. `LoadRecord`'s attributes are the job's.
 
     Attributes:
         generation: The latest job's generation number; None if no job has run.
@@ -308,24 +330,11 @@ class JobState:
         finished_at: When it finished, reaching ready or failing; None while it runs.
         failed_stage: The stage it failed in; None unless it failed.
         reason: Why it failed.
-        reasoner: The reasoner chosen for the latest job.
-        upload_name: The name of the file uploaded for it, as the admin's browser gave it; None if it had none.
-        upload_syntax: The file's syntax, e.g. "RDF/XML".
-        upload_bytes: The file's size, or while uploading or after a failed upload, how much had arrived.
-        imports: The ontology's imports, direct and indirect, once the imports stage has listed them.
-        triples: How many triples the store's default graph holds, once loaded: the ontology without its imports.
-        prefixes: The prefixes the ontology file declares, name → namespace, once the loading stage has read them.
         stage_started_at: When the current stage started; None in a state stored before it was recorded.
-        stage_seconds: How long each stage that ended took, in seconds, the stage the job failed in included.
         detail: What the running stage is doing, e.g. "Checking for unsatisfiable classes"; None if it hasn't said.
         fraction: How far it has got, from 0 to 1; None if it can't tell.
         detail_iri: The IRI it's working on, e.g. the import being fetched, which only the admin status shows, as the
             "loading" page is public; None if none.
-        declared_annotation_properties: The IRIs the upload and its imports declare annotation properties, as
-            uploaded, once the imports stage has listed them (`JobContext.declared_annotation_properties`).
-        sha256: The SHA-256 of each file it kept to download, by name (`JobContext.sha256`); empty until recorded.
-        single_gzip_member: Whether the upload is gzipped as one member (`JobContext.single_gzip_member`); False until
-            recorded, as with `sha256`.
         stop_serving: Whether the admin let the site stop serving the current ontology during this load, to make room:
             it's then retired as the loading stage starts (`JobRunner._run`).
         last_generation: The highest generation a job has had; None in a state no job has started from.
@@ -338,21 +347,10 @@ class JobState:
     finished_at: datetime | None = None
     failed_stage: JobStage | None = None
     reason: str | None = None
-    reasoner: Reasoner = Reasoner.NONE
-    upload_name: str | None = None
-    upload_syntax: str | None = None
-    upload_bytes: int | None = None
-    imports: tuple[ImportResult, ...] = ()
-    triples: int | None = None
-    prefixes: Mapping[str, str] = field(default_factory=dict)
     stage_started_at: datetime | None = None
-    stage_seconds: Mapping[JobStage, float] = field(default_factory=dict)
     detail: str | None = None
     fraction: float | None = None
     detail_iri: str | None = None
-    declared_annotation_properties: frozenset[str] | None = None
-    sha256: Mapping[str, str] = field(default_factory=dict)
-    single_gzip_member: bool = False
     stop_serving: bool = False
     last_generation: int | None = None
     served: ServedLoad | None = None
@@ -440,7 +438,8 @@ class JobState:
 
 
 _SHARED = tuple({each.name for each in fields(ServedLoad)} & {each.name for each in fields(JobState)})
-"""The names of the fields a served load's record and its job's state share."""
+"""The names of the fields a served load's record and its job's state share: `LoadRecord`'s, and the generation and the
+start time, which only a job's state can lack."""
 
 
 def _shared(record: JobState | ServedLoad) -> dict[str, Any]:
