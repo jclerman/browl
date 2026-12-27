@@ -16,19 +16,19 @@
    below it, so that nothing moves as it comes and goes. While the form is being sent, `static/upload.js` shows the one
    in the <template>. #}
 {% set uploading = "Uploading - stay on this page" %}
-{% macro notice(title) %}
+{% macro notice(title, waits_for="") %}
   {% set reason = caller() %}{# a nested call block can't use this macro's caller #}
   <div class="with-help load-notice">
-    <span><strong class="pill pill-running notice">{{ title }}</strong></span>
+    <span><strong class="pill pill-running notice" data-waits-for="{{ waits_for }}">{{ title }}</strong></span>
     {%- call help("upload-wait", "why you can't upload now") %}{{ reason }}{% endcall %}
   </div>
 {% endmacro %}
 <div class="heading-line" data-longest-notice="{{ uploading }}">
   <h1>Upload an ontology</h1>
   {% if job.running %}
-  {% call notice("Load in progress") %}A load is running; you can upload once it ends. You can leave this page meanwhile.{% endcall %}
+  {% call notice("Load in progress", "load") %}A load is running; you can upload once it ends. You can leave this page meanwhile.{% endcall %}
   {% elif finishing %}
-  {% call notice("Load finishing") %}browl is {{ finishing }}; you can upload once that's done.{% endcall %}
+  {% call notice("Load finishing", finishing) %}browl is {{ finishing }}; you can upload once that's done.{% endcall %}
   {% else %}
   <template>{% call notice(uploading) %}Your file is being uploaded; keep this page open until it's sent.{% endcall %}</template>
   {% endif %}

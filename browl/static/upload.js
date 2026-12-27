@@ -7,14 +7,14 @@
 //
 // While an upload can't start, as a load runs or this one is being sent, only the Upload button is blocked: dimmed,
 // but not `disabled`, so that a click can say why, in the browser's own bubble, as for a field that's missing (P-86).
-// The next upload can be prepared meanwhile, so once the load ends, the page is updated in place, not loaded anew,
-// which would lose the file chosen.
+// The next upload can be prepared meanwhile, so when what uploads wait for changes, and once they can start, the page is
+// updated in place, not loaded anew, which would lose the file chosen.
 (() => {
   "use strict";
   const FORM = "form.upload";
   const UNITS = ["bytes", "kB", "MB", "GB", "TB"];
   let sending = false; // the form is being sent
-  let updating = false; // the page is being updated after a load
+  let updating = false; // the page is being updated
 
   const uploadButton = (form) => form.querySelector('button[type="submit"]');
   const blocked = (form) => uploadButton(form).getAttribute("aria-disabled") === "true";
@@ -41,8 +41,8 @@
     }
   }
 
-  // Bring the page up to date once a load has ended, from a fresh copy: all that depends on the load, but not the form.
-  // If the copy can't be fetched, the next poll tries again.
+  // Bring the page up to date, from a fresh copy: all that depends on the load, but not the form. If the copy can't be
+  // fetched, the next poll tries again.
   async function update() {
     updating = true;
     try {
@@ -59,12 +59,17 @@
         location.replace(url); // e.g. signed out meanwhile
         return;
       }
-      for (const part of [".heading-line", "#job-status"]) {
+      // From one notice to another, only the texts change, so that its help box stays open.
+      const noticed = [document, fresh].every((page) => page.querySelector(".load-notice"));
+      const heading = noticed ? [".notice", "#upload-wait"] : [".heading-line"];
+      for (const part of [...heading, "#job-status"]) {
         const element = fresh.querySelector(part);
         document.querySelector(part).replaceWith(element);
         window.htmx?.process(element);
       }
-      document.getElementById("upload-error")?.remove(); // an earlier upload's
+      if (!fresh.querySelector(".load-notice")) {
+        document.getElementById("upload-error")?.remove(); // an earlier upload's, which can be tried again
+      }
       document.title = fresh.title;
       document.querySelector(".site-name")?.remove();
       const name = fresh.querySelector(".site-name");
@@ -89,6 +94,18 @@
     }
     event.preventDefault();
     update(); // no other runs, as polls wait for it
+  });
+
+  // A poll replaces only the status, so update the page if the status says that uploads wait for something else than the
+  // notice does, e.g. for the previous ontology's removal, once the load is ready.
+  document.addEventListener("htmx:afterSwap", () => {
+    const status = document.querySelector("#job-status");
+    if (!status || !document.querySelector(FORM) || sending || updating) {
+      return;
+    }
+    if (status.dataset.waitsFor !== (document.querySelector(".notice")?.dataset.waitsFor ?? "")) {
+      update();
+    }
   });
 
   // A size in decimal units, as the status shows them (Jinja's `filesizeformat`), e.g. "1.6 GB".
