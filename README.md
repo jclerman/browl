@@ -22,9 +22,10 @@ entities in minutes, and serves their pages in milliseconds.
   entity.
 - **Search that suggests as you type**: by name, synonym, CURIE or IRI, or in any other annotation property, with
   filters.
-- **Reasoning built in**: classify the ontology with ELK or HermiT as it loads, and browse the inferred hierarchy.
 - **One ontology, several ways in**: web pages, RDF, downloads of the whole ontology, and a documented JSON API.
 - **Easy to run yourself**: one command tries it on your own ontology, and Docker Compose or Kubernetes deploys it.
+- **Optional reasoning**: an ontology whose build already includes its inferences needs no reasoner here. For one still
+  in development, browl can run ELK or HermiT as it loads, so the team can browse the inferred hierarchy.
 
 ## Try it
 
