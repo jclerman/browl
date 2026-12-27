@@ -122,7 +122,7 @@
     const { status: url, pollS } = document.querySelector(FORM).dataset;
     status.setAttribute("hx-get", url);
     status.setAttribute("hx-trigger", `load delay:${START_MS}ms, every ${pollS}s`);
-    status.setAttribute("hx-swap", "outerHTML");
+    status.setAttribute("hx-swap", "outerHTML settle:0ms"); // as `admin/_job_status.html` has it
     window.htmx?.process(status);
   }
 

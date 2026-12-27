@@ -10,9 +10,12 @@
     }
   }
 
-  // htmx sends its forms (`hx-post`) from a listener of its own, before a submission gets here, but asks this first.
+  // htmx sends its forms (`hx-post`) from a listener of its own, before a submission gets here, but asks this first. It
+  // prevents the submission itself, so one that isn't is sent by the browser, even of such a form, and is asked about.
   document.addEventListener("htmx:confirm", (event) => ask(event, event.target.closest?.("form[data-confirm]")));
-  document.addEventListener("submit", (event) =>
-    ask(event, event.target.closest?.("form[data-confirm]:not([hx-post])")),
-  );
+  document.addEventListener("submit", (event) => {
+    if (!event.defaultPrevented) {
+      ask(event, event.target.closest?.("form[data-confirm]"));
+    }
+  });
 })();

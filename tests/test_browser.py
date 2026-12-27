@@ -1483,6 +1483,34 @@ def test_cancel_without_javascript(page: Page, live_server: Callable[[FastAPI], 
 
 
 @pytest.mark.parametrize("path", [STATUS, UPLOAD])
+def test_cancel_asks_right_after_poll(page: Page, status_server: OwnServer, path: str) -> None:
+    """Check that a Cancel clicked just as a poll has brought a new form still asks, and is sent in place."""
+    questions = open_cancellable(page, status_server, path)
+    page.evaluate(
+        """() => document.addEventListener("htmx:afterSwap", () => setTimeout(() =>
+            [...document.querySelectorAll("#cancel-load, #cancel-button")].find((it) => it.checkVisibility()).click()
+        ), { once: true })"""
+    )
+    expect(page.locator("#job-status .pill")).to_have_text("Cancelled")
+    assert questions == [CANCEL_QUESTION]
+    if path == UPLOAD:
+        assert marked(page)
+
+
+def test_cancel_during_slow_poll(page: Page, status_server: OwnServer) -> None:
+    """Check that Cancel is sent though a poll is under way, and others have come due since."""
+    open_cancellable(page, status_server, UPLOAD)
+    polls: list[Route] = []
+    page.route(f"**{STATUS}*", lambda route: polls.append(route))
+    page_until(page, lambda: bool(polls), "a poll")
+    page.wait_for_timeout(POLL_S * 3 * 1000)
+    with page.expect_request("**/admin/cancel*"):
+        page.get_by_role("button", name="Cancel load").click()
+    page.unroute(f"**{STATUS}*")
+    expect(page.locator("#job-status .pill")).to_have_text("Cancelled")
+
+
+@pytest.mark.parametrize("path", [STATUS, UPLOAD])
 def test_cancel_keeps_focus(page: Page, status_server: OwnServer, path: str) -> None:
     """Check that the Cancel button keeps the keyboard's focus as polls replace the status."""
     open_cancellable(page, status_server, path)
@@ -1565,27 +1593,35 @@ def test_usage_table_help(page: Page, status_server: OwnServer, width: int, path
     status_server.app.state.usage_tables = FakeTables(Progress(triples=200, scanned=50))
     page.set_viewport_size({"width": width, "height": 800})
     page.goto(f"{status_server.url}{path}")
-    button = page.get_by_role("button", name="Cancel usage table")
+    expect(page.get_by_role("button", name="Cancel usage table")).to_be_visible()
     note, summary = page.locator("#usage-table-note"), page.locator("#usage-table-note-summary")
     expect(note).to_be_hidden()
+    imported = page.locator(".imports ul")
     page.locator(".imports summary").click()
-    before = place(button), place(summary)
-    assert before[1]["x"] >= before[0]["x"] + before[0]["width"]
+    expect(imported).to_be_visible()
+    # Measured in one call, as polls replace the elements between two.
+    places = """() => ["#cancel-usage-table", "#usage-table-note-summary", "#usage-table-note"].map((each) => {
+        const { x, y, width, height } = document.querySelector(each).getBoundingClientRect();
+        return [x, y + scrollY, width, height];
+    })"""
+    before = page.evaluate(places)
+    assert before[1][0] >= before[0][0] + before[0][2]
     summary.focus()
     page.keyboard.press("Enter")
     expect(note).to_contain_text("Entities with over 20,000 usages show how many they have on their Usage tab")
     expect(note).to_contain_text("The property trees can't show usage counts beside the properties.")
-    for part, was in zip((button, summary), before, strict=True):
-        assert place(part) == pytest.approx(was, abs=0.1)
-    shown = place(note)
-    assert shown["x"] >= 0 and shown["x"] + shown["width"] <= width
+    expect(note).to_be_visible()
+    *after, (x, y, note_width, height) = page.evaluate(places)
+    for part, was in zip(after, before, strict=False):
+        assert part == pytest.approx(was, abs=0.1)
+    assert x >= 0 and x + note_width <= width
     assert page.evaluate("document.documentElement.scrollWidth") <= width
-    assert page.evaluate("document.documentElement.scrollHeight") + 1 >= shown["y"] + shown["height"]
+    assert page.evaluate("document.documentElement.scrollHeight") + 1 >= y + height
     for _ in range(2):
         wait_for_swap(page, "job-status")
         expect(note).to_be_visible()
         expect(summary).to_be_focused()
-        expect(page.locator(".imports ul")).to_be_visible()
+        expect(imported).to_be_visible()
     page.keyboard.press("Escape")
     expect(note).to_be_hidden()
     wait_for_swap(page, "job-status")

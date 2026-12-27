@@ -521,7 +521,7 @@ def test_status_running(client: TestClient, app: FastAPI) -> None:
     shown = f"{started:%Y-%m-%d %H:%M:%S} UTC"
     assert f'Load 1 · started <time datetime="{started.isoformat()}" data-time="seconds">{shown}</time>' in html
     assert "· running for " in html
-    assert 'hx-get="/_browl/admin/status" hx-trigger="every 2s" hx-swap="outerHTML"' in html
+    assert 'hx-get="/_browl/admin/status" hx-trigger="every 2s" hx-swap="outerHTML settle:0ms"' in html
     assert steps(html) == [
         ("done", "", "Uploaded"),
         ("done", "", "Ontology Read"),
@@ -633,7 +633,7 @@ def test_status_background_build(client: TestClient, app: FastAPI) -> None:
     response = client.get(f"{STATUS}?background", headers=HTMX)
     assert "HX-Redirect" not in response.headers
     html = " ".join(response.text.split())
-    assert f'hx-get="{STATUS}?background" hx-trigger="every 2s" hx-swap="outerHTML"' in html
+    assert f'hx-get="{STATUS}?background" hx-trigger="every 2s" hx-swap="outerHTML settle:0ms"' in html
     assert '<h2 class="background-title">After publishing</h2>' in html
     assert '<strong id="background-1">Building the usage table</strong> · running for 0 s</p>' in html
     assert '<p class="step-detail"><span>Step 2 of 3: Scanned 50 of 200 triples (25%)</span></p>' in html
