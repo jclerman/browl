@@ -6,26 +6,25 @@
 [![Coverage][coverage-badge]][coverage] [![License][license-badge]][LICENSE]
 
 OWL-Browse (`browl`) gives an OWL ontology a home on the web. Every entity gets a page for people and RDF for programs,
-at a URL implied by its IRI: on the IRIs' own domain, that's the IRI itself. browl loads ontologies of millions of
-entities in minutes, and serves their pages in milliseconds.
+at its own IRI if browl is hosted at the ontology's domain, or otherwise at a URL implied by its IRI. browl loads
+ontologies of millions of entities in minutes, and serves their pages in milliseconds.
 
 ## Key features
 
-- **IRIs that resolve**: host browl at your ontology's own domain, and its IRIs lead to its pages, so the site can be
+- **IRIs that resolve**: If you host browl at your ontology's own domain, its IRIs lead to its pages, so the site can be
   the primary way you share the ontology. Programs that ask the same URLs for RDF get Turtle, RDF/XML, N-Triples or
   JSON-LD, and the ontology's IRI gives them the whole ontology, as `owl:imports` expects.
-- **Very large ontologies, loaded fast**: without a reasoner, small ontologies load in seconds, and NCBITaxon (3 million
+- **Very large ontologies, loaded fast**: Without a reasoner, small ontologies load in seconds, and NCBITaxon (3 million
   classes, 24 million triples) in under 10 minutes. Its entity pages then take 17 ms at the median, and serving it takes
   about 4 GiB of memory ([Performance and footprint](#performance-and-footprint)).
-- **The logic, not just the labels**: each entity's logical axioms in Manchester syntax, laid out by their structure,
-  with every entity in them a link; annotations on axioms; and a Usage tab of the axioms elsewhere that refer to the
-  entity.
-- **Search that suggests as you type**: by name, synonym, CURIE or IRI, or in any other annotation property, with
+- **The logic, not just the labels**: Each entity's logical axioms are shown in Manchester syntax, laid out by their
+  structure, with every entity in them linked. Other entities' axioms that refer to it are listed on a Usage tab.
+- **Autocomplete search**: By name, synonym, CURIE or IRI, or in any other annotation property, with configurable
   filters.
-- **One ontology, several ways in**: web pages, RDF, downloads of the whole ontology, and a documented JSON API.
-- **Easy to run yourself**: one command tries it on your own ontology, and Docker Compose or Kubernetes deploys it.
-- **Optional reasoning**: an ontology whose build already includes its inferences needs no reasoner here. For one still
-  in development, browl can run ELK or HermiT as it loads, so the team can browse the inferred hierarchy.
+- **One ontology, several ways in**: Web pages, RDF, downloads of the whole ontology, and a documented JSON API.
+- **Easy to run yourself**: Try it on your own ontology with one command; deploy it via Docker Compose or Kubernetes.
+- **Optional reasoning**: An ontology can be served exactly as is, or browl can run the ELK or HermiT reasoner while
+  loading it, and serve the inferred axioms and hierarchy too.
 
 ## Try it
 
@@ -46,9 +45,9 @@ browl][docs/manual/operator.md#trying-browl] has more, and the rest of the opera
 For people browsing the ontology (no account needed):
 
 - **A page for every entity**: every declared class, property and named individual, and every annotation property the
-  ontology uses, declared or not. Each page shows the entity's annotations, grouped by property, with annotations on
-  annotations; and its logical axioms, color-coded and broken across lines by their structure. Deprecated entities are
-  struck through wherever they're named.
+  ontology uses, declared or not. Each page shows the entity's annotations, grouped by property, and its
+  logical axioms, color-coded and broken across lines by their structure. Annotations on an annotation or axiom, such as
+  a definition's source, are shown with it. Deprecated entities are struck through wherever they're named.
 - **Usage**: a tab listing the axioms in which other entities refer to this one, grouped by the entity that states
   them, with a count, paginated.
 - **Hierarchies**: collapsible, keyboard-navigable trees for classes and for each kind of property, with counts of each
