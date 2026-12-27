@@ -1156,7 +1156,7 @@ def test_status_shows_dropped_imports(data_dir: Path) -> None:
         page = " ".join(client.get("/_browl/admin/status").text.split())
     assert "1,234 triples loaded, not counting imports." in page
     assert "1 of the ontology's 2 imports couldn't be loaded</strong>, so the site leaves out what it declares." in page
-    assert '<details class="imports" open> <summary>2 imports</summary>' in page
+    assert '<details class="imports" id="imports-1" open> <summary>2 imports</summary>' in page
     assert f'<li class="failure"><code>file:///x</code> (imported by <code>{EX}a</code>):' in page
     assert "only http and https" in page
     assert "5 triples" in page

@@ -124,9 +124,9 @@ down](#stopping-the-current-ontology-during-a-load), every page shows a "loading
 visitors and search engines alike; the admin pages stay available. Small ontologies load in seconds, Uberon included,
 and NCBITaxon (3 million classes) several minutes. Reasoning can take much longer.
 
-After a load, browl keeps working in the background on the table behind each entity's **Usage** tab; the status
-page's **After publishing** panel shows its progress. Until it's done, the Usage tabs of the most heavily used entities
-say "Preparing…"; everything else works.
+After a load, browl keeps working in the background on the usage table, which counts and lists what uses each entity;
+the status page's **After publishing** panel shows its progress. Until it's done, the property trees show no usage
+counts, and the **Usage** tabs of the most used entities say "Preparing…"; everything else works.
 
 The site shows "loading" too when the operator has upgraded browl or changed a setting that changes how pages are built:
 browl then rebuilds its derived data from the ontology already loaded, which the status page shows as a **Pre-Cache**
@@ -134,20 +134,21 @@ stage. No upload is needed.
 
 ## Cancelling a load
 
-While a load runs, the status has a **Cancel load** button, on both the Status and Upload pages. It asks first, saying
-what the site will serve then. The load stops, usually at once, and what it made is deleted. The status then shows who
-cancelled it and, below, the load that's still served.
+While a load runs, there's a **Cancel load** button beside **Upload** on the Upload page, and on the Status page. It
+asks first, saying what the site will serve then. The load stops, usually at once, and what it made is deleted. The
+status then shows who cancelled it and, below, the load that's still served.
 
 - **The current ontology stays served**, unless you chose to [stop serving
   it](#stopping-the-current-ontology-during-a-load) and the load has reached **Store Triples**. It's deleted by then, so
   the site is "not available" until a new upload is loaded.
 - **A rebuild** after an upgrade or a changed setting has **Cancel rebuild**. The site is then "not available" until the
   operator restarts browl, which tries again, or until a new upload is loaded.
-- **After a load**, **Cancel build** stops the work on the table behind the **Usage** tabs. The site stays up, but the
-  most heavily used entities' Usage tabs go on saying "Preparing…" until browl restarts or another load ends.
+- **After a load**, **Cancel usage table** stops the work on the usage table; the **?** beside it says what that costs.
+  The site stays up, but until browl restarts or another load ends, the property trees have no usage counts, and the
+  most used entities' **Usage** tabs go on saying "Preparing…".
 
-If another admin's load is cancelled while they're still sending the file, their page says so, though perhaps only once
-the browser has sent all of it.
+You can cancel while the file is still being sent, too: the browser stops sending it, and the file stays chosen in the
+form. If someone else cancels it, your page says who.
 
 ## Imports
 

@@ -1,9 +1,11 @@
 // The upload form (DESIGN.md §2.13). The in-page upload (P-31): sends the form from the page, showing how much of the
 // file has been sent, and a notice to stay on the page. A successful upload's response is the redirect to the upload
 // page, which then loads, as after the plain form. A refused upload's page takes the place of this one's content,
-// polling while a job runs, as the plain form's would. The status doesn't poll while the form is sent, so a poll that
-// finds the refused upload's job ended can't update the page, losing the refusal. Without JS, the form posts as usual
-// (U-17).
+// polling while a job runs, as the plain form's would. Without JS, the form posts as usual (U-17).
+//
+// Meanwhile, the status shows the upload's job, with its Cancel button (P-36). It polls with `?uploading`, by which the
+// job's end doesn't update the page, losing why the upload was refused. Once the job is cancelled, here or elsewhere,
+// the rest of the file isn't sent.
 //
 // While an upload can't start, as a load runs or this one is being sent, only the Upload button is blocked: dimmed,
 // but not `disabled`, so that a click can say why, in the browser's own bubble, as for a field that's missing (P-86).
@@ -13,11 +15,12 @@
   "use strict";
   const FORM = "form.upload";
   const UNITS = ["bytes", "kB", "MB", "GB", "TB"];
-  let sending = false; // the form is being sent
+  const START_MS = 500; // time for the server to start the upload's job, before the status is first asked for it
+  let sending = null; // the upload whose form is being sent (`send`)
   let updating = false; // the page is being updated
 
-  const uploadButton = (form) => form.querySelector('button[type="submit"]');
-  const blocked = (form) => uploadButton(form).getAttribute("aria-disabled") === "true";
+  const uploadButton = () => document.getElementById("upload-button");
+  const blocked = () => uploadButton().getAttribute("aria-disabled") === "true";
 
   // Block the Upload button while the page has a notice of why uploads wait, with the notice's reason, or unblock it.
   // The server disables the whole form, for browsers without JS, where a click couldn't say why.
@@ -29,7 +32,8 @@
     const controls = form.querySelector(".upload-controls");
     controls.disabled = false;
     controls.removeAttribute("aria-describedby");
-    const button = uploadButton(form);
+    const button = uploadButton();
+    button.disabled = false;
     const reason = document.getElementById("upload-wait")?.textContent.trim() ?? "";
     button.setCustomValidity(reason);
     if (reason) {
@@ -39,6 +43,20 @@
       button.removeAttribute("aria-disabled");
       button.removeAttribute("aria-describedby");
     }
+    offerCancel();
+  }
+
+  // Show the Cancel button beside Upload only while the status has a form to cancel the job, which it sends, and with
+  // that form's label. Run whenever the status has been replaced.
+  function offerCancel() {
+    const button = document.getElementById("cancel-button");
+    const offer = document.querySelector("#cancel-job button");
+    if (offer) {
+      button.textContent = offer.textContent;
+    } else if (document.activeElement === button) {
+      uploadButton().focus({ preventScroll: true }); // rather than lose the keyboard's place
+    }
+    button.hidden = !offer;
   }
 
   // Bring the page up to date, from a fresh copy: all that depends on the load, but not the form. If the copy can't be
@@ -68,7 +86,7 @@
         window.htmx?.process(element);
       }
       if (!fresh.querySelector(".load-notice")) {
-        document.getElementById("upload-error")?.remove(); // an earlier upload's, which can be tried again
+        document.querySelector("#upload-error:not([data-ended])")?.remove(); // it can be tried again now
         document.getElementById("cancel-refused").hidden = true; // of the load that has ended
       }
       document.title = fresh.title;
@@ -94,18 +112,59 @@
       return;
     }
     event.preventDefault();
-    update(); // no other runs, as polls wait for it
+    if (!sending) {
+      update(); // no other runs, as polls wait for it
+    }
   });
 
+  // Have the status show the job of the upload being sent: an idle one doesn't poll. The server's then go on doing so.
+  function follow(status) {
+    const { status: url, pollS } = document.querySelector(FORM).dataset;
+    status.setAttribute("hx-get", url);
+    status.setAttribute("hx-trigger", `load delay:${START_MS}ms, every ${pollS}s`);
+    status.setAttribute("hx-swap", "outerHTML");
+    window.htmx?.process(status);
+  }
+
   // A poll replaces only the status, so update the page if the status says that uploads wait for something else than the
-  // notice does, e.g. for the previous ontology's removal, once the load is ready.
+  // notice does, e.g. for the previous ontology's removal, once the load is ready; or if the status is still that of an
+  // upload being sent, and none is.
   document.addEventListener("htmx:afterSwap", () => {
     const status = document.querySelector("#job-status");
-    if (!status || !document.querySelector(FORM) || sending || updating) {
+    if (!status || !document.querySelector(FORM)) {
       return;
     }
-    if (status.dataset.waitsFor !== (document.querySelector(".notice")?.dataset.waitsFor ?? "")) {
+    offerCancel();
+    if (updating) {
+      return;
+    }
+    const { uploading, waitsFor } = status.dataset;
+    if (sending) {
+      if (uploading === undefined) {
+        follow(status); // it answers a request from before the upload
+      } else {
+        sending.check(status);
+      }
+    } else if (uploading !== undefined || waitsFor !== (document.querySelector(".notice")?.dataset.waitsFor ?? "")) {
       update();
+    }
+  });
+
+  // Whether an htmx event is of the status's form to cancel a load, rather than a background build.
+  function cancelsLoad(event) {
+    const form = event.detail.requestConfig.elt;
+    return form.id === "cancel-job" && form.elements.kind.value === "load";
+  }
+
+  // While a Cancel is on its way, the upload's end waits for its answer: if it's accepted, that's what the page shows.
+  document.addEventListener("htmx:beforeSend", (event) => {
+    if (sending && cancelsLoad(event)) {
+      sending.cancelling = true;
+    }
+  });
+  document.addEventListener("htmx:afterRequest", (event) => {
+    if (sending?.cancelling && cancelsLoad(event)) {
+      sending.cancelled(event.detail.successful && document.getElementById("cancel-refused").hidden);
     }
   });
 
@@ -150,6 +209,7 @@
 
     // Show why the upload failed where the server's refusal would be, and let it be tried again.
     function fail(message) {
+      sending = null;
       panel.hidden = true;
       notice(false);
       let error = document.getElementById("upload-error");
@@ -160,8 +220,9 @@
         error.setAttribute("role", "alert");
         form.before(error);
       }
+      error.dataset.ended = ""; // it stays once uploads can start, unlike a refusal as another load runs
       error.textContent = message;
-      sending = false;
+      update();
     }
 
     const data = new FormData(form); // in the form's order: the file last, as the server needs
@@ -175,13 +236,13 @@
       bar.value = 100;
       text.textContent = `Sent ${formatSize(size ?? 0)}; waiting for the server…`;
     });
-    request.addEventListener("load", () => {
-      sending = false;
+    function answered() {
       if (request.status < 400) {
         // The redirect was followed; load its page, as the plain form would.
         window.location.assign(request.responseURL || form.action);
         return;
       }
+      sending = null;
       const main = new DOMParser().parseFromString(request.responseText, "text/html").querySelector("main");
       if (main?.querySelector("#upload-error")) {
         document.querySelector("main").replaceWith(main);
@@ -190,19 +251,67 @@
       } else {
         fail(`The upload failed: HTTP ${request.status}.`);
       }
-    });
-    request.addEventListener("error", () => fail("The upload failed: the connection to the server was lost."));
-    sending = true;
+    }
+    const lost = () => fail("The upload failed: the connection to the server was lost.");
+
+    const upload = {
+      cancelling: false, // a Cancel is on its way
+      ended: null, // what to do about the upload's end, once the Cancel is answered
+      generation: null, // that of the load the status last showed running
+
+      end(how) {
+        if (upload.cancelling) {
+          upload.ended = how;
+        } else {
+          how();
+        }
+      },
+
+      // The Cancel was answered. If it's accepted, the job already has its reason, so the server can't take the abort for
+      // a lost connection.
+      cancelled(accepted) {
+        upload.cancelling = false;
+        if (!accepted) {
+          upload.ended?.();
+          return;
+        }
+        request.abort();
+        sending = null;
+        panel.hidden = true;
+        document.getElementById("upload-error")?.remove(); // an earlier upload's
+        update();
+      },
+
+      // If the upload's job has ended, e.g. cancelled from another tab, say why now: the browser may read the response
+      // only once it has sent the whole file. A load that wasn't seen running may be an earlier one.
+      check(status) {
+        const { generation, refused, waitsFor } = status.dataset;
+        if (upload.cancelling) {
+          return; // the status is the Cancel's answer
+        }
+        if (waitsFor === "load") {
+          upload.generation = generation;
+        } else if (refused !== undefined && generation === upload.generation) {
+          request.abort();
+          fail(`The upload was refused: ${refused}`);
+        }
+      },
+    };
+    request.addEventListener("load", () => upload.end(answered));
+    request.addEventListener("error", () => upload.end(lost));
+    sending = upload;
+    document.getElementById("cancel-refused").hidden = true; // of an earlier load
     notice(true);
     show(0);
     request.send(data);
+    follow(document.getElementById("job-status"));
   }
 
-  // The status's polls wait until the form is sent, or the page updated: htmx tries again at the next poll. A poll sent
-  // during the update would find the load ended too, and once its element is replaced, htmx would follow its redirect,
-  // which loads the page anew.
+  // The status's polls wait until the page is updated: htmx tries again at the next poll. A poll sent meanwhile would
+  // find the load ended too, and once its element is replaced, htmx would follow its redirect, which loads the page
+  // anew.
   document.addEventListener("htmx:beforeRequest", (event) => {
-    if ((sending || updating) && event.target.id === "job-status") {
+    if (updating && event.target.id === "job-status") {
       event.preventDefault();
     }
   });
@@ -237,7 +346,7 @@
       return;
     }
     event.preventDefault();
-    if (!blocked(form)) {
+    if (!blocked()) {
       send(form);
     }
   });
@@ -245,8 +354,8 @@
   // A click on the blocked button, or Enter in the form, which clicks it, says why instead: the button's reason alone,
   // rather than that of a field before it that's missing.
   document.addEventListener("click", (event) => {
-    const button = event.target.closest?.(`${FORM} button[type="submit"]`);
-    if (button && blocked(button.form)) {
+    const button = event.target.closest?.("#upload-button");
+    if (button && blocked()) {
       event.preventDefault();
       button.reportValidity();
     }

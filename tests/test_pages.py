@@ -645,6 +645,24 @@ def test_status_background_build(client: TestClient, app: FastAPI) -> None:
     assert "After publishing" not in html
 
 
+def test_status_while_uploading(client: TestClient, app: FastAPI) -> None:
+    """Check that the upload page's polls while it sends its form go on, without a redirect, whatever the job does."""
+    upload = f"{STATUS}?uploading"
+    polls = f'hx-get="{upload}" hx-trigger="every 2s"'
+    states = [client.get(upload, headers=HTMX)]
+    assert "No ontology has been loaded yet." in states[0].text
+    run_job(client, app)
+    states.append(client.get(upload, headers=HTMX))
+    start_job(client, app)
+    states.append(client.get(upload, headers=HTMX))
+    assert 'cancel?uploading"' in states[-1].text
+    for response in states:
+        assert "HX-Redirect" not in response.headers
+        assert polls in " ".join(response.text.split())
+        assert "data-refused" not in response.text
+    assert "?uploading" not in client.get(upload).text.partition('id="job-status"')[2]  # a page, not a poll
+
+
 def test_status_background_build_failed(client: TestClient, app: FastAPI) -> None:
     """Check that a failed usage table build says so, and doesn't poll."""
     run_job(client, app)

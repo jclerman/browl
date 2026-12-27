@@ -1230,6 +1230,29 @@ code {
   margin-top: var(--sp-1);
 }
 
+/* Upload and Cancel, and why nothing was cancelled, beside them if there's room. */
+.upload-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  margin: var(--sp-4) 0;
+}
+
+.upload-actions p {
+  margin: 0;
+}
+
+/* Cancel's place is kept for it, so that nothing moves, though it goes under Upload on a phone with a large font. */
+.upload-actions .button[hidden] {
+  display: inline-flex;
+  visibility: hidden;
+}
+
+.upload ~ .job-status #cancel-job {
+  display: none; /* its button is beside Upload */
+}
+
 .upload-progress {
   margin-top: var(--sp-2);
 }
@@ -1707,6 +1730,15 @@ a.pager-arrow:focus-visible,
   display: inline-block;
   margin-inline-start: calc(-1 * var(--sp-5));
   vertical-align: top;
+}
+
+/* After a button, which has no line of its own to keep room in. */
+.with-help > .cancel {
+  display: inline-block;
+}
+
+.with-help > .cancel + .help {
+  margin-inline-start: var(--sp-1);
 }
 
 /* Larger than the "?", as a touch target, but no taller than the line, so it doesn't push lines apart. */

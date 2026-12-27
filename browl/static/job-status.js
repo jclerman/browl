@@ -39,6 +39,20 @@
     }
   });
 
+  // What's open in the status, such as a help box or the imports, stays open as a poll or a Cancel replaces it.
+  let open = [];
+  document.addEventListener("htmx:beforeSwap", (event) => {
+    if (event.detail.target.matches(POLLED)) {
+      open = Array.from(event.detail.target.querySelectorAll("details[id][open]"), (each) => each.id);
+    }
+  });
+  document.addEventListener("htmx:afterSwap", () => {
+    for (const id of open) {
+      document.getElementById(id)?.setAttribute("open", "");
+    }
+    open = [];
+  });
+
   document.addEventListener("htmx:beforeRequest", (event) => {
     if (leaving && event.target.closest?.(POLLED)) {
       event.preventDefault();

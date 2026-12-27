@@ -1,13 +1,16 @@
 {# The load job's status (A-5, A-6). While a job runs or finishes, or work after it in the background, it polls
    its route and replaces itself. `data-waits-for` is what uploads wait for, as on the upload page's notice, by which
-   `static/upload.js` knows when the notice is out of date. #}
+   `static/upload.js` knows when the notice is out of date. While that script sends the form, the status goes on polling
+   whatever the job does, and `data-refused` is why the latest upload failed, once another can start. #}
 {% from "_load_progress.html" import activity_panel, stepper %}
+{% from "help.html" import help %}
 {% from "times.html" import time_element %}
 {# With JS, htmx sends the form in place, which keeps the upload page's chosen file; it asks first (`static/confirm.js`).
-   Its request replaces a poll under way, whose response would replace this form. #}
-{% macro cancel_form(offer) %}
-<form class="cancel" method="post" action="{{ url_for('cancel').path }}" data-confirm="{{ offer.question }}"
-      hx-post="{{ url_for('cancel').path }}" hx-target="#job-status" hx-swap="outerHTML" hx-sync="#job-status:replace">
+   Its request replaces a poll under way, whose response would replace this form. On the upload page, a job's form is
+   hidden, and sent by the button beside Upload. #}
+{% macro cancel_form(offer, id) %}
+<form class="cancel" method="post" action="{{ url_for('cancel').path }}" id="{{ id }}" data-confirm="{{ offer.question }}"
+      hx-post="{{ url_for('cancel').path }}{% if while_uploading %}?{{ uploading_poll }}{% endif %}" hx-target="#job-status" hx-swap="outerHTML" hx-sync="#job-status:replace">
   <input type="hidden" name="kind" value="{{ offer.kind }}">
   <input type="hidden" name="generation" value="{{ offer.generation }}">
   <input type="hidden" name="stays_available" value="{{ offer.stays_available | lower }}">
@@ -41,7 +44,7 @@ Load {{ job.generation }} · started {{ time_element(job.started_at, seconds=Tru
   couldn't be loaded</strong>, so the site leaves out what {{ "it declares" if dropped | length == 1 else "they declare" }}.</p>
 {% endif %}
 {# Closed unless an import couldn't be loaded. #}
-<details class="imports"{% if dropped %} open{% endif %}>
+<details class="imports" id="imports-{{ job.generation }}"{% if dropped %} open{% endif %}>
   <summary>{{ job.imports | length }} import{{ "s" if job.imports | length != 1 else "" }}</summary>
   <ul>
     {% for result in job.imports %}
@@ -60,19 +63,36 @@ Load {{ job.generation }} · started {{ time_element(job.started_at, seconds=Tru
 {% if background is not none or background_failed or background_cancelled %}
 <{{ heading }} class="background-title">After publishing</{{ heading }}>
 {% if background is not none %}{{ activity_panel(background, "background-1") }}{% endif %}
-{% if background_cancel is not none %}{{ cancel_form(background_cancel) }}{% endif %}
+{% if background_cancel is not none %}
+<div class="with-help">
+  {{ cancel_form(background_cancel, "cancel-build") }}
+  {%- call help("usage-table-note", "what the usage table is for") %}
+  <p>The usage table is built after each load. Until it is:</p>
+  <ul>
+    <li>Entities with over {{ "{:,}".format(most_without_table) }} usages show how many they have on their Usage tab, but not the list. The API can't
+      list them either.</li>
+    <li>The property trees can't show usage counts beside the properties.</li>
+  </ul>
+  <p>Everything else works, including the Usage tabs of all other entities. If you cancel, this lasts until browl
+    restarts or another load ends, when the table is built again.</p>
+  {% endcall %}
+</div>
+{% endif %}
 {% if background_cancelled %}
-<p>The usage table's build was cancelled. It's built when browl next starts, or after the next load.</p>
+<p>The usage table's build was cancelled, so some usage lists and counts are missing until browl restarts or another
+  load ends.</p>
 {% endif %}
 {% if background_failed %}
-<p class="failure">The usage table's build failed, so the Usage tab can't list usages; the app's log says why. It's
-  tried again when the app next starts.</p>
+<p class="failure">The usage table's build failed, so the property trees have no usage counts, and the most used
+  entities can't list their usages; the app's log says why. It's tried again when the app next starts.</p>
 {% endif %}
 {% endif %}
 {% endmacro %}
 <section id="job-status" class="job-status" aria-live="polite" data-waits-for="{{ 'load' if job.running else finishing or '' }}"
-  {%- if uploads_wait or background is not none %} hx-get="{{ url_for('job_status').path }}
-  {%- if not uploads_wait %}?{{ background_poll }}{% endif %}" hx-trigger="every {{ poll_s }}s" hx-swap="outerHTML"{% endif %}>
+  {%- if while_uploading %} data-uploading data-generation="{{ job.generation or '' }}"
+  {%- if job.failed_stage == "uploading" and not uploads_wait %} data-refused="{{ job.reason }}"{% endif %}{% endif %}
+  {%- if while_uploading or uploads_wait or background is not none %} hx-get="{{ url_for('job_status').path }}
+  {%- if while_uploading %}?{{ uploading_poll }}{% elif not uploads_wait %}?{{ background_poll }}{% endif %}" hx-trigger="every {{ poll_s }}s" hx-swap="outerHTML"{% endif %}>
   {% if job.stage is none %}
   <p>No ontology has been loaded yet.</p>
   {% else %}
@@ -90,7 +110,7 @@ Load {{ job.generation }} · started {{ time_element(job.started_at, seconds=Tru
   {% endif %}
   <div class="step-details">
     {% if activity is not none %}{{ activity_panel(activity, "step-panel-current") }}{% endif %}
-    {% if cancel is not none %}{{ cancel_form(cancel) }}{% endif %}
+    {% if cancel is not none %}{{ cancel_form(cancel, "cancel-job") }}{% endif %}
     {% if cancelling %}<p>Cancelling…</p>{% endif %}
     {% for step in steps if step.state in ("failed", "cancelled") %}
     <p{% if step.state == "failed" %} class="failure"{% endif %}><strong>{{ step.label }}</strong>: {{ job.reason }}</p>

@@ -255,10 +255,10 @@ def job_cancel_offer(job: JobState) -> CancelOffer | None:
 def usage_table_cancel_offer(generation: int) -> CancelOffer:
     """Return the offer to cancel the build of a generation's usage table, which is running."""
     question = (
-        "Cancel building the usage table? The site keeps serving the ontology, but the Usage tabs of the most used"
-        " entities stay at “Preparing…” until a restart of browl, or a new load, builds it."
+        "Cancel building the usage table? The site keeps serving the ontology, but some usage lists and counts will be"
+        " missing until browl restarts or another load ends."
     )
-    return CancelOffer(Cancellable.USAGE_TABLE, generation, True, "Cancel build", question)
+    return CancelOffer(Cancellable.USAGE_TABLE, generation, True, "Cancel usage table", question)
 
 
 def usage_table_activity(progress: "Progress", now: float | None = None) -> Activity:

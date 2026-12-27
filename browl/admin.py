@@ -29,6 +29,7 @@ from browl.routes import router_path
 from browl.swagger_ui import swagger_ui_html
 from browl.upload import FORMATS, StorageError, UploadError, receive_upload
 from browl.usage_tables import UsageTables
+from browl.usages import MAX_STREAMED_USAGES
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +38,9 @@ STATUS_POLL_S = 2
 
 BACKGROUND_POLL = "background"
 """The query parameter of the status fragment's polls while only background work runs (`job_status`)."""
+
+UPLOADING_POLL = "uploading"
+"""The query parameter of the status fragment's polls while the upload page sends its form (`job_status`)."""
 
 MAX_FORM_BYTES = 1024
 """The largest request body the Cancel form accepts, with room to spare: its body is parsed before `require_admin` runs,
@@ -59,6 +63,9 @@ async def job_status(request: Request) -> Response:
     After that, the fragment polls while background work runs, such as the usage table's build (P-27c), with
     `?background`, so such a poll swaps in the fragment rather than redirecting; the polling stops once the work ends.
 
+    While the upload page sends its form, its polls have `?uploading`: the fragment goes on polling so, whether the job
+    hasn't started yet or has ended, and never redirects, which would lose the upload's own result (`static/upload.js`).
+
     A client that accepts JSON and not HTML, such as the `browl` command, gets the state as JSON (`status_json`).
     """
     htmx = is_htmx(request)
@@ -67,7 +74,7 @@ async def job_status(request: Request) -> Response:
     if wants_json(request):
         return JSONResponse(status_json(job), headers=headers)
     context = _status_context(request, job)
-    if htmx and not context["uploads_wait"] and BACKGROUND_POLL not in request.query_params:
+    if htmx and not context["uploads_wait"] and not {BACKGROUND_POLL, UPLOADING_POLL} & request.query_params.keys():
         headers["HX-Redirect"] = _polling_page(request)
     return templates.TemplateResponse(
         request,
@@ -99,7 +106,11 @@ def status_json(job: JobState) -> dict[str, Any]:
 
 
 def status_context(
-    job: JobState, tables: UsageTables | None = None, finishing: Work | None = None, cancelling: bool = False
+    job: JobState,
+    tables: UsageTables | None = None,
+    finishing: Work | None = None,
+    cancelling: bool = False,
+    while_uploading: bool = False,
 ) -> dict[str, Any]:
     """Return what the status fragment (`admin/_job_status.html`) renders.
 
@@ -112,6 +123,7 @@ def status_context(
         tables: The usage tables, whose build of the ready generation's table shows once no job is running.
         finishing: What the ended job still holds up uploads for (`JobRunner.finishing`), if anything.
         cancelling: Whether the job has been cancelled, but hasn't stopped yet (`JobRunner.cancelling`).
+        while_uploading: Whether it's for the upload page while that sends its form (`UPLOADING_POLL`).
     """
     background: Activity | None = None
     background_cancel: CancelOffer | None = None
@@ -136,9 +148,12 @@ def status_context(
         "cancel_refused": None,
         "background": background,
         "background_cancel": background_cancel,
+        "most_without_table": MAX_STREAMED_USAGES,
         "background_failed": background_failed,
         "background_cancelled": background_cancelled,
         "background_poll": BACKGROUND_POLL,
+        "while_uploading": while_uploading,
+        "uploading_poll": UPLOADING_POLL,
         "poll_s": STATUS_POLL_S,
     }
 
@@ -146,7 +161,9 @@ def status_context(
 def _status_context(request: Request, job: JobState) -> dict[str, Any]:
     """Return `status_context` for the app that got the request."""
     state = request.app.state
-    return status_context(job, getattr(state, "usage_tables", None), state.jobs.finishing, state.jobs.cancelling)
+    while_uploading = is_htmx(request) and UPLOADING_POLL in request.query_params
+    tables = getattr(state, "usage_tables", None)
+    return status_context(job, tables, state.jobs.finishing, state.jobs.cancelling, while_uploading)
 
 
 def _polling_page(request: Request) -> str:

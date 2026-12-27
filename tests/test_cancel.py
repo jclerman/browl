@@ -246,6 +246,22 @@ def test_cancel_pre_caching(deployment: Deployment) -> None:
         cancel_load(client, deployment, JobStage.PRE_CACHING)
 
 
+def start_sending(address: urllib.parse.SplitResult, headers: dict[str, str]) -> http.client.HTTPConnection:
+    """Send the first part of a large upload; return the connection."""
+    start = (
+        b'--b\r\nContent-Disposition: form-data; name="reasoner"\r\n\r\nnone\r\n'
+        b'--b\r\nContent-Disposition: form-data; name="ontology"; filename="o.ttl"\r\n\r\n'
+    )
+    sender = http.client.HTTPConnection(address.hostname or "", address.port, timeout=WAIT_S)
+    multipart = {"Content-Type": "multipart/form-data; boundary=b", "Content-Length": "50000000"}
+    sender.putrequest("POST", UPLOAD)
+    for name, value in {**headers, **multipart}.items():
+        sender.putheader(name, value)
+    sender.endheaders()
+    sender.send(start + UPLOADS[".ttl"] + b"#" * 20_000)
+    return sender
+
+
 @pytest.mark.parametrize("json", [False, True])
 def test_cancel_upload(live_server: Callable[[FastAPI], OwnServer], deployment: Deployment, json: bool) -> None:
     """Check that cancelling a load as its file arrives refuses the upload, saying why, and deletes the partial file.
@@ -255,18 +271,8 @@ def test_cancel_upload(live_server: Callable[[FastAPI], OwnServer], deployment: 
     server = live_server(deployment.app)
     address = urllib.parse.urlsplit(server.url)
     cookie = {"Cookie": f"{SESSION_COOKIE}={session_cookie(server.data_dir, SEED_ADMIN)}"}
-    start = (
-        b'--b\r\nContent-Disposition: form-data; name="reasoner"\r\n\r\nnone\r\n'
-        b'--b\r\nContent-Disposition: form-data; name="ontology"; filename="o.ttl"\r\n\r\n'
-    )
-    sender = http.client.HTTPConnection(address.hostname or "", address.port, timeout=WAIT_S)
     accept = {"Accept": "application/json"} if json else {}
-    multipart = {"Content-Type": "multipart/form-data; boundary=b", "Content-Length": "50000000"}
-    sender.putrequest("POST", UPLOAD)
-    for name, value in {**cookie, **accept, **multipart}.items():
-        sender.putheader(name, value)
-    sender.endheaders()
-    sender.send(start + UPLOADS[".ttl"] + b"#" * 20_000)
+    sender = start_sending(address, cookie | accept)
     jobs = server.app.state.jobs
     until_sync(lambda: "2" in deployment.files(), "the upload's file")
     with httpx2.Client(base_url=server.url, headers=cookie) as other:
@@ -280,6 +286,24 @@ def test_cancel_upload(live_server: Callable[[FastAPI], OwnServer], deployment: 
         assert body == f'{{"detail":"{BY_ADMIN}"}}'
     else:
         assert f'role="alert">The upload was refused: {BY_ADMIN}</p>' in body
+    until_sync(lambda: jobs._work is None, "the job to be over with")
+    assert (jobs.state.failed_stage, jobs.state.reason) == (JobStage.UPLOADING, BY_ADMIN)
+    assert deployment.files() == SERVED_FILES
+
+
+def test_cancel_upload_then_disconnect(live_server: Callable[[FastAPI], OwnServer], deployment: Deployment) -> None:
+    """Check that a sender who cancels and disconnects at once, as the upload page does, is recorded as cancelling."""
+    server = live_server(deployment.app)
+    address = urllib.parse.urlsplit(server.url)
+    cookie = {"Cookie": f"{SESSION_COOKIE}={session_cookie(server.data_dir, SEED_ADMIN)}"}
+    sender = start_sending(address, cookie)
+    until_sync(lambda: "2" in deployment.files(), "the upload's file")
+    with httpx2.Client(base_url=server.url, headers=cookie | HTMX) as other:
+        fields = {"kind": "load", "generation": "2", "stays_available": "true"}
+        answer = other.post(f"{CANCEL}?uploading", data=fields).text
+        sender.close()
+    assert "Cancelling…" in answer and f'hx-get="{STATUS}?uploading"' in answer
+    jobs = server.app.state.jobs
     until_sync(lambda: jobs._work is None, "the job to be over with")
     assert (jobs.state.failed_stage, jobs.state.reason) == (JobStage.UPLOADING, BY_ADMIN)
     assert deployment.files() == SERVED_FILES
@@ -496,11 +520,11 @@ def test_cancel_usage_table(client: TestClient, app: FastAPI, monkeypatch: pytes
     client.call(tables.start, 1, ())
     fields, question = offered(client)
     assert question == (
-        "Cancel building the usage table? The site keeps serving the ontology, but the Usage tabs of the most used"
-        " entities stay at “Preparing…” until a restart of browl, or a new load, builds it."
+        "Cancel building the usage table? The site keeps serving the ontology, but some usage lists and counts will be"
+        " missing until browl restarts or another load ends."
     )
     response = cancel(client, fields, **HTMX)
-    assert "The usage table's build was cancelled. It's built when browl next starts" in response.text
+    assert "The usage table's build was cancelled, so some usage lists and counts are missing" in response.text
     assert "build failed" not in response.text
     assert "hx-get" not in response.text  # nothing to poll for
     assert tables.state(1) == "preparing"
