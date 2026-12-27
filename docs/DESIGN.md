@@ -532,7 +532,7 @@ Formats). They're slower, as they compete with the load.
 - **Uploads wait** from a job's end until its lock is released: while a replaced load, or what a failed one left, is
   deleted, or for a moment after a first load. The status and upload pages say which, and keep polling, the Upload
   button stays blocked, and an upload sent anyway gets a 409 that says why. The runner keeps what it holds the lock for
-  in memory (`browl.jobs.Work`, `JobRunner.finishing`), not in the job state, so a restart can't leave uploads waiting:
+  in memory (`browl.enums.Work`, `JobRunner.finishing`), not in the job state, so a restart can't leave uploads waiting:
   startup finishes the deletion before the app serves requests. Another server worker, if there were any (the image runs
   one), would show the load as ended and the button unblocked, but its 409 would say that browl is still finishing the
   last load.

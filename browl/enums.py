@@ -117,6 +117,19 @@ class SiteState(StrEnum):
     AVAILABLE = "available"
 
 
+class Work(StrEnum):
+    """What a job runner holds the job lock for (`browl.jobs.JobRunner`).
+
+    All but `JOB` come after the job's end is shown, while no upload can start yet; their values are how the admin
+    pages and a refused upload's reason name them.
+    """
+
+    JOB = "running a load"
+    REMOVING_PREVIOUS = "removing the previous ontology"
+    REMOVING_FAILED = "removing what the failed load left"
+    FINISHING = "finishing the last load"
+
+
 class EntityKind(StrEnum):
     """An entity's kind, by its OWL 2 name."""
 

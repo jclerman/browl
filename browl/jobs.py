@@ -14,13 +14,12 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mappin
 from contextlib import asynccontextmanager, closing, contextmanager, suppress
 from dataclasses import dataclass, field, fields, replace
 from datetime import UTC, datetime
-from enum import StrEnum
 from pathlib import Path
 from typing import IO, Any, Self
 
 import httpx2
 
-from browl.enums import JobStage, Reasoner, SiteState
+from browl.enums import JobStage, Reasoner, SiteState, Work
 from browl.jobtypes import ImportResult, StageError
 from browl.outbox import clear_outbox
 from browl.settings import Settings
@@ -628,7 +627,9 @@ class JobStore:
 
 
 class JobLock:
-    """The job lock: an exclusive `flock` on a file, which the process running a job holds until its end is stored.
+    """The job lock: an exclusive `flock` on a file, which the process running a job holds until it's done with it.
+
+    That's once the job's end is stored and what no load needs any more is deleted (`RemoveUnserved`).
 
     The operating system releases it when the process ends, however it ends, so a job recorded as running while
     nobody holds the lock was interrupted. It works between processes on one host, as the server workers are.
@@ -665,7 +666,7 @@ class JobContext:
     """What a job's stage functions get.
 
     Attributes:
-        generation: The job's generation number, one more than the previous job's.
+        generation: The job's generation number: a new one, but for a rebuild, which has the served load's.
         settings: The app's settings.
         reasoner: The reasoner the admin chose.
         upload: The uploaded file, its suffix naming its format (`browl.upload.FORMATS`); None until it's stored.
@@ -750,19 +751,6 @@ KeptHashes = Callable[[Path, ServedLoad], ServedLoad]
 (`browl.download.kept_hashes`)."""
 
 
-class Work(StrEnum):
-    """What a runner holds the job lock for (`JobRunner`).
-
-    All but `JOB` come after the job's end is shown, while no upload can start yet; their values are how the admin
-    pages and a refused upload's reason name them.
-    """
-
-    JOB = "running a load"
-    REMOVING_PREVIOUS = "removing the previous ontology"
-    REMOVING_FAILED = "removing what the failed load left"
-    FINISHING = "finishing the last load"
-
-
 class JobRunningError(RuntimeError):
     """A job was started while another one holds the job lock."""
 
@@ -823,7 +811,8 @@ class JobRunner:
     """Run one load job at a time, recording its state in a `JobStore`, the state's source of truth.
 
     Make one with `open`, which marks failed a job that a stopped process left running. Each server worker has a
-    runner; a job runs in the worker that started it, which holds the `JobLock` until the job's end is stored.
+    runner; a job runs in the worker that started it, which holds the `JobLock` until the job's end is stored and what
+    no load needs any more is deleted.
 
     Args:
         store: The persistent database.
