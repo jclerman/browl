@@ -8,7 +8,7 @@ takes milliseconds an IRI and refuses valid ones, such as those with IPv6 hosts,
 import re
 from ipaddress import AddressValueError, IPv6Address
 
-IRI_EXAMPLE = "http://purl.obolibrary.org/obo/UBERON_0000955"
+IRI_EXAMPLE = "https://schema.org/Person"
 """The example the API's docs give of an IRI."""
 
 # RFC 3986 appendix B, with the scheme required; DOTALL, so a newline can't end a part early.
