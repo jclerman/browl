@@ -65,7 +65,7 @@ On the **Upload** page:
 4. **Upload.** A progress bar shows the upload. Once the file has arrived, the load starts, and the page shows its
    progress.
 
-While a load runs, the page says "Load in progress" beside its heading. You can choose the next upload's file and options
+While a load runs, the page says "Load in progress" by its heading. You can choose the next upload's file and options
 meanwhile, but not start it: the Upload button is dimmed, and says why if you click it. (With JavaScript turned off, the
 whole form is disabled.) That goes on for a little after the load ends, usually a few seconds and at most about half
 a minute, while browl deletes what's no longer needed: the page says "Removing the previous ontology…", and the button
@@ -121,7 +121,7 @@ is. Only a download in [another format](user.md#downloading-the-ontology) that h
 until the load ends. If there's no ontology to serve, as during the first load, or once the load has [taken it
 down](#stopping-the-current-ontology-during-a-load), every page shows a "loading" page with the load's progress, for
 visitors and search engines alike; the admin pages stay available. Small ontologies load in seconds, Uberon included,
-and NCBITaxon (2.6 million classes) several minutes. Reasoning can take much longer.
+and NCBITaxon (3 million classes) several minutes. Reasoning can take much longer.
 
 After a load, browl keeps working in the background on the table behind each entity's **Usage** tab; the status
 page's **After publishing** panel shows its progress. Until it's done, the Usage tabs of the most heavily used entities
@@ -306,8 +306,9 @@ but one now have a number after it.
 
 ![The API tokens page listing four tokens, each with its owner and type, created today, never used, with a Revoke button: indexer, a service token issued by admin@example.org, read-only; laptop, user@example.org's, issued by admin@example.org, read-only; ci, yours, read/write; and notebook, yours, read-only. Below, the form to create a token, with its four choices and the label](screenshots/admin-tokens.png)
 
-While a load runs, or no ontology is loaded, the API answers 503, with `Retry-After` while a load runs, but for `info`,
-the docs and the routes that manage users.
+While there's no ontology to serve, the API answers 503, but for `info`, the docs and the routes that manage users. If a
+load is running then, as during the first one, the response has `Retry-After`. A load that keeps the current ontology up
+leaves the API working.
 
 ## Creating a token for a user
 

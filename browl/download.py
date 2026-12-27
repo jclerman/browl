@@ -550,7 +550,7 @@ def _responses(file: str) -> dict[int | str, dict[str, Any]]:
             ' `{"detail": …}` says so.'
         },
         503: {
-            "description": 'No ontology is loaded, or one is loading: the site\'s "loading" or "not available" page.'
+            "description": 'There\'s no ontology to serve: the site\'s "loading" or "not available" page.'
             " Also when too many downloads are being compressed or decompressed as they're sent"
             " (`MAX_DOWNLOAD_STREAMS`), or a version isn't converted yet and another conversion or a new load is"
             ' running, or the server has no room to convert it: `{"detail": …}` then says so, and `Retry-After`, if'

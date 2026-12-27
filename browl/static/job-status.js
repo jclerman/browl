@@ -1,8 +1,9 @@
 // The polls of the job status (P-5) and of the "loading" page's progress (U-16). Once a poll's response says the job
-// has ended, the page goes to its fresh GET: htmx follows `HX-Redirect`, and this handles `HX-Refresh` itself, as
-// htmx's `location.reload()` would re-send a POST that the gate answered with the "loading" page. Then no more polls
-// are sent: htmx goes on polling after it follows the header, and if the fresh page took longer than a poll to come,
-// the next poll's redirect would abort its navigation (#203).
+// has ended, the page goes to its fresh GET, but for the upload page, which updates itself in place (`upload.js`): htmx
+// follows `HX-Redirect`, and this handles `HX-Refresh` itself, as htmx's `location.reload()` would re-send a POST that
+// the gate answered with the "loading" page. Then no more polls are sent: htmx goes on polling after it follows the
+// header, and if the fresh page took longer than a poll to come, the next poll's redirect would abort its navigation
+// (#203).
 (() => {
   "use strict";
   const POLLED = "#job-status, #load-progress";

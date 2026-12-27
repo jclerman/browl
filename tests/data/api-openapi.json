@@ -8419,7 +8419,7 @@
             "description": "The version couldn't be converted to the format asked for, now or earlier in this load; `{\"detail\": \u2026}` says so."
           },
           "503": {
-            "description": "No ontology is loaded, or one is loading: the site's \"loading\" or \"not available\" page. Also when too many downloads are being compressed or decompressed as they're sent (`MAX_DOWNLOAD_STREAMS`), or a version isn't converted yet and another conversion or a new load is running, or the server has no room to convert it: `{\"detail\": \u2026}` then says so, and `Retry-After`, if given, says when to try again."
+            "description": "There's no ontology to serve: the site's \"loading\" or \"not available\" page. Also when too many downloads are being compressed or decompressed as they're sent (`MAX_DOWNLOAD_STREAMS`), or a version isn't converted yet and another conversion or a new load is running, or the server has no room to convert it: `{\"detail\": \u2026}` then says so, and `Retry-After`, if given, says when to try again."
           }
         },
         "summary": "Download a version of the ontology",
@@ -8493,7 +8493,7 @@
             "description": "The version couldn't be converted to the format asked for, now or earlier in this load; `{\"detail\": \u2026}` says so."
           },
           "503": {
-            "description": "No ontology is loaded, or one is loading: the site's \"loading\" or \"not available\" page. Also when too many downloads are being compressed or decompressed as they're sent (`MAX_DOWNLOAD_STREAMS`), or a version isn't converted yet and another conversion or a new load is running, or the server has no room to convert it: `{\"detail\": \u2026}` then says so, and `Retry-After`, if given, says when to try again."
+            "description": "There's no ontology to serve: the site's \"loading\" or \"not available\" page. Also when too many downloads are being compressed or decompressed as they're sent (`MAX_DOWNLOAD_STREAMS`), or a version isn't converted yet and another conversion or a new load is running, or the server has no room to convert it: `{\"detail\": \u2026}` then says so, and `Retry-After`, if given, says when to try again."
           }
         },
         "summary": "Download a version of the ontology, gzipped",
@@ -8557,7 +8557,7 @@
             "description": "The entity's RDF couldn't be read, or is larger than the server serves for one entity (`RDF_MAX_BYTES`); `{\"detail\": \u2026}` says which. If it's too large, a `Link` header (`rel=\"alternate\"`) names the whole ontology's download, which holds it."
           },
           "503": {
-            "description": "No ontology is loaded, or one is loading: the site's \"loading\" or \"not available\" page. Also when other entities' RDF is being served for longer than a few seconds: `{\"detail\": \u2026}` then says so, and `Retry-After` says when to try again."
+            "description": "There's no ontology to serve: the site's \"loading\" or \"not available\" page. Also when other entities' RDF is being served for longer than a few seconds: `{\"detail\": \u2026}` then says so, and `Retry-After` says when to try again."
           }
         },
         "summary": "Download an entity's RDF",

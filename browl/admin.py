@@ -41,8 +41,9 @@ async def job_status(request: Request) -> Response:
 
     An htmx request gets just the status fragment, which polls this route while a job runs, and then until uploads can
     start again (`JobRunner.finishing`); any other request gets a page. A poll that finds that over gets `HX-Redirect`
-    to a fresh GET of its page, so the header shows the new ontology (#101) and the upload form is enabled; a reload
-    would re-send a refused upload's POST. The fresh page's fragment doesn't poll so, so there's no loop.
+    to a fresh GET of its page, so the header shows the new ontology (#101); a reload would re-send a refused upload's
+    POST. The fresh page's fragment doesn't poll so, so there's no loop. The upload page doesn't follow the redirect,
+    but updates itself in place, which keeps the file chosen (`static/upload.js`).
 
     After that, the fragment polls while background work runs, such as the usage table's build (P-27c), with
     `?background`, so such a poll swaps in the fragment rather than redirecting; the polling stops once the work ends.
