@@ -1755,7 +1755,7 @@ a.pager-arrow:focus-visible,
   }
 
   .notice {
-    border-radius: 0.875rem; /* round ends on one line, which leave the text clear on more */
+    border-radius: var(--sp-3); /* round ends on one line, which leave the text clear on more */
   }
 }
 
