@@ -864,8 +864,9 @@ code {
   color: var(--done-fg);
 }
 
+/* A skipped stage's line is done only once the stage before it is: the load may not have got that far. */
 .step-done:not(:last-child)::after,
-.step-skipped:not(:last-child)::after {
+.step-done + .step-skipped:not(:last-child)::after {
   background: var(--done-fg);
 }
 

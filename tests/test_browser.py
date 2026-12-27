@@ -54,7 +54,7 @@ from browl.enums import EntityKind, EntityType, JobStage, Reasoner, Role, SiteSt
 from browl.hierarchy import CHILD_PAGE
 from browl.hierarchy_column import MAX_COLUMN_DEPTH, SELF_TYPED, IndividualTypes
 from browl.home import Home
-from browl.job_view import CancelOffer
+from browl.job_view import STAGE_LABELS, CancelOffer
 from browl.jobs import JobCancelledError, JobContext, JobState, StageFunction
 from browl.jobtypes import ImportResult, StageError
 from browl.links import EntityLink
@@ -563,6 +563,21 @@ def test_status_polls_while_running(page: Page, status_server: OwnServer) -> Non
     assert page.url == f"{status_server.url}{STATUS}"
     assert_polls_stopped(page)
     assert violations(page) == []  # htmx works under the Content-Security-Policy
+
+
+@pytest.mark.parametrize(("stage", "done"), [(JobStage.IMPORTS, 1), (JobStage.LOADING, 3)])
+def test_stage_lines(page: Page, status_server: OwnServer, stage: JobStage, done: int) -> None:
+    """Check that the lines between stages are done only as far as the load got, a skipped stage's included."""
+    jobs = status_server.app.state.jobs
+    jobs.register(stage, gate(asyncio.Event()))
+    status_server.call(jobs.start())
+    page.goto(f"{status_server.url}{STATUS}")
+    expect(page.locator("#job-status .step-current .step-label")).to_have_text(STAGE_LABELS[stage].current)
+    expect(page.locator("#job-status .step-skipped")).to_have_count(1)
+    lines = page.locator("#job-status .step:not(:last-child)").evaluate_all(
+        """(steps) => steps.map((each) => getComputedStyle(each, "::after").backgroundColor)"""
+    )
+    assert lines == [token_color(page, "done-fg")] * done + [token_color(page, "border")] * (5 - done)
 
 
 def test_slow_fresh_page_not_aborted(page: Page, status_server: OwnServer) -> None:
