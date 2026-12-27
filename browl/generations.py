@@ -16,7 +16,7 @@ import httpx2
 
 from browl import derived, usage_tables
 from browl.derived import DerivedReader
-from browl.fuseki import QUERY_TIMEOUT_S, FusekiAdmin
+from browl.fuseki import FusekiAdmin
 from browl.jobs import STATE_TTL_S, JobState
 from browl.loading import remove_other_stores
 from browl.outbox import clear_outbox
@@ -31,9 +31,10 @@ OTHER_WORKERS_S = 2 * STATE_TTL_S
 """How long to wait for other server workers, whose requests this process can't see: they may use the job state from
 before for `STATE_TTL_S`, and get as long again to answer the last request that did."""
 
-REQUESTS_LIMIT_S = 2 * QUERY_TIMEOUT_S
-"""The longest to wait for this process's requests in progress, such as a page whose queries are slow; one still going
-after that may fail."""
+REQUESTS_LIMIT_S = 30.0
+"""The longest to wait for this process's requests in progress; one still going after that may fail. It's ample for a
+page: the slowest measured during a load of NCBITaxon took 9 s (research/P-86). It's no longer, as a client that doesn't
+read its response makes the wait last this long, while no upload can start, and the site may serve no ontology."""
 
 
 @dataclass(frozen=True)

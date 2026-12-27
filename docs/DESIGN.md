@@ -527,7 +527,8 @@ Formats). They're slower, as they compete with the load.
   serving the new load.
 - **Requests in progress** may still read a load that's no longer served, so its deletion waits 2 s, for other server
   workers to see the new job state, then for this one's requests that haven't started their response's body, for at most
-  60 s (twice a query's time limit); one that takes longer, such as a long conversion, may fail. The job lock is held
+  30 s; one that takes longer, such as a long conversion, may fail. The slowest page measured during a load took 9 s, and
+  a longer limit would let a client that doesn't read its response hold things up for longer: the job lock is held
   meanwhile, so no upload can start, though the load is already ready.
 - **Uploads wait** from a job's end until its lock is released: while a replaced load, or what a failed one left, is
   deleted, or for a moment after a first load. The status and upload pages say which, and keep polling, the Upload

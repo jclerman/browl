@@ -67,8 +67,8 @@ On the **Upload** page:
 
 While a load runs, the page says "Load in progress" beside its heading. You can choose the next upload's file and options
 meanwhile, but not start it: the Upload button is dimmed, and says why if you click it. (With JavaScript turned off, the
-whole form is disabled.) That goes on for a little after the load ends, usually a few seconds and at most about a
-minute, while browl deletes what's no longer needed: the page says "Removing the previous ontology…", and the button
+whole form is disabled.) That goes on for a little after the load ends, usually a few seconds and at most about half
+a minute, while browl deletes what's no longer needed: the page says "Removing the previous ontology…", and the button
 works once that's done. The new ontology is already served meanwhile. There's no
 way yet to cancel a load once it has started.
 
