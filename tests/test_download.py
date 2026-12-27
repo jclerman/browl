@@ -187,6 +187,8 @@ def check_validators(response: Any, etag: str) -> None:
         ('http://example.org/a"b', FileSyntax.TURTLE, DownloadVersion.UPLOADED, "ontology.ttl"),
         ("http://example.org/" + "a" * 101, FileSyntax.TURTLE, DownloadVersion.UPLOADED, "ontology.ttl"),
         ("http://example.org/ü.owl", FileSyntax.RDF_XML, DownloadVersion.UPLOADED, "ontology.rdf"),
+        # A valid IRI whose host `urllib.parse.urlsplit` refuses.
+        ("http://example.org\u2100/x.owl", FileSyntax.TURTLE, DownloadVersion.UPLOADED, "x.ttl"),
         ("urn:uuid:1234", FileSyntax.TURTLE, DownloadVersion.REASONED, "ontology-reasoned.ttl"),
         (None, FileSyntax.TURTLE, DownloadVersion.UPLOADED, "ontology.ttl"),
     ],

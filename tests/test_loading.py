@@ -311,6 +311,17 @@ async def test_malformed_count(
         await count_store(make_settings(), tmp_path)
 
 
+async def test_count_line_separator(data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that only a line feed ends a row of `tdb2.tdbquery`'s output, not U+2028, which a graph's IRI may hold."""
+
+    async def run_process(*args: object, on_stdout: Callable[[bytes], None], **kwargs: object) -> Completed:
+        on_stdout("?g\t?n\n\t1\n<urn:g\u2028h>\t2\n".encode())
+        return Completed(0)
+
+    monkeypatch.setattr(browl.loading, "run_process", run_process)
+    assert await count_store(make_settings(), tmp_path) == {None: 1, "urn:g\u2028h": 2}
+
+
 @pytest.mark.parametrize(
     ("completed", "match"),
     [
@@ -670,9 +681,8 @@ def test_app_refuses_invalid_iris(settings: Settings, fuseki_url: str, fuseki_ba
         state = app.state.jobs.state
         assert state.failed_stage == JobStage.IMPORTS
         assert state.reason == (
-            "invalid IRIs: the uploaded file holds 2 IRIs that aren't valid by RFC 3987: 'http://example.org/a|b',"
-            " 'http://example.org/c#d#e'. Correct"
-            " the IRIs, and upload it again."
+            "invalid IRIs: the uploaded file holds 2 IRIs not valid by RFC 3987: 'http://example.org/a|b',"
+            " 'http://example.org/c#d#e'. Correct the IRIs, and upload it again."
         )
         assert state.generation == 1
         assert not store_path(settings, 1).exists()

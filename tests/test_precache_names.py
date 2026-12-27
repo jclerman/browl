@@ -132,6 +132,17 @@ async def test_display_names(data_dir: Path) -> None:
     assert (f"{EX}undeclared", "class") not in found
 
 
+async def test_invalid_stored_iris(data_dir: Path) -> None:
+    """Check that the hook accepts invalid IRIs, a datatype's too, from a store loaded under an earlier, looser rule."""
+    settings = make_settings()
+    entity = f"{EX}x#b#c"
+    results = entities_results(entity_result((entity, "Class")))
+    values = name_result((entity, LABEL, LABEL, f'"a label"^^<{EX}d#a#b>'))
+    async with fuseki(HEADER + END, *results, values) as http:
+        await pre_caching_stage(job(settings, 1), http, hooks=HOOKS_USED)
+    assert entity_names(settings, 1)[entity, "class"][0] == "a label"
+
+
 async def test_name_values_deduplicated(data_dir: Path) -> None:
     """Check that a value under a name property directly and through sub-properties is stored once, as direct."""
     settings = make_settings()

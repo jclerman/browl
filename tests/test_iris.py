@@ -20,7 +20,9 @@ from browl.iris import is_iri, path_and_fragment
         *("urn:isbn:0451450523", "mailto:a@b.org", "tag:x,2020:y", "ht-tp+a.b:x", "a:", "file:///a/b", "a:/b", "a:?#"),
         *("http://example.org/%C3%A9?q=a/b?c#d/?", "http://example.org/a(b)'c;d=e", "http://u:p@example.org:/x"),
         *("http://example.org/é", "http://例え.jp/x", "http://example.org/😀", "http://example.org/\u00a0"),
-        *("http://example.org/?\ue000", "a:\U000e1000", "a:\U000dfffd"),
+        *("http://example.org/?\ue000", "a:\U000e1000", "a:\U000dfffd", "a:\uf900", "a:\ufdf0"),
+        *("a:?\U000f0000", "a:?\U00100000"),
+        *("http://example.org/%c3%a9", "http://example.org/~me", "a:?b@c", "a:#b:c@d"),
         *("http://127.0.0.1/", "http://[::1]:80/x", "http://[2001:db8::1:2.3.4.5]/", "http://[::]"),
     ],
 )
@@ -37,7 +39,7 @@ def test_is_iri(iri: str) -> None:
             f"http://example.org/a{char}b"
             for char in ' <>"{}|^`\\[]\n\x00\x1f\x7f\x85\ue000\ufffe\ufdd0\ud800\U0001ffff'
         ),
-        *("http://example.org/a\n", "a:\U000e0fff", "a:#\ue000", "http://\ue000/"),
+        *("http://example.org/a\n", "a:\U000e0fff", "a:\ufffd", "a:#\ue000", "http://\ue000/"),
         *(
             "http://example.org/x#b#c",
             "http://example.org/#a[1]",

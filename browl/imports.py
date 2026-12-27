@@ -14,8 +14,8 @@ the Turtle stands in for it.
 A relative import resolves against the local file, even in a fetched import, so it isn't fetched: ROBOT reads a fetched
 import from the file the catalog names, and would resolve it the same way, not against the URL it came from.
 
-The same pass checks every IRI, so that nothing past this stage meets one that Turtle and N-Triples don't allow
-(DESIGN.md §2.4, "IRIs"): one in the upload fails the load, and an import holding one is dropped. An OFN document's
+The same pass checks every IRI, so that nothing past this stage meets an invalid one (`browl.iris.is_iri`;
+DESIGN.md §2.4, "IRIs"): one in the upload fails the load, and an import holding one is dropped. An OFN document's
 Turtle is checked by `riot` too.
 
 Gzipped uploads and imports: DESIGN.md §2.4 "Gzipped files".
@@ -105,10 +105,11 @@ and predicate at its start, and its object or datatype at its end. A line with a
 check, as it can't be checked."""
 
 MAX_INVALID_COUNTED = 1000
-"""The most distinct invalid IRIs counted, and logged, in one document; the message says "more than" past it."""
+"""The most distinct invalid IRIs counted in one document; the message says "more than" past it."""
 
 MAX_INVALID_SHOWN = 10
-"""How many invalid IRIs the upload's error quotes; the log has the rest."""
+"""How many invalid IRIs the upload's error quotes, and the log for an import; the log has up to `MAX_INVALID_COUNTED`
+of the upload's."""
 
 MAX_CHECKED_KEPT = 100_000
 """How many distinct IRIs the check remembers, so it checks each once; past it, it forgets them and starts again."""
@@ -133,17 +134,20 @@ UNTYPED_GZIP_TYPES = frozenset({"application/gzip", "application/x-gzip", "appli
 TURTLE_GZIP_SUFFIXES = (".ttl.gz", ".nt.gz")
 """The suffixes of a URL's path by which a gzipped import is Turtle, if its start isn't distinctive."""
 
-_IRI = r"[^\s<>\"{}|^`\\]*"
+_IRI = r"[^\x00-\x20<>\"{}|^`\\]*"  # not `\s`, as IRIs may hold non-ASCII spaces
 _NT_IMPORT = re.compile(rf"^(?:<({_IRI})>|_:\S+) <{re.escape(OWL_IMPORTS)}> <({_IRI})> \.$")
 _DECLARES_ANNOTATION_PROPERTY = f"> <{RDF}type> <{OWL}AnnotationProperty> ."
 _NT_DECLARATION = re.compile(rf"^<({_IRI}){re.escape(_DECLARES_ANNOTATION_PROPERTY)}$")
 _NOT_XML = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 """A character XML 1.0 can't hold, even escaped, such as a control character."""
-_NT_IRIS = re.compile(rb'"(?:[^"\\\n]++|\\.)*+"|<([^<>\n]*+)>')
+_NT_IRIS = re.compile(rb'"(?:[^"\\\n]++|\\.)*+(?:"(?:@[^\n]*+)?+)?+|<([^<>\n]*+)>')
 """The IRIs in N-Triples as Jena writes them, as `findall` gives them, with an empty match for each literal's string.
 
 Jena escapes `<`, `>` and line breaks in an IRI (`tests/test_imports.py`, `test_riot_iri_escapes`), and quotes in a
-string, so each IRI is found whole, a datatype or one in an RDF 1.2 triple term too, and none within a string."""
+string, so each IRI is found whole, a datatype or one in an RDF 1.2 triple term too, and none within a string. But it
+writes RDF/XML's language tags as they are, whatever they hold, so the rest of a tag's line is passed over: no IRI
+follows one. A string with no end is passed over too, so that no quote is read from twice, which would take quadratic
+time."""
 
 
 class _ImportLines:
@@ -321,10 +325,17 @@ def _shown(text: str, *, end: bool = False) -> str:
 
 
 def log_invalid_iris(invalid: InvalidIRIs, iri: str | None) -> None:
-    """Log every invalid IRI found in the upload, or in the import `iri`, as the reason quotes only the first few."""
-    if invalid.examples:
-        holder = "the upload" if iri is None else f"import {iri}"
-        logger.warning("Invalid IRIs in %s: %s", holder, ", ".join(map(_shown, invalid.examples)))
+    """Log the invalid IRIs found in the upload, or the first few in the import `iri`, as the reason quotes fewer.
+
+    An import's are third parties' content, and a load may fetch many, so they mustn't fill the log.
+    """
+    if not invalid.examples:
+        return
+    if iri is None:
+        holder, listed = "the upload", invalid.examples
+    else:
+        holder, listed = f"import {iri}", invalid.examples[:MAX_INVALID_SHOWN]
+    logger.warning("Invalid IRIs in %s: %s", holder, ", ".join(map(_shown, listed)))
 
 
 def invalid_iris_reason(invalid: InvalidIRIs, *, upload: bool) -> str:
@@ -348,9 +359,7 @@ def invalid_iris_reason(invalid: InvalidIRIs, *, upload: bool) -> str:
             quoted += (
                 ", and more" if invalid.count > MAX_INVALID_COUNTED else f", and {invalid.count - len(examples)} more"
             )
-        parts.append(
-            f"{holder} holds {many} that {'is' if invalid.count == 1 else 'are'}n't valid by RFC 3987: {quoted}"
-        )
+        parts.append(f"{holder} holds {many} not valid by RFC 3987: {quoted}")
     if invalid.unchecked is not None:
         parts.append(f"{holder} holds {invalid.unchecked}, which browl can't check")
     reason = "invalid IRIs: " + "; and ".join(parts)
@@ -733,8 +742,8 @@ class _Closure:
         """List the upload's imports, fetch them, and so on for each one fetched.
 
         Raises:
-            StageError: The upload couldn't be parsed, or holds an IRI that Turtle doesn't allow, or the documents list
-                more than `MAX_LISTED` imports.
+            StageError: The upload couldn't be parsed, or holds an invalid IRI, or the documents list more than
+                `MAX_LISTED` imports.
         """
         self.queue.append(upload)
         while self.queue:
@@ -830,7 +839,7 @@ async def imports_stage(context: JobContext, allowed: AddressCheck | None = None
     Sets the context's `catalog`, `imports` and `import_files`, and `converted` for an OFN upload, and its SHA-256
     (`JobContext.sha256`), for its download; the triples in each RDF file read (`JobContext.triple_counts`), and the
     annotation properties the files declare (`JobContext.declared_annotation_properties`). An import that can't be
-    fetched or read, holds an IRI that Turtle doesn't allow, or is past a limit, is dropped, and listed as such.
+    fetched or read, holds an invalid IRI, or is past a limit, is dropped, and listed as such.
     Reports the document being fetched or read, and the count so far.
 
     Args:
@@ -838,8 +847,8 @@ async def imports_stage(context: JobContext, allowed: AddressCheck | None = None
         allowed: Whether an address may be fetched from; `is_public` if not given.
 
     Raises:
-        StageError: The upload couldn't be parsed, or holds an IRI that Turtle doesn't allow, or the documents list
-            more than `MAX_LISTED` imports.
+        StageError: The upload couldn't be parsed, or holds an invalid IRI, or the documents list more than
+            `MAX_LISTED` imports.
     """
     if context.upload is None:
         return

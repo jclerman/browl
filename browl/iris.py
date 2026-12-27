@@ -1,8 +1,7 @@
 """What an IRI is: RFC 3987's grammar, and an IRI's parts.
 
 `is_iri` is the one rule for the IRIs browl accepts: `browl.rdf.IRI` checks its values by it, and the imports stage
-checks every IRI of a loaded document (DESIGN.md §2.4, "IRIs"). It's browl's own, not a package's: `rfc3987-syntax`
-takes milliseconds an IRI and refuses valid ones, such as those with IPv6 hosts, and `rfc3987` is GPL.
+checks every IRI of a loaded document (DESIGN.md §2.4, "IRIs"). DESIGN.md §2.2 says why it's browl's own.
 """
 
 import re
@@ -27,9 +26,10 @@ IRI_PARTS = re.compile(
 
 # The non-ASCII characters allowed anywhere: all but controls, surrogates, private-use characters, noncharacters,
 # U+FFF0 to U+FFFD (specials, such as the replacement character) and U+E0000 to U+E0FFF (tags and the like).
-_UCSCHAR = "\u00a0-\ud7ff\uf900-\ufdcf\ufdf0-\uffef" + "".join(
-    f"{chr(plane + first)}-{chr(plane + 0xFFFD)}"  # planes 1 to 14, less each one's last two code points
-    for plane, first in [*((n << 16, 0) for n in range(1, 14)), (0xE0000, 0x1000)]
+_UCSCHAR = (
+    "\u00a0-\ud7ff\uf900-\ufdcf\ufdf0-\uffef"
+    + "".join(f"{chr(plane << 16)}-{chr((plane << 16) + 0xFFFD)}" for plane in range(1, 14))
+    + "\U000e1000-\U000efffd"
 )
 # Private-use characters (Unicode's category Co), which only a query may hold.
 _IPRIVATE = "\ue000-\uf8ff\U000f0000-\U000ffffd\U00100000-\U0010fffd"
@@ -42,8 +42,11 @@ _PCT_ENCODED = "%[0-9A-Fa-f]{2}"
 
 
 def _chars(also: str = "") -> str:
-    """Return the pattern of a run of the characters any part of an IRI allows, and those in `also`."""
-    return f"(?:[{_IUNRESERVED}{_SUB_DELIMS}{also}]|{_PCT_ENCODED})*"
+    """Return the pattern of a run of the characters any part of an IRI allows, and those in `also`.
+
+    It's possessive, so that a long run takes no memory to backtrack: what follows one never starts with its characters.
+    """
+    return f"(?:[{_IUNRESERVED}{_SUB_DELIMS}{also}]++|{_PCT_ENCODED})*+"
 
 
 _IRI = re.compile(
@@ -79,7 +82,7 @@ def is_iri(value: str) -> bool:
 
 
 def path_and_fragment(iri: str) -> tuple[str, str]:
-    """Return an IRI's path and fragment, each empty if it has none, as for a string that isn't an absolute IRI.
+    """Return an IRI's path and fragment, each empty if absent; both are, if the string has no scheme.
 
     `urllib.parse.urlsplit` raises `ValueError` for some valid IRIs, by their hosts' characters.
 

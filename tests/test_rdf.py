@@ -14,6 +14,7 @@ from browl.rdf import (
     XSD,
     XSD_STRING,
     BlankNode,
+    CurieOrIRI,
     Literal,
     RDFSyntaxError,
     check_ntriples_triple,
@@ -206,12 +207,47 @@ def test_ntriples_terms_rejects() -> None:
 
 @pytest.mark.parametrize(
     "value",
-    ["", "example.org/a", "http://example.org/a b", "http://example.org/<a>", 'http://example.org/"a"', "1http://a"],
+    [
+        "",
+        "example.org/a",
+        "http://example.org/a b",
+        "http://example.org/<a>",
+        'http://example.org/"a"',
+        "1http://a",
+        "http://example.org/x#b#c",
+        "http://example.org/%zz",
+        "http://[bad/x",
+    ],
 )
 def test_iri_rejects(value: str) -> None:
     """Check that an IRI must be valid (`tests/test_iris.py` has the grammar's cases)."""
     with pytest.raises(RDFSyntaxError, match="not a valid IRI"):
         IRI(value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        *("rdfs:label", "obo:BFO_0000050", ":x", "_p:x", "ex:a/b#c", "ex:é"),
+        *("http://www.w3.org/2004/02/skos/core#prefLabel", "urn:x:y"),
+    ],
+)
+def test_curie_or_iri(value: str) -> None:
+    """Check that IRIs are accepted, and CURIEs, whether or not their prefix could be a scheme."""
+    assert TypeAdapter(CurieOrIRI).validate_python(value) == value
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        *("rdfs", "a b:c", "http://e.org/x#b#c", "http://e.org/%zz", "http://[bad/x"),
+        *("ex:a#b#c", "ex:[x]", "ex:%4"),
+    ],
+)
+def test_curie_or_iri_rejects(value: str) -> None:
+    """Check that what follows the colon must be valid in an IRI."""
+    with pytest.raises(ValidationError, match="not an IRI or a CURIE: "):
+        TypeAdapter(CurieOrIRI).validate_python(value)
 
 
 def test_iri_json_schema() -> None:
@@ -253,6 +289,17 @@ def test_literal_rejects(datatype: str, language: str | None, direction: str | N
     """Check a literal's datatype, its lowercase tag (just for (dir)langStrings) and its direction (dirLangStrings)."""
     with pytest.raises(RDFSyntaxError, match=message):
         Literal("x", datatype, language, direction)
+
+
+def test_literal_invalid_stored_datatype() -> None:
+    """Check that an invalid datatype IRI is accepted from a store, which an earlier rule may have let in, only."""
+    datatype = "http://e.org/d#e#f"
+    (literal,) = parse_tsv_row(f'"l"^^<{datatype}>', 1)
+    assert isinstance(literal, Literal)
+    assert (literal.value, literal.datatype) == ("l", datatype)
+    check_ntriples_triple(f'<x:a> <x:p> "l"^^<{datatype}> .')
+    with pytest.raises(RDFSyntaxError, match="not a valid IRI"):
+        Literal("l", datatype)
 
 
 @pytest.mark.parametrize("cell", ["<http://example.org/a\\u0020b>", '"x"^^<http://example.org/\\u003c>'])

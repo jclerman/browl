@@ -162,6 +162,7 @@ def test_negotiate(accept: str, expected: RdfFormat | None) -> None:
         ('http://example.org/a"b', "entity.ttl"),
         ("http://example.org/é", "entity.ttl"),
         ("http://example.org/.hidden", "entity.ttl"),
+        ("http://example.org\u2100/x#Foo", "Foo.ttl"),  # a valid IRI whose host `urllib.parse.urlsplit` refuses
     ],
 )
 def test_file_name(iri: str, name: str) -> None:
