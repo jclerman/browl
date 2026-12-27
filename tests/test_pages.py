@@ -608,16 +608,19 @@ def test_status_running_no_detail(client: TestClient, app: FastAPI) -> None:
 
 
 class FakeTables:
-    """Usage tables whose build of the ready generation's table is running with some progress, or failed."""
+    """Usage tables whose build of the ready generation's table is running with some progress, failed or cancelled."""
 
-    def __init__(self, progress: Progress | None = None, failed: bool = False) -> None:  # noqa: D107
-        self._progress, self._failed = progress, failed
+    def __init__(self, progress: Progress | None = None, failed: bool = False, cancelled: bool = False) -> None:  # noqa: D107
+        self._progress, self._failed, self._cancelled = progress, failed, cancelled
 
     def progress(self, generation: int) -> Progress | None:  # noqa: D102
         return self._progress
 
     def failed(self, generation: int) -> bool:  # noqa: D102
         return self._failed
+
+    def cancelled(self, generation: int) -> bool:  # noqa: D102
+        return self._cancelled
 
 
 def test_status_background_build(client: TestClient, app: FastAPI) -> None:

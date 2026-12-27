@@ -1363,6 +1363,173 @@ def test_upload_from_another_site_refused(
     assert server.call(server.app.state.jobs.current()).stage is None
 
 
+# Cancelling a load or a background build (P-36)
+
+CANCEL_QUESTION = "Cancel this load? The site keeps serving the current ontology."
+
+
+def answer_dialogs(page: Page, accept: bool = True) -> list[str]:
+    """Answer each of the page's confirmations as `accept` says; return the questions asked."""
+    questions: list[str] = []
+
+    def reply(dialog: Dialog) -> None:
+        questions.append(dialog.message)
+        if accept:
+            dialog.accept()
+        else:
+            dialog.dismiss()
+
+    page.on("dialog", reply)
+    return questions
+
+
+def open_cancellable(page: Page, server: OwnServer, path: str, accept: bool = True) -> list[str]:
+    """Open a page while a load that keeps the current ontology up runs; return the questions asked, all answered so."""
+    questions = answer_dialogs(page, accept)
+    watch_policy(page)
+    open_during_replacement(page, server, path)[1].set()  # nothing holds the removals
+    return questions
+
+
+@pytest.mark.parametrize("path", [STATUS, UPLOAD])
+def test_cancel_load(page: Page, status_server: OwnServer, path: str) -> None:
+    """Check that Cancel asks, then cancels the load; the upload page is updated in place, keeping the file chosen."""
+    questions = open_cancellable(page, status_server, path)
+    if path == UPLOAD:
+        page.set_input_files("#ontology", DATA / "routing.ttl")
+    page.get_by_role("button", name="Cancel load").click()
+    expect(page.locator("#job-status .pill")).to_have_text("Cancelled")
+    expect(page.locator("#job-status .step-cancelled .step-label")).to_have_text("Storing Cancelled")
+    expect(page.locator("#job-status .served-load")).to_contain_text("The site still serves load 1")
+    expect(page.locator("#job-status .finishing")).to_have_count(0)
+    expect(page.get_by_role("button", name="Cancel load")).to_have_count(0)
+    assert questions == [CANCEL_QUESTION]
+    if path == UPLOAD:
+        expect(page.get_by_role("button", name="Upload")).to_be_enabled()
+        assert marked(page)
+        assert page.evaluate("document.getElementById('ontology').files[0].name") == "routing.ttl"
+    assert violations(page) == []
+
+
+def test_cancel_declined(page: Page, status_server: OwnServer) -> None:
+    """Check that declining the question sends nothing: neither htmx's request nor the form's."""
+    posts: list[str] = []
+    page.on("request", lambda request: posts.append(request.url) if request.method == "POST" else None)
+    questions = open_cancellable(page, status_server, STATUS, accept=False)
+    page.get_by_role("button", name="Cancel load").click()
+    wait_for_swap(page, "job-status")
+    assert questions == [CANCEL_QUESTION]
+    assert posts == []
+    assert marked(page)
+    expect(page.locator("#job-status .pill")).to_have_text("Running")
+
+
+def abort_poll(route: Route) -> None:
+    """Abort a request for the status, unless it's for the page itself, so the page goes out of date."""
+    if route.request.is_navigation_request():
+        route.continue_()
+    else:
+        route.abort()
+
+
+@pytest.mark.parametrize("path", [STATUS, UPLOAD])
+def test_cancel_refusal_stays(page: Page, status_server: OwnServer, path: str) -> None:
+    """Check that a refused cancel's reason outlasts the polls, and that cancelling again asks the right question."""
+    jobs = status_server.app.state.jobs
+    run_job(status_server)
+    reasoned, loaded = asyncio.Event(), asyncio.Event()
+    jobs.register(JobStage.REASONING, gate(reasoned))
+    jobs.register(JobStage.LOADING, gate(loaded))
+    status_server.call(jobs.start(stop_serving=True))
+    page.route(f"**{STATUS}", abort_poll)
+    questions = answer_dialogs(page)
+    page.goto(f"{status_server.url}{path}")
+    status_server.call(release(reasoned))
+    until_sync(lambda: jobs.state.stage is JobStage.LOADING, "the ontology to be taken down")
+    page.get_by_role("button", name="Cancel load").click()
+    refusal = page.locator("#cancel-refused")
+    expect(refusal).to_contain_text("the current ontology has been taken down since you were asked")
+    page.unroute(f"**{STATUS}")
+    wait_for_swap(page, "job-status")
+    expect(refusal).to_be_visible()
+    page.get_by_role("button", name="Cancel load").click()
+    expect(page.locator("#job-status .pill")).to_have_text("Cancelled")
+    expect(refusal).to_be_hidden()
+    no_other = "The site has no other ontology, so it will be “not available” until a new upload is loaded."
+    assert questions == [CANCEL_QUESTION, f"Cancel this load? {no_other}"]
+
+
+@NO_JS
+def test_cancel_without_javascript(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
+    """Check that, without JS, the form cancels the load at once, and the status page follows.
+
+    The page refreshes itself as often as it does in use, which leaves time to click.
+    """
+    server = live_server(make_app())
+    server.app.state.jobs.register(JobStage.LOADING, gate(asyncio.Event()))
+    server.call(server.app.state.jobs.start())
+    page.goto(f"{server.url}{UPLOAD}")
+    page.get_by_role("button", name="Cancel load").click()
+    expect(page.locator("#job-status .pill")).to_have_text("Cancelled")
+    assert page.url == f"{server.url}{STATUS}"
+
+
+def test_cancel_keeps_focus(page: Page, status_server: OwnServer) -> None:
+    """Check that the Cancel button keeps the keyboard's focus as polls replace it."""
+    open_cancellable(page, status_server, STATUS)
+    button = page.get_by_role("button", name="Cancel load")
+    button.focus()
+    wait_for_swap(page, "job-status")
+    expect(button).to_be_focused()
+
+
+def test_cancel_background_build(page: Page, status_server: OwnServer) -> None:
+    """Check that the usage table's build is cancelled in place, once asked, and that the polls then stop."""
+    tables = status_server.app.state.usage_tables
+    run_job(status_server)
+
+    async def endless(*args: object) -> None:
+        await asyncio.Event().wait()
+
+    tables._run = endless
+    status_server.call(tables.start(1, ()))
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.goto(f"{status_server.url}{STATUS}")
+    mark(page)
+    page.get_by_role("button", name="Cancel build").click()
+    expect(page.locator("#job-status")).to_contain_text("The usage table's build was cancelled.")
+    expect(page.locator("#job-status .pill")).to_have_text("Ready")
+    assert_polls_stopped(page)
+    assert marked(page)
+
+
+def test_cancel_upload_from_another_tab(
+    page: Page, status_server: OwnServer, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Check that a load cancelled while its file is sent tells the sender so, and that the file can be sent again."""
+    received = threading.Event()
+
+    async def held(self: object) -> None:
+        received.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr("browl.upload._Upload.flush", held)
+    file = tmp_path / "large.ttl"
+    file.write_bytes((DATA / "routing.ttl").read_bytes() + b"# more\n" * 1_500_000)
+    page.goto(f"{status_server.url}{UPLOAD}")
+    page.set_input_files("#ontology", file)
+    page.get_by_role("button", name="Upload").click()
+    assert received.wait(WAIT_S)
+    other = page.context.new_page()
+    other.on("dialog", lambda dialog: dialog.accept())
+    other.goto(f"{status_server.url}{STATUS}")
+    other.get_by_role("button", name="Cancel load").click()
+    expect(other.locator("#job-status .step-cancelled .step-label")).to_have_text("Upload Cancelled")
+    expect(page.get_by_role("alert")).to_have_text("The upload was refused: cancelled by an admin")
+    expect(page.get_by_role("button", name="Upload")).to_be_enabled()
+    expect(page.locator("#job-status .pill")).to_have_text("Cancelled")
+
+
 # The in-page upload (P-31)
 
 
@@ -11625,16 +11792,7 @@ def open_users(page: Page, server: LiveServer, accept: bool) -> list[str]:
 
     The page also records, in `window.submits`, whether each form submission was cancelled.
     """
-    questions: list[str] = []
-
-    def answer(dialog: Dialog) -> None:
-        questions.append(dialog.message)
-        if accept:
-            dialog.accept()
-        else:
-            dialog.dismiss()
-
-    page.on("dialog", answer)
+    questions = answer_dialogs(page, accept)
     watch_policy(page)
     page.add_init_script(
         "window.submits = [];"
@@ -12876,6 +13034,26 @@ def open_failed_job(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypat
     fail_next_load(server)
     page.goto(f"{server.url}{STATUS}")
     expect(page.locator("#job-status .step-failed")).to_have_count(1)
+
+
+@scans("job cancelled")
+def open_cancelled_job(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the admin status, signed in, after a load that was cancelled; the page says why a second cancel wasn't."""
+    server = serve_routing(serve)
+    sign_in(page, server)
+    start_endless_job(server)
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.goto(f"{server.url}{STATUS}")
+    jobs = server.app.state.jobs
+
+    async def cancel() -> None:
+        jobs.cancel(jobs.state.generation, False, False, SEED_ADMIN)
+
+    server.call(cancel())
+    until_sync(lambda: jobs._work is None, "the load to be cancelled")
+    page.get_by_role("button", name="Cancel load").click()
+    expect(page.locator("#job-status .step-cancelled")).to_have_count(1)
+    expect(page.locator("#cancel-refused")).to_be_visible()
 
 
 @scans("upload")

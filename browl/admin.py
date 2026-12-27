@@ -4,20 +4,27 @@ Signing in and out, under the same prefix but open to everyone, is in `browl.aut
 """
 
 import logging
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, Form, Request, Response, status
 from fastapi.openapi.docs import get_swagger_ui_oauth2_redirect_html
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from browl.api_models import bad_parameters_as_400, named_unions
 from browl.auth import require_admin
 from browl.compressed import GZIP_SUFFIX
-from browl.enums import Reasoner, SiteState, Work
-from browl.job_view import Activity, progress_context, usage_table_activity
-from browl.jobs import JobFinishingError, JobRunningError, JobState
-from browl.pages import API_PATH, is_htmx, link_root, same_origin, templates
+from browl.enums import Cancellable, Reasoner, SiteState, Work
+from browl.job_view import (
+    Activity,
+    CancelOffer,
+    job_cancel_offer,
+    progress_context,
+    usage_table_activity,
+    usage_table_cancel_offer,
+)
+from browl.jobs import JobCancelledError, JobFinishingError, JobRunner, JobRunningError, JobState, NotCancelledError
+from browl.pages import API_PATH, is_htmx, link_root, route_href, same_origin, templates
 from browl.routes import router_path
 from browl.swagger_ui import swagger_ui_html
 from browl.upload import FORMATS, StorageError, UploadError, receive_upload
@@ -30,6 +37,10 @@ STATUS_POLL_S = 2
 
 BACKGROUND_POLL = "background"
 """The query parameter of the status fragment's polls while only background work runs (`job_status`)."""
+
+MAX_FORM_BYTES = 1024
+"""The largest request body the Cancel form accepts, with room to spare: its body is parsed before `require_admin` runs,
+as `browl.users_page.router`'s are."""
 
 router = APIRouter(prefix="/admin", dependencies=[Depends(require_admin)])
 """The admin routes; every one needs an admin signed in."""
@@ -87,29 +98,41 @@ def status_json(job: JobState) -> dict[str, Any]:
     }
 
 
-def status_context(job: JobState, tables: UsageTables | None = None, finishing: Work | None = None) -> dict[str, Any]:
+def status_context(
+    job: JobState, tables: UsageTables | None = None, finishing: Work | None = None, cancelling: bool = False
+) -> dict[str, Any]:
     """Return what the status fragment (`admin/_job_status.html`) renders.
 
-    That's the job, its progress, with the IRI a stage is working on (`progress_context`), and the background work.
+    That's the job, its progress, with the IRI a stage is working on (`progress_context`), the background work, and what
+    can be cancelled: the job, or once it's over with, the background work.
 
     Args:
         job: The job state.
         tables: The usage tables, whose build of the ready generation's table shows once no job is running.
         finishing: What the ended job still holds up uploads for (`JobRunner.finishing`), if anything.
+        cancelling: Whether the job has been cancelled, but hasn't stopped yet (`JobRunner.cancelling`).
     """
     background: Activity | None = None
-    background_failed = False
+    background_cancel: CancelOffer | None = None
+    background_failed = background_cancelled = False
     if tables is not None and not job.running and job.ready_generation is not None:
         if (progress := tables.progress(job.ready_generation)) is not None:
             background = usage_table_activity(progress)
+            background_cancel = None if finishing else usage_table_cancel_offer(job.ready_generation)
         background_failed = tables.failed(job.ready_generation)
+        background_cancelled = tables.cancelled(job.ready_generation)
     return {
         "job": job,
         **progress_context(job, with_iri=True),
         "finishing": finishing,
         "uploads_wait": job.running or finishing is not None,
+        "cancel": None if cancelling else job_cancel_offer(job),
+        "cancelling": cancelling,
+        "cancel_refused": None,
         "background": background,
+        "background_cancel": background_cancel,
         "background_failed": background_failed,
+        "background_cancelled": background_cancelled,
         "background_poll": BACKGROUND_POLL,
         "poll_s": STATUS_POLL_S,
     }
@@ -118,7 +141,7 @@ def status_context(job: JobState, tables: UsageTables | None = None, finishing: 
 def _status_context(request: Request, job: JobState) -> dict[str, Any]:
     """Return `status_context` for the app that got the request."""
     state = request.app.state
-    return status_context(job, getattr(state, "usage_tables", None), state.jobs.finishing)
+    return status_context(job, getattr(state, "usage_tables", None), state.jobs.finishing, state.jobs.cancelling)
 
 
 def _polling_page(request: Request) -> str:
@@ -130,6 +153,50 @@ def _polling_page(request: Request) -> str:
     status_path = request.url_for("job_status").path
     current = urlsplit(request.headers.get("HX-Current-URL", "")).path
     return current if current in {status_path, request.url_for("upload_page").path} else status_path
+
+
+@router.post(
+    "/cancel",
+    response_class=HTMLResponse,
+    dependencies=[Depends(same_origin)],
+    max_body_size=MAX_FORM_BYTES,
+    form_limits={"max_files": 0},
+)
+async def cancel(
+    request: Request,
+    kind: Annotated[Cancellable, Form()],
+    generation: Annotated[int, Form()],
+    stays_available: Annotated[bool, Form()],
+) -> Response:
+    """Cancel the running load or rebuild, or the usage table's build (A-10), as the status's Cancel form asks.
+
+    Only what the form was shown for is cancelled, and only if the site still goes on serving an ontology, if the form
+    said so; else the status says why not. A job stops in its own time, which the status shows.
+
+    An htmx request gets the status fragment, and the reason if refused, for the page it's on; any other request is
+    redirected to the status page, or gets it, as a 409, with the reason.
+    """
+    refused: str | None = None
+    jobs: JobRunner = request.app.state.jobs
+    await jobs.current()  # another server worker's job, too
+    if kind is Cancellable.USAGE_TABLE:
+        if not await request.app.state.usage_tables.cancel_build(generation):
+            refused = "The build had already ended, so nothing was cancelled."
+    else:
+        try:
+            jobs.cancel(generation, kind is Cancellable.REBUILD, stays_available, request.state.user)
+        except NotCancelledError as error:
+            refused = str(error)
+    htmx = is_htmx(request)
+    if refused is None and not htmx:
+        return RedirectResponse(route_href(request, "job_status"), status.HTTP_303_SEE_OTHER)
+    return templates.TemplateResponse(
+        request,
+        "admin/_cancel_response.html" if htmx else "admin/status.html",
+        {**_status_context(request, await jobs.current()), "cancel_refused": refused},
+        status.HTTP_200_OK if htmx else status.HTTP_409_CONFLICT,  # htmx swaps in no error's response
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 REASONER_LABELS = {Reasoner.NONE: "None", Reasoner.ELK: "ELK", Reasoner.HERMIT: "HermiT"}
@@ -183,7 +250,8 @@ async def upload(request: Request) -> Response:
     On success, redirects to the upload page, which shows the job's progress; for a client that asks for JSON
     (`wants_json`), the redirect's body has the job's `generation`, by which to follow it in the status route's JSON. A
     refused upload gets the page with the reason: 400 if the request was invalid, 403 if it came from another site's
-    page, 409 if a job was already running, or what the last one no longer needs was still being removed, 413 if it's
+    page, 409 if a job was already running, or what the last one no longer needs was still being removed, or an admin
+    cancelled this one as the file arrived, 413 if it's
     larger than `MAX_UPLOAD_BYTES` (a gzipped file, than a fifth of it as sent, or than all of it decompressed), 507 if
     the jobs volume is full or would be, 500 if the file couldn't be stored for another reason. Or the reason as JSON,
     for a client that asks for it (`refusal`).
@@ -199,7 +267,7 @@ async def upload(request: Request) -> Response:
     except StorageError as error:
         code = status.HTTP_507_INSUFFICIENT_STORAGE if error.no_space else status.HTTP_500_INTERNAL_SERVER_ERROR
         return await refusal(request, str(error), code)
-    except JobFinishingError as error:
+    except (JobCancelledError, JobFinishingError) as error:
         return await refusal(request, str(error), status.HTTP_409_CONFLICT)
     except JobRunningError:
         return await refusal(request, "a load job is already running", status.HTTP_409_CONFLICT)

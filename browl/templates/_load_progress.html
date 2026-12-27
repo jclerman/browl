@@ -23,7 +23,7 @@
 <ol class="stepper" aria-label="Load stages">
   {% for step in steps %}
   <li class="step step-{{ step.state }}" tabindex="0" aria-describedby="step-tip-{{ step.stage }}"
-    {%- if step.state in ("current", "failed") %} aria-current="step"{% endif %}>
+    {%- if step.state in ("current", "failed", "cancelled") %} aria-current="step"{% endif %}>
     <span class="step-icon" aria-hidden="true"></span>
     <span class="step-label">{{ step.label }}</span>
     {% if step.note is not none %}<span class="step-note">{{ step.note }}</span>{% endif %}

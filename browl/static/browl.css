@@ -870,7 +870,8 @@ code {
 }
 
 .step-current,
-.step-failed {
+.step-failed,
+.step-cancelled {
   border-width: 2px;
 }
 
@@ -886,6 +887,13 @@ code {
   color: var(--failed-fg);
 }
 
+/* An admin's choice, not an error. */
+.pill-cancelled,
+.step-cancelled {
+  background: var(--bar-bg);
+  color: var(--fg);
+}
+
 .step-skipped {
   border-style: dashed;
 }
@@ -895,7 +903,8 @@ code {
 }
 
 .step-current .step-label,
-.step-failed .step-label {
+.step-failed .step-label,
+.step-cancelled .step-label {
   font-weight: 700;
 }
 
@@ -928,7 +937,8 @@ code {
   content: "✓";
 }
 
-.step-failed .step-icon::before {
+.step-failed .step-icon::before,
+.step-cancelled .step-icon::before {
   content: "✕";
 }
 

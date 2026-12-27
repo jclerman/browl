@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from browl.enums import JobStage, Reasoner
+from browl.enums import Cancellable, JobStage, Reasoner, SiteState
 from browl.jobs import JobState
 from browl.progress_text import count_of, format_duration
 
@@ -25,6 +25,7 @@ class StepState(StrEnum):
     CURRENT = "current"
     DONE = "done"
     FAILED = "failed"
+    CANCELLED = "cancelled"
     SKIPPED = "skipped"
 
 
@@ -38,16 +39,20 @@ class StageLabels(NamedTuple):
     current: str
     done: str
     failed: str
+    cancelled: str
     tooltip: str
 
 
 STAGE_LABELS = {
-    JobStage.UPLOADING: StageLabels("Upload", "Uploading", "Uploaded", "Upload Failed", "Receive the ontology file."),
+    JobStage.UPLOADING: StageLabels(
+        "Upload", "Uploading", "Uploaded", "Upload Failed", "Upload Cancelled", "Receive the ontology file."
+    ),
     JobStage.IMPORTS: StageLabels(
         "Read Ontology",
         "Reading Ontology",
         "Ontology Read",
         "Ontology Read Failed",
+        "Ontology Read Cancelled",
         "Parse the ontology, count its triples, and fetch its imports.",
     ),
     JobStage.REASONING: StageLabels(
@@ -55,6 +60,7 @@ STAGE_LABELS = {
         "Inferring Axioms",
         "Axioms Inferred",
         "Inference Failed",
+        "Inference Cancelled",
         "Add the axioms the chosen reasoner infers.",
     ),
     JobStage.LOADING: StageLabels(
@@ -62,6 +68,7 @@ STAGE_LABELS = {
         "Storing Triples",
         "Triples Stored",
         "Storing Failed",
+        "Storing Cancelled",
         "Write the triples into a new Fuseki store and index them.",
     ),
     JobStage.PRE_CACHING: StageLabels(
@@ -69,17 +76,28 @@ STAGE_LABELS = {
         "Pre-Caching",
         "Pre-Cached",
         "Pre-Caching Failed",
+        "Pre-Caching Cancelled",
         "Compute whole-ontology data and the search index.",
     ),
     JobStage.READY: StageLabels(
-        "Publish", "Publishing", "Published", "Publishing Failed", "Switch the site over to this load."
+        "Publish",
+        "Publishing",
+        "Published",
+        "Publishing Failed",
+        "Publishing Cancelled",
+        "Switch the site over to this load.",
     ),
 }
 """Each stage's labels: the labels read as what's to do, being done, or done (the internal names, e.g. "loading",
 would clash with "Load status")."""
 
 NO_REASONER = StageLabels(
-    "No Reasoner", "No Reasoner", "No Reasoner", "No Reasoner", "No reasoner was chosen, so no axioms are inferred."
+    "No Reasoner",
+    "No Reasoner",
+    "No Reasoner",
+    "No Reasoner",
+    "No Reasoner",
+    "No reasoner was chosen, so no axioms are inferred.",
 )
 """The reasoning stage's labels when the job has no reasoner: it's skipped."""
 
@@ -100,7 +118,8 @@ class Step:
         label: Its label for that state.
         tooltip: What the stage does.
         note: A second, smaller line, such as the reasoner's name; or None.
-        time: How long it took, if it's done or failed, or has run so far, if it's current; None if not known.
+        time: How long it took, if it's done, failed or cancelled, or has run so far, if it's current; None if not
+            known.
     """
 
     stage: JobStage
@@ -109,6 +128,25 @@ class Step:
     tooltip: str
     note: str | None = None
     time: str | None = None
+
+
+@dataclass(frozen=True)
+class CancelOffer:
+    """A Cancel button, and what its form says it was shown for, so that an outdated page cancels nothing else.
+
+    Attributes:
+        kind: What it cancels.
+        generation: The load it's of.
+        stays_available: Whether the site goes on serving an ontology then, as the question says.
+        label: The button's text.
+        question: What it asks first.
+    """
+
+    kind: Cancellable
+    generation: int
+    stays_available: bool
+    label: str
+    question: str
 
 
 @dataclass(frozen=True)
@@ -133,9 +171,9 @@ class Activity:
 def job_steps(job: JobState, now: datetime | None = None) -> list[Step]:
     """Return a box per stage for a job that has started, in the order they run.
 
-    A ready job's stages are all done, its last ("Publish") included. The reasoning stage of a job with no reasoner is
-    skipped, unless it failed there. A done or failed stage shows how long it took, and the current one how long it
-    has run so far, at `now` (the current time if not given).
+    A ready job's stages are all done, its last ("Publish") included. The reasoning stage of a job with no reasoner
+    is skipped, unless it failed there. A done, failed or cancelled stage shows how long it took, and the current
+    one how long it has run so far, at `now` (the current time if not given).
 
     >>> from datetime import UTC
     >>> now = datetime.now(UTC)
@@ -154,13 +192,13 @@ def job_steps(job: JobState, now: datetime | None = None) -> list[Step]:
         elif index > current:
             state = StepState.PENDING
         elif job.failed_stage is not None:
-            state = StepState.FAILED
+            state = StepState.CANCELLED if job.cancelled else StepState.FAILED
         else:
             state = StepState.CURRENT
         labels, note = STAGE_LABELS[stage], None
         if stage is JobStage.REASONING:
             note = REASONER_NAMES.get(job.reasoner)
-            if note is None and state is not StepState.FAILED:
+            if note is None and state not in (StepState.FAILED, StepState.CANCELLED):
                 labels, state = NO_REASONER, StepState.SKIPPED
         label = labels.pending if state is StepState.SKIPPED else getattr(labels, state)
         steps.append(Step(stage, state, label, labels.tooltip, note, _step_time(job, stage, state, now)))
@@ -170,7 +208,10 @@ def job_steps(job: JobState, now: datetime | None = None) -> list[Step]:
 def _step_time(job: JobState, stage: JobStage, state: StepState, now: datetime) -> str | None:
     if state is StepState.CURRENT and job.stage_started_at is not None:
         return format_duration((now - job.stage_started_at).total_seconds())
-    if state in (StepState.DONE, StepState.FAILED) and (seconds := job.stage_seconds.get(stage)) is not None:
+    if (
+        state in (StepState.DONE, StepState.FAILED, StepState.CANCELLED)
+        and (seconds := job.stage_seconds.get(stage)) is not None
+    ):
         return format_duration(seconds)
     return None
 
@@ -191,6 +232,33 @@ def running_activity(job: JobState, steps: list[Step], with_iri: bool = False) -
             iri = job.detail_iri if with_iri else None
             return Activity(step.label, step.time, job.detail, _percent(job.fraction), iri)
     return None
+
+
+def job_cancel_offer(job: JobState) -> CancelOffer | None:
+    """Return the offer to cancel the running job; None if none runs."""
+    if not job.running or job.generation is None:
+        return None
+    kind = Cancellable.REBUILD if job.is_rebuild else Cancellable.LOAD
+    stays_available = job.site is SiteState.AVAILABLE
+    if stays_available:
+        outcome = "The site keeps serving the current ontology."
+    elif job.served is None:  # none before this load, or it was taken down
+        outcome = "The site has no other ontology, so it will be “not available” until a new upload is loaded."
+    else:  # its derived data isn't current
+        outcome = (
+            "The site will be “not available” until a restart of browl tries the rebuild again, or a new upload is"
+            " loaded."
+        )
+    return CancelOffer(kind, job.generation, stays_available, f"Cancel {kind}", f"Cancel this {kind}? {outcome}")
+
+
+def usage_table_cancel_offer(generation: int) -> CancelOffer:
+    """Return the offer to cancel the build of a generation's usage table, which is running."""
+    question = (
+        "Cancel building the usage table? The site keeps serving the ontology, but the Usage tabs of the most used"
+        " entities stay at “Preparing…” until a restart of browl, or a new load, builds it."
+    )
+    return CancelOffer(Cancellable.USAGE_TABLE, generation, True, "Cancel build", question)
 
 
 def usage_table_activity(progress: "Progress", now: float | None = None) -> Activity:

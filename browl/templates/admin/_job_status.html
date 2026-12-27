@@ -3,18 +3,29 @@
    `static/upload.js` knows when the notice is out of date. #}
 {% from "_load_progress.html" import activity_panel, stepper %}
 {% from "times.html" import time_element %}
+{# With JS, htmx sends the form in place, which keeps the upload page's chosen file; it asks first (`static/confirm.js`).
+   Its request replaces a poll under way, whose response would replace this form. #}
+{% macro cancel_form(offer) %}
+<form class="cancel" method="post" action="{{ url_for('cancel').path }}" data-confirm="{{ offer.question }}"
+      hx-post="{{ url_for('cancel').path }}" hx-target="#job-status" hx-swap="outerHTML" hx-sync="#job-status:replace">
+  <input type="hidden" name="kind" value="{{ offer.kind }}">
+  <input type="hidden" name="generation" value="{{ offer.generation }}">
+  <input type="hidden" name="stays_available" value="{{ offer.stays_available | lower }}">
+  <button type="submit" class="button danger" id="cancel-{{ offer.kind }}">{{ offer.label }}</button>{# the id keeps its focus as polls replace it #}
+</form>
+{% endmacro %}
 <section id="job-status" class="job-status" aria-live="polite" data-waits-for="{{ 'load' if job.running else finishing or '' }}"
   {%- if uploads_wait or background is not none %} hx-get="{{ url_for('job_status').path }}
   {%- if not uploads_wait %}?{{ background_poll }}{% endif %}" hx-trigger="every {{ poll_s }}s" hx-swap="outerHTML"{% endif %}>
   {% if job.stage is none %}
   <p>No ontology has been loaded yet.</p>
   {% else %}
-  {% set outcome = "running" if job.running else "failed" if job.failed_stage is not none else "ready" %}
+  {% set outcome = "running" if job.running else "cancelled" if job.cancelled else "failed" if job.failed_stage is not none else "ready" %}
   <p class="job-summary">
     <span class="pill pill-{{ outcome }}">{{ outcome | capitalize }}</span>
     <span>Load {{ job.generation }} · started
       {{ time_element(job.started_at, seconds=True) }}
-      · {% if job.running %}running for{% elif outcome == "failed" %}failed after{% else %}took{% endif %} {{ elapsed }}</span>
+      · {% if job.running %}running for{% elif outcome != "ready" %}{{ outcome }} after{% else %}took{% endif %} {{ elapsed }}</span>
   </p>
   {{ stepper(steps) }}
   {# What the site serves, if it isn't this load. #}
@@ -30,15 +41,17 @@
   {% endif %}
   <div class="step-details">
     {% if activity is not none %}{{ activity_panel(activity, "step-panel-current") }}{% endif %}
-    {% for step in steps if step.state == "failed" %}
-    <p class="failure"><strong>{{ step.label }}</strong>: {{ job.reason }}</p>
+    {% if cancel is not none %}{{ cancel_form(cancel) }}{% endif %}
+    {% if cancelling %}<p>Cancelling…</p>{% endif %}
+    {% for step in steps if step.state in ("failed", "cancelled") %}
+    <p{% if step.state == "failed" %} class="failure"{% endif %}><strong>{{ step.label }}</strong>: {{ job.reason }}</p>
     {% endfor %}
     {% if job.upload_name is not none %}
     <p class="upload-file">
       File <code>{{ job.upload_name }}</code>, {{ job.upload_syntax }}
       {%- if job.upload_bytes is not none %},
       <span title="{{ '{:,}'.format(job.upload_bytes) }} bytes">{{ job.upload_bytes | filesizeformat }}</span>
-      {%- if job.failed_stage == "uploading" %} received before the failure
+      {%- if job.failed_stage == "uploading" %} received before {{ "it was cancelled" if job.cancelled else "the failure" }}
       {%- elif job.running and job.stage == "uploading" %} received so far{% endif %}
       {%- endif %}.
     </p>
@@ -66,9 +79,13 @@
       </ul>
     </details>
     {% endif %}
-    {% if background is not none or background_failed %}
+    {% if background is not none or background_failed or background_cancelled %}
     <h2 class="background-title">After publishing</h2>
     {% if background is not none %}{{ activity_panel(background, "background-1") }}{% endif %}
+    {% if background_cancel is not none %}{{ cancel_form(background_cancel) }}{% endif %}
+    {% if background_cancelled %}
+    <p>The usage table's build was cancelled. It's built when browl next starts, or after the next load.</p>
+    {% endif %}
     {% if background_failed %}
     <p class="failure">The usage table's build failed, so the Usage tab can't list usages; the app's log says why. It's
       tried again when the app next starts.</p>

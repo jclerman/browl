@@ -69,6 +69,7 @@
       }
       if (!fresh.querySelector(".load-notice")) {
         document.getElementById("upload-error")?.remove(); // an earlier upload's, which can be tried again
+        document.getElementById("cancel-refused").hidden = true; // of the load that has ended
       }
       document.title = fresh.title;
       document.querySelector(".site-name")?.remove();
@@ -201,7 +202,7 @@
   // during the update would find the load ended too, and once its element is replaced, htmx would follow its redirect,
   // which loads the page anew.
   document.addEventListener("htmx:beforeRequest", (event) => {
-    if ((sending || updating) && event.target.closest?.("#job-status")) {
+    if ((sending || updating) && event.target.id === "job-status") {
       event.preventDefault();
     }
   });

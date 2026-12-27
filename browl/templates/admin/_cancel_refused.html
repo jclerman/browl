@@ -1,0 +1,2 @@
+{# Why nothing was cancelled, or an empty place for it. It's outside the status, whose polls would remove it. #}
+<p id="cancel-refused" class="failure" role="alert"{% if not cancel_refused %} hidden{% endif %}{% if swap_in is defined %} hx-swap-oob="true"{% endif %}>{{ cancel_refused or "" }}</p>
