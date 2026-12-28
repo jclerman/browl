@@ -106,7 +106,7 @@ def _matching(
     schema: dict[str, Any] = {"type": "string", "pattern": f"^{pattern.pattern}$"}
     if examples:
         schema["examples"] = list(examples)
-    return (AfterValidator(check), WithJsonSchema(schema))
+    return AfterValidator(check), WithJsonSchema(schema)
 
 
 PrefixName = Annotated[str, *_matching(PREFIX_NAME, "a prefix name")]
