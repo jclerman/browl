@@ -9,8 +9,8 @@
 | browl/admin.py                  |      134 |        0 |    100.00% |           |
 | browl/annotation\_properties.py |       67 |        0 |    100.00% |           |
 | browl/annotations.py            |      160 |        2 |     98.75% |  208, 210 |
-| browl/api.py                    |      499 |        1 |     99.80% |       281 |
-| browl/api\_models.py            |      274 |        1 |     99.64% |       502 |
+| browl/api.py                    |      501 |        1 |     99.80% |       281 |
+| browl/api\_models.py            |      275 |        1 |     99.64% |       502 |
 | browl/api\_tokens.py            |      347 |        1 |     99.71% |       206 |
 | browl/app.py                    |      174 |        4 |     97.70% |111-112, 121-122 |
 | browl/auth.py                   |      264 |        2 |     99.24% |   116-117 |
@@ -76,7 +76,7 @@
 | browl/process.py                |      223 |        0 |    100.00% |           |
 | browl/progress\_text.py         |       12 |        0 |    100.00% |           |
 | browl/property\_usages.py       |       74 |        0 |    100.00% |           |
-| browl/rdf.py                    |      249 |        1 |     99.60% |       186 |
+| browl/rdf.py                    |      255 |        1 |     99.61% |       200 |
 | browl/rdf\_formats.py           |       42 |        0 |    100.00% |           |
 | browl/render.py                 |      300 |        9 |     97.00% |323, 357-358, 537, 553-555, 577-578 |
 | browl/render\_worker.py         |       87 |       18 |     79.31% |137-138, 148-149, 180-192, 196 |
@@ -100,7 +100,7 @@
 | browl/usage\_tables.py          |      332 |        2 |     99.40% |   175-176 |
 | browl/usages.py                 |      275 |        2 |     99.27% |  294, 394 |
 | browl/users\_page.py            |      137 |        0 |    100.00% |           |
-| **TOTAL**                       | **15250** |   **91** | **99.40%** |           |
+| **TOTAL**                       | **15259** |   **91** | **99.40%** |           |
 
 
 ## Setup coverage badge
