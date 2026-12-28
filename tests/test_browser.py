@@ -652,7 +652,11 @@ def hold_removal(server: OwnServer) -> asyncio.Event:
 
 
 def open_during_replacement(page: Page, server: OwnServer, path: str) -> tuple[asyncio.Event, asyncio.Event]:
-    """Open a page while a load that replaces another runs; return the gate that lets it end, and `hold_removal`'s."""
+    """Open a page while a load that replaces another runs; return the gate that lets it end, and `hold_removal`'s.
+
+    Waits until the page shows the stage the load is held at: a poll that brought it later would move what's below it,
+    such as Cancel, from under the pointer (#397).
+    """
     jobs = server.app.state.jobs
     load_stage(server, derived_stage())
     removed, loaded = hold_removal(server), asyncio.Event()
@@ -660,6 +664,7 @@ def open_during_replacement(page: Page, server: OwnServer, path: str) -> tuple[a
     server.call(jobs.start())
     page.goto(f"{server.url}{path}")
     expect(page.locator("#job-status .pill")).to_have_text("Running")
+    expect(page.locator("#job-status .step-current .step-label")).to_have_text("Storing Triples")
     mark(page)
     return loaded, removed
 
@@ -1539,6 +1544,39 @@ def test_cancel_pressed_across_polls(page: Page, status_server: OwnServer, path:
     else:
         page.mouse.up()
     expect(page.locator("#job-status .pill")).to_have_text("Canceled")  # shown by a poll
+    assert questions == [CANCEL_QUESTION]
+
+
+def test_cancel_pressed_as_status_replaced(page: Page, status_server: OwnServer) -> None:
+    """Check that a click on Cancel counts if its press arrives just as the status is replaced, as by a poll (#397).
+
+    WebKit works out anew what's hovered once a hovered element is removed. If it handles a press just before that, the
+    new button stops matching `:active`, though still held. Keeping the page busy in the timer that replaces the status,
+    until the press has arrived, makes that order certain.
+    """
+    questions = open_cancellable(page, status_server, STATUS)
+    page.get_by_role("button", name="Cancel load").hover()
+    page.evaluate(
+        """() => {
+            document.addEventListener("pointerdown", (event) => { window.held = event.target; }, { once: true });
+            setTimeout(() => {
+                const swap = { swapStyle: "outerHTML", swapDelay: 0, settleDelay: 0 };
+                htmx.swap("#job-status", document.getElementById("job-status").outerHTML, swap);
+                const end = performance.now() + 300;
+                while (performance.now() < end);
+            });
+        }"""
+    )
+    page.wait_for_timeout(50)
+    page.mouse.down()
+    for _ in range(2):
+        with page.expect_response(lambda response: response.request.method == "GET"):
+            pass
+    page.wait_for_timeout(50)  # for the response to be swapped in, if it were
+    assert page.evaluate("held.id") == "cancel-load"
+    assert page.evaluate("held.isConnected"), "a poll replaced the button while it was pressed"
+    page.mouse.up()
+    expect(page.locator("#job-status .pill")).to_have_text("Canceled")
     assert questions == [CANCEL_QUESTION]
 
 
