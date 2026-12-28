@@ -8,7 +8,7 @@ as RDF terms or N-Triples.
 import hashlib
 import json
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any, Self
 
@@ -79,6 +79,7 @@ def _literal_pattern(prefix: str) -> str:
 PREFIX_NAME = re.compile(r"([A-Za-z_][A-Za-z0-9._-]*)?")
 """A CURIE prefix name browl accepts, in configuration or from an ontology: ASCII, and empty for the default prefix."""
 
+_CURIE = re.compile(rf"{PREFIX_NAME.pattern}:{_IRI_CHAR}+")
 _CURIE_OR_IRI = re.compile(rf"(?:{_SCHEME}|{PREFIX_NAME.pattern}:){_IRI_CHAR}*")
 
 
@@ -87,11 +88,14 @@ def _valid_after_colon(value: str) -> bool:
     return is_iri("a:" + value.partition(":")[2])
 
 
-def _matching(pattern: re.Pattern[str], what: str, also: Callable[[str], bool] | None = None) -> Any:
+def _matching(
+    pattern: re.Pattern[str], what: str, also: Callable[[str], bool] | None = None, examples: Sequence[str] = ()
+) -> Any:
     """Return pydantic metadata that requires a string to match a pattern, as `what`, and gives it in the JSON Schema.
 
     The patterns given are ECMA-262 too, as JSON Schema needs (see `_IRI_CHAR`). A string must pass `also` too, if
-    given, which the JSON Schema leaves out, so its pattern is looser than the check.
+    given, which the JSON Schema leaves out, so its pattern is looser than the check. The JSON Schema gives any
+    `examples`, which a `Field` beside this metadata can't add.
     """
 
     def check(value: str) -> str:
@@ -99,11 +103,19 @@ def _matching(pattern: re.Pattern[str], what: str, also: Callable[[str], bool] |
             raise ValueError(f"not {what}: {value[:200]!r}")
         return value
 
-    return (AfterValidator(check), WithJsonSchema({"type": "string", "pattern": f"^{pattern.pattern}$"}))
+    schema: dict[str, Any] = {"type": "string", "pattern": f"^{pattern.pattern}$"}
+    if examples:
+        schema["examples"] = list(examples)
+    return (AfterValidator(check), WithJsonSchema(schema))
 
 
 PrefixName = Annotated[str, *_matching(PREFIX_NAME, "a prefix name")]
 """A CURIE prefix name (`PREFIX_NAME`), for settings and the API."""
+Curie = Annotated[str, *_matching(_CURIE, "a CURIE", examples=("schema:Person", "skos:Concept", "wd:Q42"))]
+"""A CURIE browl makes from an IRI (`browl.names.curie`), for the API: a prefix name, a colon, and the IRI's rest.
+
+The rest is checked only for the characters Turtle allows in an IRI, as a store loaded under an earlier, looser rule may
+hold invalid IRIs (DESIGN.md §2.4, "IRIs"). Syntax doesn't tell a CURIE from an IRI, so many IRIs match too."""
 CurieOrIRI = Annotated[str, *_matching(_CURIE_OR_IRI, "an IRI or a CURIE", _valid_after_colon)]
 """An IRI, or a CURIE: a scheme or a prefix name (`PREFIX_NAME`) and a colon, then what may follow an IRI's scheme.
 

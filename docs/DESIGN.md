@@ -4232,6 +4232,9 @@ Settled in P-33:
   and `read_nodes` take a larger `group_names`, `read_usage_tab` and `read_member_page` a page size, `read_usage_tab`
   also `per_subject` to page by subject, or `only` for one subject's usages, `SearchQuery.exact` stops before the prefix
   matches). Details settled while building:
+  - A `curie` field's schema has a pattern and examples (`browl.rdf.Curie`), as JSON Schema has no format for CURIEs.
+    The pattern can't tell one from an IRI, and allows what a store loaded under the earlier IRI rule may hold (2.4,
+    "IRIs"). Parameters named `iri` take only full IRIs; search's `q` takes CURIEs too.
   - A page past the last is 404 (page 1 always exists, empty if there's nothing); for search, while its total is
     exact. `page` is at most 10⁹.
   - The Usage page is paged by subject: its `items` are the usages by subject, as the tab groups them, the usages with

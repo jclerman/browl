@@ -861,7 +861,13 @@ class SearchParams(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    q: Annotated[str, Field(description="The text to find. To list entities without one, use `entities`.")]
+    q: Annotated[
+        str,
+        Field(
+            description="The text to find, or an entity's CURIE, with any of the site's prefixes, or its full IRI. To"
+            " list entities without one, use `entities`."
+        ),
+    ]
     match: Annotated[
         Literal["exact", "all"],
         Field(
@@ -874,7 +880,7 @@ class SearchParams(BaseModel):
         Field(description="The entity types to find, e.g. `class` or `object-property`; all if none."),
     ] = None
     property: Annotated[
-        list[str] | None,
+        list[IRI] | None,
         Field(
             description="The properties to search, by IRI, from those that `search/properties` lists. If none is given,"
             " those it marks `by_default` are searched.",

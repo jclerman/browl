@@ -4,6 +4,7 @@ import copy
 import pickle
 
 import pytest
+import regress
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from browl.iris import IRI_EXAMPLES, is_iri
@@ -14,6 +15,7 @@ from browl.rdf import (
     XSD,
     XSD_STRING,
     BlankNode,
+    Curie,
     CurieOrIRI,
     Literal,
     RDFSyntaxError,
@@ -223,6 +225,25 @@ def test_iri_rejects(value: str) -> None:
     """Check that an IRI must be valid (`tests/test_iris.py` has the grammar's cases)."""
     with pytest.raises(RDFSyntaxError, match="not a valid IRI"):
         IRI(value)
+
+
+@pytest.mark.parametrize(
+    ("value", "valid"),
+    [
+        *((value, True) for value in ("rdfs:label", ":x", "_p:x", "ex:a/b#c", "ex:é", "ex:a:b", "ex:b#c#d")),
+        *((value, False) for value in ("rdfs", "ex:", ":", "", "1x:a", "é:a", "ex:a b", "ex:<a>", "ex:a\n")),
+    ],
+)
+def test_curie(value: str, valid: bool) -> None:
+    """Check that a CURIE has a prefix name, maybe empty, and a rest, which may be invalid in an older store."""
+    adapter = TypeAdapter(Curie)
+    schema = adapter.json_schema()
+    assert (regress.Regex(schema["pattern"], "u").find(value) is not None) == valid
+    if valid:
+        assert adapter.validate_python(value) == value
+    else:
+        with pytest.raises(ValidationError, match="not a CURIE: "):
+            adapter.validate_python(value)
 
 
 @pytest.mark.parametrize(

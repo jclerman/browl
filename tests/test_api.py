@@ -2105,6 +2105,27 @@ def test_search_properties_empty_name_property(data_dir: Path) -> None:
     assert (listed["name"], listed["by_default"]) == ("rdfs:comment", True)
 
 
+def test_search_malformed_property(client: TestClient) -> None:
+    """Check that a property that isn't an IRI gets FastAPI's errors, not a message that search doesn't have it."""
+    assert error(client, "search", 400, q="x", property=[ex("note"), "a b"])[0]["loc"] == ["query", "property", 1]
+
+
+def test_openapi_curies(client: TestClient) -> None:
+    """Check that each `curie` in the schema has a CURIE's pattern, and examples that match it."""
+    schemas = get(client, "openapi.json")["components"]["schemas"]
+    curies = {
+        name: schema["properties"]["curie"]
+        for name, schema in schemas.items()
+        if "curie" in schema.get("properties", {})
+    }
+    assert set(curies) == {"EntityHeader", "ListedEntity", "ListedIndividual", "SearchResult"}
+    for curie in curies.values():
+        string, null = curie["anyOf"]
+        assert null == {"type": "null"}
+        assert string["examples"]
+        assert all(re.search(string["pattern"], example) for example in string["examples"])
+
+
 def test_search_empty_property_finds_ids(client: TestClient) -> None:
     """Check that a search of an empty property still finds an entity by its IRI, and unknown properties are named."""
     [result] = get(client, "search", q=ex("Top"), property=ex("note"))["items"]

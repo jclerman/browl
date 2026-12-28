@@ -44,7 +44,7 @@ from browl.hierarchy import TreeNode
 from browl.jobtypes import ImportResult
 from browl.links import EntityLink, no_link
 from browl.overview import shown_name
-from browl.rdf import IRI, LanguageTag, PrefixName
+from browl.rdf import IRI, Curie, LanguageTag, PrefixName
 from browl.token_labels import MAX_LABEL_CHARS, parse_label
 
 API_TITLE = "browl JSON API"
@@ -546,7 +546,8 @@ class Ontology(Documented, BaseModel):
             which aren't counted here unless they're OWL's built-in ones, such as `rdfs:label`.
         axiom_counts: How many of the ontology's own axioms, without its imports, there are of each kind.
         prefixes: The prefixes the site's CURIEs use, name → namespace, by name: the first
-            `browl.home.MAX_PREFIXES` (1,000).
+            `browl.home.MAX_PREFIXES` (1,000). A CURIE stands for its prefix's namespace followed by what's after its
+            first colon.
         prefix_count: How many prefixes there are in all.
         triples: How many triples the ontology holds, without its imports; None if unknown.
         imports: Its imports, direct and indirect, each loaded, with its triple count, or dropped, with why; None if
@@ -595,7 +596,8 @@ class EntityHeader(LinkedEntity):
 
     Attributes:
         iri: Its IRI.
-        curie: Its CURIE; None if no prefix covers it.
+        curie: Its CURIE: its IRI, with the namespace of one of the site's prefixes (`ontology`'s `prefixes`) replaced
+            by the prefix's name and a colon. None if no prefix covers it.
         name: Its display name, else its IRI, as its page shows it.
         href: Its page's root-relative link.
         types: Its types; a punned IRI has several.
@@ -606,7 +608,7 @@ class EntityHeader(LinkedEntity):
         more_equivalents: Whether the group has more members than `browl.overview.MAX_EQUIVALENTS` (1,000), left out.
     """
 
-    curie: str | None
+    curie: Curie | None
     types: list[EntityType]
     undeclared: bool = False
     equivalents: list[EntityLink]
@@ -804,14 +806,15 @@ class ListedEntity(LinkedEntity):
         name_truncated: Whether `name` was cut short. `entity/annotations` gives the whole label, but not for an IRI
             that's only a datatype, which has no page.
         href: Its page's root-relative link; None if it's only a datatype, which has no page.
-        curie: Its CURIE; None if no prefix covers it.
+        curie: Its CURIE: its IRI, with the namespace of one of the site's prefixes (`ontology`'s `prefixes`) replaced
+            by the prefix's name and a colon. None if no prefix covers it.
         types: Its types as an OWL entity, all of them, whichever were asked for.
         undeclared: Whether it's an annotation property the ontology uses but doesn't declare, though OWL 2 DL
             requires it to; never a built-in one, such as `rdfs:label`.
     """
 
     name_truncated: bool
-    curie: str | None
+    curie: Curie | None
     types: list[OWLEntityType]
     undeclared: bool = False
 
@@ -873,7 +876,8 @@ class SearchResult(LinkedEntity):
         iri: Its IRI; a punned IRI is one result.
         name: Its name.
         href: Its page's root-relative link.
-        curie: Its CURIE; None if no prefix covers it.
+        curie: Its CURIE: its IRI, with the namespace of one of the site's prefixes (`ontology`'s `prefixes`) replaced
+            by the prefix's name and a colon. None if no prefix covers it.
         types: Its types that the query's `type=` allows.
         undeclared: Whether it's an annotation property the ontology uses but doesn't declare, though OWL 2 DL
             requires it to; never a built-in one, such as `rdfs:label`.
@@ -886,7 +890,7 @@ class SearchResult(LinkedEntity):
             whether it's the query, without surrounding whitespace, rather than a CURIE it starts, or a word of one.
     """
 
-    curie: str | None
+    curie: Curie | None
     types: list[EntityType]
     undeclared: bool = False
     value: str
