@@ -579,8 +579,10 @@ def test_stage_lines(page: Page, status_server: OwnServer, stage: JobStage, done
         page.get_by_role("button", name="Cancel load").click()
         expect(page.locator("#job-status .step-canceled .step-label")).to_have_text(STAGE_LABELS[stage].canceled)
     expect(page.locator("#job-status .step-skipped")).to_have_count(1)
-    lines = page.locator("#job-status .step:not(:last-child)").evaluate_all(
-        """(steps) => steps.map((each) => getComputedStyle(each, "::after").backgroundColor)"""
+    # Found and measured in one call: a poll between the two would replace the steps, and a removed one has no style.
+    lines = page.evaluate(
+        """() => Array.from(document.querySelectorAll("#job-status .step:not(:last-child)"),
+            (each) => getComputedStyle(each, "::after").backgroundColor)"""
     )
     assert lines == [token_color(page, "done-fg")] * done + [token_color(page, "border")] * (5 - done)
 

@@ -510,7 +510,8 @@ The database is the job state's source of truth, so nothing here ties browl to o
 
 Uberon went from upload file to ready in 7 s without reasoning, measured end to end in S-4
 ([findings](../research/S-4/README.md)), which estimated NCBITaxon at about 5 minutes. With today's pre-caching,
-NCBITaxon takes 9 minutes, and RadLex 20 s ([BENCHMARKS.md](BENCHMARKS.md)).
+NCBITaxon takes 9–10 minutes, and RadLex 21–28 s, with 2 CPU cores per container
+([BENCHMARKS.md](BENCHMARKS.md)).
 
 **Replacing the served load** (P-86, U-16). A load, or generation, has its files on the jobs volume, its store in
 Fuseki, its derived database and its usage table. Pages, search, downloads and the API read the served one's, whatever

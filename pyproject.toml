@@ -10,7 +10,7 @@ dynamic = ["version", "dependencies"]
 keywords = ["owl", "ontology", "semantic web", "rdf", "sparql", "linked data", "fastapi"]
 # No license classifier: PEP 639 forbids one alongside the license expression above.
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Environment :: Web Environment",
     "Framework :: FastAPI",
     "Intended Audience :: Science/Research",
@@ -245,8 +245,8 @@ allowed-confusables = ["–"]
 "research/**" = ["D", "T20"]
 # Deployment checks, run in a container, report by printing.
 "docker/**" = ["T20"]
-# The query benchmark reports its timings by printing.
-"scripts/benchmark_queries.py" = ["T20"]
+# The benchmarks report their results by printing.
+"scripts/benchmark_tools/**" = ["T20"]
 
 [tool.ruff.lint.pydocstyle]
 # Which docstring style D enforces (Google style, per AGENTS.md).
