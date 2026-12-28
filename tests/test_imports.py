@@ -716,7 +716,11 @@ async def test_turtle_parse_error_not_tags(settings: Settings, tmp_path: Path, c
         await list_rdf_imports(path, FileSyntax.TURTLE, settings)
 
 
-@pytest.mark.parametrize("content", [b"\x1f\x8bnot gzip", gzip.compress(b'<x:a> <x:p> "x"@en_US .' * 99)[:-20]])
+@pytest.mark.parametrize(
+    "content",
+    [b"\x1f\x8bnot gzip", gzip.compress(b'<x:a> <x:p> "x"@en_US .' * 99, mtime=0)[:-20]],
+    ids=["not-gzip", "cut-short"],
+)
 def test_tags_breaking_turtle_corrupt(tmp_path: Path, content: bytes) -> None:
     """Check that a corrupt gzipped document, or one cut short, isn't searched for tags."""
     path = tmp_path / "o.ttl.gz"
