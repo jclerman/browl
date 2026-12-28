@@ -8,6 +8,7 @@ import regress
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from browl.iris import IRI_EXAMPLES, is_iri
+from browl.language_tags import is_language_tag
 from browl.rdf import (
     IRI,
     RDF_DIR_LANG_STRING,
@@ -17,6 +18,7 @@ from browl.rdf import (
     BlankNode,
     Curie,
     CurieOrIRI,
+    LanguageTag,
     Literal,
     RDFSyntaxError,
     check_ntriples_triple,
@@ -324,6 +326,15 @@ def test_literal_invalid_stored_datatype() -> None:
     check_ntriples_triple(f'<x:a> <x:p> "l"^^<{datatype}> .')
     with pytest.raises(RDFSyntaxError, match="not a valid IRI"):
         Literal("l", datatype)
+
+
+@pytest.mark.parametrize("tag", ["de-1996", "en-x-mine", "en-abcdefghij"])
+def test_literal_unsupported_stored_tag(tag: str) -> None:
+    """Check that a stored language tag a load now refuses is read, as a store from before that check may hold one."""
+    assert not is_language_tag(tag)
+    assert parse_tsv_row(f'"x"@{tag}', 1) == (Literal("x", RDF_LANG_STRING, tag),)
+    check_ntriples_triple(f'<x:a> <x:p> "x"@{tag} .')
+    assert TypeAdapter(LanguageTag).validate_python(tag) == tag  # as the API's responses give it
 
 
 @pytest.mark.parametrize("cell", ["<http://example.org/a\\u0020b>", '"x"^^<http://example.org/\\u003c>'])

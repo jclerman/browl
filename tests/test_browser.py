@@ -56,7 +56,7 @@ from browl.hierarchy_column import MAX_COLUMN_DEPTH, SELF_TYPED, IndividualTypes
 from browl.home import Home
 from browl.job_view import STAGE_LABELS, CancelOffer
 from browl.jobs import AN_ADMIN, JobCancelledError, JobContext, JobState, StageFunction
-from browl.jobtypes import ImportResult, StageError
+from browl.jobtypes import ImportResult, StageError, UnregisteredTags
 from browl.links import EntityLink
 from browl.overview import ReadAxioms
 from browl.pager import PageNotFoundError
@@ -13578,6 +13578,24 @@ def open_narrow(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: 
     nav.get_by_text("Browse", exact=True).click()
     expect(nav.get_by_role("link", name="Classes")).to_be_visible()
     expect(hierarchy_column(page)).to_be_visible()
+
+
+@scans("status with tags to check")
+def open_status_tags(page: Page, live_server: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the status of a load with unregistered language tags, in the upload and an import."""
+    server = live_server(make_app())
+
+    async def imports(context: JobContext) -> None:
+        context.imports.append(ImportResult(f"{EX}/a", triples=5))
+        context.unregistered_tags += [
+            UnregisteredTags(None, ("en-yue", "jp"), 12),
+            UnregisteredTags(f"{EX}/a", ("jp",), 1),
+        ]
+
+    server.app.state.jobs.register(JobStage.IMPORTS, imports)
+    load_stage(server, derived_stage())
+    page.goto(f"{server.url}{STATUS}")
+    expect(page.locator(".unregistered-tags li")).to_have_count(2)
 
 
 @scans("status")

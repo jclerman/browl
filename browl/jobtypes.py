@@ -1,4 +1,4 @@
-"""What load jobs share with the code of their stages: the imports' results, and `StageError`.
+"""What load jobs share with the code of their stages: the imports' results, the tags to warn of, and `StageError`.
 
 They're apart from the job runner (`browl.jobs`) so that pre-caching's build keys, which cover the code pre-caching
 imports, don't cover the runner (DESIGN.md §2.5, Build keys).
@@ -30,6 +30,21 @@ class ImportResult:
     def dropped(self) -> bool:
         """Whether it couldn't be fetched, or wasn't allowed, so it isn't part of the served ontology."""
         return self.reason is not None
+
+
+@validated_dataclass(frozen=True, config=ConfigDict(extra="forbid"))
+class UnregisteredTags:
+    """A loaded document's language tags whose language isn't registered, which may be mistakes, e.g. `jp` for `ja`.
+
+    Attributes:
+        iri: The import's IRI; None for the upload.
+        tags: The first few, as Jena writes them.
+        count: How many distinct ones it has, among the tags looked up (`browl.imports.MAX_TAGS_KEPT`).
+    """
+
+    iri: str | None
+    tags: tuple[str, ...]
+    count: NonNegativeInt
 
 
 class StageError(Exception):

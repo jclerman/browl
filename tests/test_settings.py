@@ -15,7 +15,7 @@ AUTH = {
     "SEED_ADMINS": '["Admin@Example.org"]',
 }
 
-INVALID_TAG = "invalid language tags"
+INVALID_TAG = "language tags browl doesn't support, or whose language isn't registered with IANA"
 DUPLICATES = "duplicate entries"
 HEAP_SIZE = "must be a size in -Xmx syntax"
 PREFIX_RULE = "must start with '_' and be one path segment"
@@ -235,8 +235,8 @@ def test_only_uppercase_env_names_are_read(
         ("LANGUAGE_RANKING", '["en_US"]', f"{INVALID_TAG}: en_us$"),
         ("LANGUAGE_RANKING", '["toolonglanguage"]', f"{INVALID_TAG}: toolonglanguage$"),
         ("LANGUAGE_RANKING", '["xx"]', f"{INVALID_TAG}: xx$"),
-        ("LANGUAGE_RANKING", '["en-yy"]', f"{INVALID_TAG}: en-yy$"),
-        ("LANGUAGE_RANKING", '["en-latm"]', f"{INVALID_TAG}: en-latm$"),
+        ("LANGUAGE_RANKING", '["en-yue"]', f"{INVALID_TAG}: en-yue$"),
+        ("LANGUAGE_RANKING", '["de-1996"]', f"{INVALID_TAG}: de-1996$"),
         ("LANGUAGE_RANKING", '["en-gb-foo"]', f"{INVALID_TAG}: en-gb-foo$"),
         ("LANGUAGE_RANKING", '"en"', "should be a valid list"),
         ("NAME_PROPERTIES", "[]", "at least 1 item"),

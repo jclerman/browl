@@ -28,6 +28,9 @@ IMPORTS STAGE: a breadth-first walk over the import closure, starting from the u
   │        can't be parsed ──► DROPPED  (the upload: the job FAILS)
   │     CHECK every IRI against RFC 3987, in riot's N-Triples (for OFN: riot over its Turtle)
   │        an invalid IRI ──► DROPPED  (the upload: the job FAILS, quoting the first ten)
+  │     CHECK every language tag's form, in the same N-Triples
+  │        an unsupported tag ──► DROPPED  (the upload: the job FAILS, quoting the first ten)
+  │        a language not registered with IANA ──► loaded, with a warning on the status page
   │     for each new import IRI but the upload's own   (≤ 100 attempts; deadline for the whole stage)
   │        POLICY   http/https only; public address; no port browsers block;
   │                 checked again on each redirect ────────────────────── no ──► DROPPED
@@ -72,6 +75,7 @@ In the sandbox it can't reach the network or anything secret.
 | Lists the upload's imports | riot | riot | OWLAPI [sandbox] | OWLAPI [sandbox] |
 | Lists fetched imports | riot for RDF, OWLAPI for OFN | same | same | same |
 | Checks IRIs (RFC 3987, `browl.iris`) | riot | riot | riot, over `converted.ttl` | riot, over `converted.ttl` |
+| Checks language tags (`browl.language_tags`) | riot | riot | riot, over `converted.ttl` | riot, over `converted.ttl` |
 | ROBOT run on the upload | none | reason | none | reason, over `converted.ttl` |
 | Loaded into the default graph | the upload | `reasoned.ttl` | `converted.ttl` | `reasoned.ttl` |
 | What follows `owl:imports` | nothing; only browl's fetcher fetches | ROBOT, through the catalog | nothing | ROBOT |
@@ -108,6 +112,9 @@ In the sandbox it can't reach the network or anything secret.
 - **The IRI check:** every IRI the upload and each import hold must be valid by RFC 3987 (`browl.iris.is_iri`), so none
   that isn't reaches the store, ROBOT or the derived database ([DESIGN.md §2.4](DESIGN.md#24-load-pipeline), "IRIs").
   It reads `riot`'s output for RDF, and for OFN, a second `riot` pass over the Turtle the OWLAPI wrote.
+- **The language tag check:** every language tag must have a form browl supports (`browl.language_tags.is_language_tag`):
+  a language, which an extended language, a script and a region may follow. One whose language isn't registered is
+  loaded, with a warning ([DESIGN.md §2.4](DESIGN.md#24-load-pipeline), "Language tags").
 - **The recursion:** each fetched import is listed in turn, so the whole closure is followed.
 - **The catalog**, which gives ROBOT the fetched files and maps dropped imports to an empty ontology.
 - **Converting OFN to Turtle**, even without a reasoner, since `tdbloader` reads only RDF. The lister does it in the

@@ -4,11 +4,11 @@ import logging
 import re
 from pathlib import Path
 
-import langcodes
 from pydantic import AliasGenerator, Field, HttpUrl, SecretStr, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from browl.emails import canonical_email, parse_email
+from browl.language_tags import is_language_tag, is_registered
 from browl.rdf import IRI, IRI_SCHEME, CurieOrIRI, PrefixName
 from browl.routes import DEFAULT_RESERVED_PREFIX
 
@@ -215,13 +215,15 @@ class Settings(BaseSettings):
     @classmethod
     def check_language_ranking(cls, value: list[str]) -> list[str]:
         """Lowercase and check the language tags, appending `UNTAGGED` when it isn't listed (O-5)."""
-        # Tags must be registered BCP 47 tags. They're lowercased (RDF compares tags case-insensitively) but not
-        # standardized: `iw` stays `iw`, not `he`, so it still matches literals tagged `iw`. langcodes accepts `_`
-        # as a separator; BCP 47 and RDF don't.
+        # The tags are lowercased (RDF compares tags case-insensitively) but not standardized: `iw` stays `iw`, not
+        # `he`, so it still matches literals tagged `iw`.
         ranking = [tag.lower() for tag in value]
-        invalid = [tag for tag in ranking if tag != UNTAGGED and ("_" in tag or not langcodes.tag_is_valid(tag))]
+        invalid = [tag for tag in ranking if tag != UNTAGGED and not (is_language_tag(tag) and is_registered(tag))]
         if invalid:
-            raise ValueError(f"invalid language tags: {', '.join(invalid)}")
+            raise ValueError(
+                "language tags browl doesn't support, or whose language isn't registered with IANA:"
+                f" {', '.join(invalid)}"
+            )
         if UNTAGGED not in ranking:
             ranking.append(UNTAGGED)
         return ranking

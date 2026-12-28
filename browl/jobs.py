@@ -20,7 +20,7 @@ from typing import IO, Any, Self
 import httpx2
 
 from browl.enums import Cancellable, JobStage, Reasoner, SiteState, Work
-from browl.jobtypes import ImportResult, StageError
+from browl.jobtypes import ImportResult, StageError, UnregisteredTags
 from browl.settings import Settings
 from browl.tasks import to_thread_shielded, wait_to_end
 from browl.token_labels import number_repeated
@@ -249,16 +249,26 @@ MIGRATIONS: list[str] = [
     ALTER TABLE job ADD COLUMN last_generation INTEGER;
     UPDATE job SET last_generation = generation;
     """,
+    # Version 15 (#393): the files' language tags whose language isn't registered, as a JSON list of
+    # `UnregisteredTags`; '[]' for a load from before they were checked.
+    """
+    ALTER TABLE job ADD COLUMN unregistered_tags TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE served ADD COLUMN unregistered_tags TEXT NOT NULL DEFAULT '[]';
+    """,
 ]
 """The persistent database's schema migrations: entry n migrates from version n to n + 1."""
 
 
-def _imports_json(imports: tuple[ImportResult, ...]) -> str:
-    return json.dumps([vars(result) for result in imports])
+def _records_json(records: tuple[ImportResult | UnregisteredTags, ...]) -> str:
+    return json.dumps([vars(record) for record in records])
 
 
 def _imports_from_json(text: str) -> tuple[ImportResult, ...]:
     return tuple(ImportResult(**result) for result in json.loads(text))
+
+
+def _tags_from_json(text: str) -> tuple[UnregisteredTags, ...]:
+    return tuple(UnregisteredTags(**found) for found in json.loads(text))
 
 
 BACKGROUND_STAGES = (JobStage.IMPORTS, JobStage.REASONING, JobStage.LOADING, JobStage.PRE_CACHING)
@@ -285,6 +295,7 @@ class LoadRecord:
         sha256: The SHA-256 of each file it kept to download, by name (`JobContext.sha256`); empty until recorded.
         single_gzip_member: Whether the upload is gzipped as one member (`JobContext.single_gzip_member`); False until
             recorded, as with `sha256`.
+        unregistered_tags: The language tags to warn admins about, in the upload and each import that has any.
     """
 
     reasoner: Reasoner = Reasoner.NONE
@@ -298,6 +309,7 @@ class LoadRecord:
     declared_annotation_properties: frozenset[str] | None = None
     sha256: Mapping[str, str] = field(default_factory=dict)
     single_gzip_member: bool = False
+    unregistered_tags: tuple[UnregisteredTags, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -490,7 +502,8 @@ _CODECS: dict[str, tuple[Callable[[Any], Any], Callable[[Any], Any]]] = {
     "finished_at": _TIME,
     "failed_stage": (str, JobStage),
     "reasoner": (str, Reasoner),
-    "imports": (_imports_json, _imports_from_json),
+    "imports": (_records_json, _imports_from_json),
+    "unregistered_tags": (_records_json, _tags_from_json),
     "prefixes": _JSON,
     "stage_started_at": _TIME,
     "stage_seconds": (json.dumps, lambda text: {JobStage(stage): time for stage, time in json.loads(text).items()}),
@@ -722,6 +735,7 @@ class JobContext:
             content under its name without `.gz`.
         single_gzip_member: Whether the upload is gzipped as one gzip member with no padding after it, which HTTP
             clients decode whole, so its download may be sent as stored with `Content-Encoding: gzip`.
+        unregistered_tags: The language tags to warn admins about, found by the imports stage.
         on_progress: Records the running stage's progress (`report`); the job runner sets it.
     """
 
@@ -742,6 +756,7 @@ class JobContext:
     declared_annotation_properties: frozenset[str] | None = None
     sha256: dict[str, str] = field(default_factory=dict)
     single_gzip_member: bool = False
+    unregistered_tags: list[UnregisteredTags] = field(default_factory=list)
     on_progress: Callable[[str, float | None, str | None], None] | None = field(default=None, repr=False)
 
     def report(self, detail: str, fraction: float | None = None, iri: str | None = None) -> None:
@@ -1157,6 +1172,7 @@ class JobRunner:
             declared_annotation_properties=state.declared_annotation_properties,
             sha256=dict(state.sha256),
             single_gzip_member=state.single_gzip_member,
+            unregistered_tags=list(state.unregistered_tags),
             started_at=state.started_at,
             on_progress=self._report,
         )
@@ -1425,7 +1441,7 @@ class JobRunner:
             self._record_end(self._state.failed(reason or STOPPED_UNRECORDED))
 
     def _with_results(self, context: JobContext) -> JobState:
-        """Return the state with what the stages have found so far: imports, triples, prefixes, declarations, hashes."""
+        """Return the state with what the stages have found so far, e.g. imports, triples and prefixes."""
         return replace(
             self._state,
             imports=tuple(context.imports),
@@ -1434,6 +1450,7 @@ class JobRunner:
             declared_annotation_properties=context.declared_annotation_properties,
             sha256=dict(context.sha256),
             single_gzip_member=context.single_gzip_member,
+            unregistered_tags=tuple(context.unregistered_tags),
         )
 
     async def _run(self, context: JobContext, stages: Mapping[JobStage, StageFunction] | None = None) -> None:

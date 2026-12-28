@@ -75,6 +75,10 @@ comments:
       last_generation: >-
         The highest generation number a job has had; higher than generation while the latest job is a rebuild of the
         served load after a later one failed.
+      unregistered_tags: >-
+        The language tags to warn admins about, as their languages aren't registered with IANA (#393): a JSON list with
+        an object for the upload (iri null) and each import that has any, with the first ten tags and how many there
+        are; '[]' until the imports stage has checked them, and for a load from before the check.
   - table: served
     tableComment: >-
       The load whose ontology the site serves (P-86; browl.jobs.ServedLoad), at most one row, kept apart from the
@@ -101,6 +105,7 @@ comments:
         The SHA-256 of each file it kept to download, as in job. One that's lacking, as in a load stored before they
         were recorded, is added at startup (DESIGN.md 2.4, Downloads).
       single_gzip_member: Whether the upload is gzipped as one gzip member, as in job.
+      unregistered_tags: The language tags to warn admins about, as in job.
   - table: account
     tableComment: >-
       Users added in the UI (DESIGN.md 2.11), admins or not: a signed-in user whose verified email is here has its role,

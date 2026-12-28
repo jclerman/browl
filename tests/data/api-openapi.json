@@ -3269,7 +3269,13 @@
                 "type": "null"
               }
             ],
-            "description": "Its language tag, if it has one.",
+            "description": "Its language tag, lowercased, if it has one; with its base direction, if it has one (RDF 1.2), e.g. `ar--rtl`.",
+            "examples": [
+              "en",
+              "en-us",
+              "zh-hant-tw",
+              "es-419"
+            ],
             "title": "Language"
           },
           "lexical": {
@@ -3335,6 +3341,12 @@
           "language": {
             "anyOf": [
               {
+                "examples": [
+                  "en",
+                  "en-us",
+                  "zh-hant-tw",
+                  "es-419"
+                ],
                 "pattern": "^[a-z]+(?:-[a-z0-9]+)*$",
                 "type": "string"
               },
@@ -5078,6 +5090,12 @@
           "language": {
             "anyOf": [
               {
+                "examples": [
+                  "en",
+                  "en-us",
+                  "zh-hant-tw",
+                  "es-419"
+                ],
                 "pattern": "^[a-z]+(?:-[a-z0-9]+)*$",
                 "type": "string"
               },

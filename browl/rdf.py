@@ -17,6 +17,7 @@ from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema, core_schema
 
 from browl.iris import IRI_EXAMPLES, is_iri
+from browl.language_tags import LANGUAGE_TAG_EXAMPLES
 
 # Namespaces, and the IRIs of datatypes browl handles by name.
 XSD = "http://www.w3.org/2001/XMLSchema#"
@@ -126,8 +127,13 @@ one: that depends on the prefixes it's expanded with."""
 
 _BLANK_NODE_VALUE = re.compile(_BLANK_NODE_LABEL)
 _LOWERCASE_LANGUAGE_TAG = re.compile(r"[a-z]+(?:-[a-z0-9]+)*")
-LanguageTag = Annotated[str, *_matching(_LOWERCASE_LANGUAGE_TAG, "a lowercase language tag")]
-"""A language tag as browl keeps one: lowercased, as RDF compares tags case-insensitively (P-2)."""
+LanguageTag = Annotated[
+    str, *_matching(_LOWERCASE_LANGUAGE_TAG, "a lowercase language tag", examples=LANGUAGE_TAG_EXAMPLES)
+]
+"""A language tag as browl keeps one: lowercased, as RDF compares tags case-insensitively (P-2).
+
+It's checked only for a tag's characters, as IRIs read from the store are: a load checks tags in full
+(`browl.language_tags.is_language_tag`), and a store from before that check may hold others."""
 
 _IRI_TERM = re.compile(_iri_pattern("iri"))
 IRI_SCHEME = re.compile(_SCHEME)

@@ -14,9 +14,10 @@ the Turtle stands in for it.
 A relative import resolves against the local file, even in a fetched import, so it isn't fetched: ROBOT reads a fetched
 import from the file the catalog names, and would resolve it the same way, not against the URL it came from.
 
-The same pass checks every IRI, so that nothing past this stage meets an invalid one (`browl.iris.is_iri`;
-DESIGN.md §2.4, "IRIs"): one in the upload fails the load, and an import holding one is dropped. An OFN document's
-Turtle is checked by `riot` too.
+The same pass checks every IRI and language tag, so that nothing past this stage meets an invalid IRI
+(`browl.iris.is_iri`) or an unsupported tag (`browl.language_tags.is_language_tag`; DESIGN.md §2.4, "IRIs" and "Language
+tags"): one in the upload fails the load, and an import holding one is dropped. An OFN document's Turtle is checked by
+`riot` too.
 
 Gzipped uploads and imports: DESIGN.md §2.4 "Gzipped files".
 """
@@ -29,6 +30,7 @@ import re
 import shutil
 import socket
 import xml.etree.ElementTree as ET
+import zlib
 from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
@@ -39,11 +41,12 @@ import httpcore2
 import httpx2
 
 import browl
-from browl.compressed import GZIP_MAGIC, Gunzip, GunzipError, GunzipLimitError, plain_path
+from browl.compressed import GZIP_MAGIC, Gunzip, GunzipError, GunzipLimitError, open_file, plain_path
 from browl.enums import FileSyntax
 from browl.jobs import JobContext
-from browl.jobtypes import ImportResult, StageError
-from browl.ofn import MAX_DECLARED, InvalidIRIs, Listing, convert_ofn
+from browl.jobtypes import ImportResult, StageError, UnregisteredTags
+from browl.language_tags import LANGUAGE_TAG, is_language_tag, is_registered
+from browl.ofn import MAX_DECLARED, FoundTags, InvalidIRIs, Listing, convert_ofn
 from browl.pages import is_web_iri
 from browl.process import free_bytes, run_process
 from browl.rdf import OWL, RDF, RDFSyntaxError, invalid_iris, invalid_iris_at_end, invalid_iris_at_start
@@ -100,25 +103,34 @@ MAX_IMPORT_LINE_BYTES = 2**20
 """The longest N-Triples line read for an import; a longer one, e.g. a large literal, is skipped without being held."""
 
 KEPT_LINE_BYTES = 2**16
-"""How much of each end of a line longer than `MAX_IMPORT_LINE_BYTES` is kept, to check the IRIs there: its subject
-and predicate at its start, and its object or datatype at its end. A line with an IRI longer than this fails the
-check, as it can't be checked."""
+"""How much of each end of a line longer than `MAX_IMPORT_LINE_BYTES` is kept, to check the IRIs and any language tag
+there: its subject and predicate at its start, and its object, or its literal's datatype or language tag, at its end. A
+line with an IRI longer than this fails the check, as it can't be checked."""
 
 MAX_INVALID_COUNTED = 1000
-"""The most distinct invalid IRIs counted in one document; the message says "more than" past it."""
+"""The most distinct invalid IRIs, or unsupported language tags, counted in one document; the message says "more than"
+past it."""
 
 MAX_INVALID_SHOWN = 10
-"""How many invalid IRIs the upload's error quotes, and the log for an import; the log has up to `MAX_INVALID_COUNTED`
-of the upload's."""
+"""How many invalid IRIs, or unsupported language tags, the upload's error quotes, and the log for an import; the log
+has up to `MAX_INVALID_COUNTED` of the upload's. It's also how many unregistered tags a warning lists for a document."""
+
+MAX_TURTLE_SCANNED = 64 * 2**20
+"""How much of a Turtle document `riot` couldn't read is searched for the language tags that may be why."""
+
+MAX_TAGS_KEPT = 10_000
+"""How many distinct supported language tags are looked up in the registry for one document; any more aren't."""
 
 MAX_CHECKED_KEPT = 100_000
-"""How many distinct IRIs the check remembers, so it checks each once; past it, it forgets them and starts again."""
+"""How many distinct IRIs and language tags the check remembers, so it checks each once; past it, it forgets them and
+starts again."""
 
 MAX_CHECKED_BYTES = 500
-"""The longest IRI the check remembers, so a hostile document's can't fill memory; a longer one is checked each time."""
+"""The longest IRI or tag the check remembers, so a hostile document's can't fill memory; a longer one is checked each
+time."""
 
-SHOWN_IRI_CHARS = 100
-"""How much of an invalid IRI an error, a dropped import's reason or the log quotes."""
+SHOWN_CHARS = 100
+"""How much of an invalid IRI or an unsupported language tag an error, a dropped import's reason or the log quotes."""
 
 ACCEPT = "text/turtle, application/rdf+xml;q=0.9, text/owl-functional;q=0.8, */*;q=0.1"
 
@@ -140,26 +152,79 @@ _DECLARES_ANNOTATION_PROPERTY = f"> <{RDF}type> <{OWL}AnnotationProperty> ."
 _NT_DECLARATION = re.compile(rf"^<({_IRI}){re.escape(_DECLARES_ANNOTATION_PROPERTY)}$")
 _NOT_XML = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 """A character XML 1.0 can't hold, even escaped, such as a control character."""
-_NT_IRIS = re.compile(rb'"(?:[^"\\\n]++|\\.)*+(?:"(?:@[^\n]*+)?+)?+|<([^<>\n]*+)>')
-"""The IRIs in N-Triples as Jena writes them, as `findall` gives them, with an empty match for each literal's string.
+_NT_TERMS = re.compile(
+    rb'"(?:[^"\\\n]++|\\.)*+"?+'  # a string
+    rb"|(@[^\n]*+(?:(?<! \.)\n[^\n]*+)*+"  # a language tag, to the end of the triple
+    rb"|<[^<>\n]*+>)"  # an IRI
+)
+"""The IRIs, and the language tags, each with the rest of its triple, in N-Triples as Jena writes them, as `findall`
+gives them, with an empty match for each literal's string.
 
 Jena escapes `<`, `>` and line breaks in an IRI (`tests/test_imports.py`, `test_riot_iri_escapes`), and quotes in a
 string, so each IRI is found whole, a datatype or one in an RDF 1.2 triple term too, and none within a string. But it
-writes RDF/XML's language tags as they are, whatever they hold, so the rest of a tag's line is passed over: no IRI
-follows one. A string with no end is passed over too, so that no quote is read from twice, which would take quadratic
-time."""
+writes RDF/XML's language tags as they are, whatever they hold, line breaks too, so all that follows one is taken with
+it, to the first line that ends as a triple does: no IRI follows a tag. A string with no end is passed over too, so that
+no quote is read from twice, which would take quadratic time."""
+_NT_TAG = re.compile(rf"@({LANGUAGE_TAG})(?:--(?:ltr|rtl))?(?: \)>>)* \.", re.IGNORECASE | re.ASCII)
+"""A language tag browl accepts, as `_NT_TERMS` finds it: with any base direction and ends of triple terms (RDF 1.2)."""
+_TAG_WARNING = re.compile(r"\bWARN\s+riot\s+:: \[line: \d+, col: \d+\s*\] Language not valid: (.*)")
+"""Jena's warning of a malformed language tag, cut off at the tag's first line break."""
+_TURTLE_TOKENS = re.compile(
+    rb"#[^\n]*+|<[^<>\n]*+"  # a comment; an IRI
+    rb'|(?:"""(?:[^"\\]++|\\.|"(?!""))*+(?:""")?+'  # a string, of Turtle's four kinds
+    rb"|'''(?:[^'\\]++|\\.|'(?!''))*+(?:''')?+"
+    rb'|"(?:[^"\\\n]++|\\.)*+"?+'
+    rb"|'(?:[^'\\\n]++|\\.)*+'?+)"
+    rb"""(?:[ \t]*+@([^\s"'<>\#;,()\[\]{}|]*+))?+""",  # with any language tag
+    re.DOTALL,
+)
+"""Turtle's strings, each with any language tag, and the comments and IRIs, which may hold quotes. One with no end is
+taken as far as it can go, so that nothing is read from twice."""
+_TURTLE_TAG = re.compile(r"[a-zA-Z]+(?:-[a-zA-Z0-9]+)*(?:--(?:ltr|rtl))?")
+"""A language tag as Turtle's grammar allows it, with any base direction (RDF 1.2)."""
+
+
+class _Distinct:
+    """Distinct texts found in a document, which may be hostile, counted up to `MAX_INVALID_COUNTED` + 1.
+
+    Each is known by its digest, and all but the last are kept, cut as quoted: they can be long, so none is kept whole.
+    """
+
+    def __init__(self) -> None:
+        self._digests: set[bytes] = set()
+        self._examples: list[str] = []
+
+    @property
+    def count(self) -> int:
+        return len(self._digests)
+
+    @property
+    def examples(self) -> tuple[str, ...]:
+        return tuple(self._examples)
+
+    def add(self, texts: Iterable[str]) -> None:
+        for text in texts:
+            if self.count > MAX_INVALID_COUNTED:
+                return
+            digest = hashlib.sha256(text.encode("utf-8", "surrogatepass")).digest()
+            if digest not in self._digests:
+                self._digests.add(digest)
+                if len(self._examples) < MAX_INVALID_COUNTED:
+                    self._examples.append(text[: SHOWN_CHARS + 1])  # one more, so `_shown` still marks the cut
 
 
 class _ImportLines:
     """Collect the `owl:imports` triples from N-Triples arriving in chunks, splitting only their lines out.
 
     It collects the annotation properties' declarations too, which the same pass finds for free
-    (`browl.ofn.Listing.declared`), and checks every IRI (`browl.iris.is_iri`).
+    (`browl.ofn.Listing.declared`), and checks every IRI (`browl.iris.is_iri`) and language tag
+    (`browl.language_tags.is_language_tag`).
 
     Attributes:
         importers: The IRIs that import something (at most `MAX_LISTED`): the document's own ontology.
         declared: The IRIs declared annotation properties; None once there are more than `MAX_DECLARED`.
         triples: How many lines, so triples, have arrived.
+        tags: The distinct language tags that passed the check, up to `MAX_TAGS_KEPT`.
     """
 
     _NEEDLE = f"<{OWL_IMPORTS}>".encode()
@@ -176,19 +241,34 @@ class _ImportLines:
         self._skipping = False  # whether the current line is too long to read
         self._start = b""  # a line too long to read: its start, and its end so far, each `KEPT_LINE_BYTES` at most
         self._end = b""
-        self._checked: set[bytes] = set()  # the IRIs checked lately, as written
-        # The distinct invalid IRIs, by digest, up to `MAX_INVALID_COUNTED` + 1, and all but the last, cut as quoted: a
-        # hostile document's IRIs can be long, so none is kept whole.
-        self._invalid: set[bytes] = set()
-        self._examples: list[str] = []
+        self._checked: set[bytes] = set()  # the terms checked lately, as `_NT_TERMS` finds them
+        self._invalid = _Distinct()
+        self._unsupported = _Distinct()
+        self._warned = _Distinct()  # the tags Jena warned of
+        self.tags: set[str] = set()
         self._unchecked: str | None = None  # why part of the document couldn't be checked
 
     @property
     def invalid_found(self) -> InvalidIRIs | None:
         """The invalid IRIs found, or part that couldn't be checked; None if neither."""
-        if not self._invalid and self._unchecked is None:
+        if not self._invalid.count and self._unchecked is None:
             return None
-        return InvalidIRIs(tuple(self._examples), len(self._invalid), self._unchecked)
+        return InvalidIRIs(self._invalid.examples, self._invalid.count, self._unchecked)
+
+    @property
+    def unsupported_found(self) -> FoundTags | None:
+        """The language tags found that browl doesn't accept; None if none.
+
+        A tag with a line break may read as the end of one triple and the whole of others, so if the N-Triples show no
+        such tag, those Jena warned of are given.
+        """
+        found = self._unsupported if self._unsupported.count else self._warned
+        return FoundTags(found.examples, found.count) if found.count else None
+
+    def on_warning(self, line: str) -> None:
+        """Note a line of `riot`'s stderr, if it warns of a language tag."""
+        if match := _TAG_WARNING.search(line):
+            self._warned.add([match[1]])
 
     def __call__(self, chunk: bytes) -> None:
         self.triples += chunk.count(b"\n")
@@ -226,7 +306,10 @@ class _ImportLines:
         self._end = (self._end + piece[-KEPT_LINE_BYTES:])[-KEPT_LINE_BYTES:]
 
     def _check_long_line(self) -> None:
-        """Check the IRIs at the ends of a line too long to read, which its kept start and end must hold whole."""
+        """Check the IRIs, and any language tag, at the ends of a line too long to read.
+
+        Its kept start and end must hold each IRI whole.
+        """
         start, end = self._start.decode("utf-8", "replace"), self._end.decode("utf-8", "replace")
         self._start, self._end = b"", b""
         for text, check, where in (
@@ -241,25 +324,32 @@ class _ImportLines:
             if found is None:
                 self._not_checked(f"an IRI longer than {KEPT_LINE_BYTES:,} bytes, in a line {where}")
             else:
-                self._add_invalid(found)
+                self._invalid.add(found)
+        after_string = end.rpartition('"')[2]
+        if after_string.startswith("@"):
+            self._check_tag(after_string)
 
     def _check(self, data: bytes) -> None:
-        """Check the IRIs in whole lines, each once (`MAX_CHECKED_KEPT`)."""
-        new = [iri for iri in dict.fromkeys(_NT_IRIS.findall(data)) if iri and iri not in self._checked]
+        """Check the IRIs and language tags in whole lines, each once (`MAX_CHECKED_KEPT`)."""
+        new = [term for term in dict.fromkeys(_NT_TERMS.findall(data)) if term and term not in self._checked]
         if len(self._checked) + len(new) > MAX_CHECKED_KEPT:
             self._checked.clear()
-        self._checked.update(iri for iri in new if len(iri) <= MAX_CHECKED_BYTES)
-        self._add_invalid(invalid_iris(iri.decode("utf-8", "replace") for iri in new))
+        self._checked.update(term for term in new if len(term) <= MAX_CHECKED_BYTES)
+        self._invalid.add(invalid_iris(term[1:-1].decode("utf-8", "replace") for term in new if term.startswith(b"<")))
+        for term in new:
+            if term.startswith(b"@"):
+                self._check_tag(term.decode("utf-8", "replace").removesuffix("\n"))
 
-    def _add_invalid(self, iris: list[str]) -> None:
-        for iri in iris:
-            if len(self._invalid) > MAX_INVALID_COUNTED:
-                return
-            digest = hashlib.sha256(iri.encode("utf-8", "surrogatepass")).digest()
-            if digest not in self._invalid:
-                self._invalid.add(digest)
-                if len(self._examples) < MAX_INVALID_COUNTED:
-                    self._examples.append(iri[: SHOWN_IRI_CHARS + 1])  # one more, so `_shown` still marks the cut
+    def _check_tag(self, written: str) -> None:
+        """Check a language tag, given from its `@` to the end of its triple."""
+        if match := _NT_TAG.fullmatch(written):
+            if len(self.tags) < MAX_TAGS_KEPT:
+                self.tags.add(match[1])
+            return
+        tag = written[1:].removesuffix(" .")
+        if tag.endswith(" )>>"):
+            tag = tag.rstrip(" )>")
+        self._unsupported.add([_with_line_break(tag.removesuffix("--ltr").removesuffix("--rtl"))])
 
     def _not_checked(self, reason: str) -> None:
         if self._unchecked is None:
@@ -299,43 +389,117 @@ async def list_rdf_imports(
 ) -> Listing:
     """Return what an RDF document imports, each once, and how many triples it holds, parsing it with Jena's `riot`.
 
-    `on_count`, if given, is called with the triples read so far, as they arrive. Every IRI is checked
-    (`Listing.invalid_iris`).
+    `on_count`, if given, is called with the triples read so far, as they arrive. Every IRI and language tag is checked
+    (`Listing.invalid_iris`, `unsupported_tags`, `unregistered_tags`). Of a Turtle document that holds tags Turtle's
+    grammar forbids, only the unsupported tags are returned, as `riot` can't read it.
 
     Raises:
-        StageError: `riot` couldn't parse it.
+        StageError: `riot` couldn't parse it, for any other reason.
     """
     found: dict[str, None] = {}
     command = [str(settings.jena_home / "bin" / "riot"), f"--syntax={SYNTAX_NAMES[syntax]}", "--output=nt", str(path)]
     lines = _ImportLines(found, on_count)
-    completed = await run_process(command, timeout_s=SCAN_TIMEOUT_S, on_stdout=lines, name="riot")
+    completed = await run_process(
+        command, timeout_s=SCAN_TIMEOUT_S, on_line=lines.on_warning, on_stdout=lines, name="riot"
+    )
     if reason := completed.limit_reason("listing imports (riot)", f"{SCAN_TIMEOUT_S:g} s"):
         raise StageError(reason)
     if not completed.ok:
+        if syntax is FileSyntax.TURTLE and (tags := await asyncio.to_thread(_tags_breaking_turtle, path)) is not None:
+            return Listing([], unsupported_tags=tags)
         raise StageError(f"parse error: Jena couldn't read {path.name} as {SYNTAX_NAMES[syntax]}:\n{completed.output}")
     declared = None if lines.declared is None else frozenset(lines.declared)
-    return Listing(list(found), frozenset(lines.importers), lines.triples, declared, lines.invalid_found)
+    return Listing(
+        list(found),
+        frozenset(lines.importers),
+        lines.triples,
+        declared,
+        lines.invalid_found,
+        lines.unsupported_found,
+        await asyncio.to_thread(_unregistered, lines.tags),  # in a thread, as the first look-up reads a file
+    )
+
+
+def _tags_breaking_turtle(path: Path) -> FoundTags | None:
+    """Return the unsupported language tags at the start of a Turtle document that `riot` couldn't read.
+
+    None if Turtle's grammar allows all its tags, so they aren't why, or if it's gzipped and corrupt.
+    `MAX_TURTLE_SCANNED` bounds what's read.
+    """
+    try:
+        with open_file(path) as file:
+            data = file.read(MAX_TURTLE_SCANNED)
+    except (OSError, EOFError, zlib.error):  # gzip's errors: `BadGzipFile` (an `OSError`), cut short, corrupt
+        return None
+    found = _Distinct()
+    forbidden = False
+    for match in _TURTLE_TOKENS.finditer(data):
+        if match[1] is None or match.end() == MAX_TURTLE_SCANNED:  # the last tag read may be cut off
+            continue
+        written = match[1].decode("utf-8", "replace").rstrip(".")  # a triple's end may follow with no space
+        forbidden = forbidden or not _TURTLE_TAG.fullmatch(written)
+        tag = written.removesuffix("--ltr").removesuffix("--rtl")
+        if not is_language_tag(tag):
+            found.add([tag])
+    return FoundTags(found.examples, found.count) if forbidden else None
+
+
+def _with_line_break(tag: str) -> str:
+    """Return an unsupported tag as it is, or with a line break if it looks supported: it was cut off at one."""
+    return f"{tag}\n" if is_language_tag(tag) else tag
+
+
+def _unregistered(tags: Iterable[str]) -> FoundTags | None:
+    """Return those of the tags whose language isn't registered; None if all are."""
+    found = sorted(tag for tag in tags if not is_registered(tag))
+    return FoundTags(tuple(found[:MAX_INVALID_COUNTED]), len(found)) if found else None
 
 
 def _shown(text: str, *, end: bool = False) -> str:
-    """Return an IRI or a line quoted for a message, shortened to `SHOWN_IRI_CHARS`, its end kept if `end`."""
-    if len(text) > SHOWN_IRI_CHARS:
-        text = "…" + text[-SHOWN_IRI_CHARS:] if end else text[:SHOWN_IRI_CHARS] + "…"
+    """Return an IRI, a tag or a line quoted for a message, shortened to `SHOWN_CHARS`, its end kept if `end`."""
+    if len(text) > SHOWN_CHARS:
+        text = "…" + text[-SHOWN_CHARS:] if end else text[:SHOWN_CHARS] + "…"
     return repr(text)
 
 
-def log_invalid_iris(invalid: InvalidIRIs, iri: str | None) -> None:
-    """Log the invalid IRIs found in the upload, or the first few in the import `iri`, as the reason quotes fewer.
+def log_found(what: str, found: InvalidIRIs | FoundTags, iri: str | None) -> None:
+    """Log what the check found (`what`) in the upload, or the first few in the import `iri`, as messages quote fewer.
 
     An import's are third parties' content, and a load may fetch many, so they mustn't fill the log.
     """
-    if not invalid.examples:
+    if not found.examples:
         return
     if iri is None:
-        holder, listed = "the upload", invalid.examples
+        holder, listed = "the upload", found.examples
     else:
-        holder, listed = f"import {iri}", invalid.examples[:MAX_INVALID_SHOWN]
-    logger.warning("Invalid IRIs in %s: %s", holder, ", ".join(map(_shown, listed)))
+        holder, listed = f"import {iri}", found.examples[:MAX_INVALID_SHOWN]
+    logger.warning("%s in %s: %s", what, holder, ", ".join(map(_shown, listed)))
+
+
+def _counted(found: InvalidIRIs | FoundTags, one: str, many: str, *, upload: bool) -> tuple[str, str]:
+    """Return how many were found, as `one` or a number of `many`, and the first few, quoted; an import's first only."""
+    examples = found.examples[: MAX_INVALID_SHOWN if upload else 1]
+    quoted = ", ".join(map(_shown, examples))
+    if found.count > MAX_INVALID_COUNTED:
+        return f"more than {MAX_INVALID_COUNTED:,} {many}", f"{quoted}, and more"
+    if found.count > len(examples):
+        quoted += f", and {found.count - len(examples)} more"
+    return one if found.count == 1 else f"{found.count:,} {many}", quoted
+
+
+def unsupported_tags_reason(found: FoundTags, *, upload: bool) -> str:
+    """Return why a document with language tags browl doesn't accept fails the load, or is dropped.
+
+    The arguments are as for `invalid_iris_reason`.
+    """
+    many, quoted = _counted(found, "a language tag", "language tags", upload=upload)
+    if not upload:
+        return f"unsupported language tags: it holds {many} browl doesn't support: {quoted}"
+    return (
+        f"unsupported language tags: the uploaded file holds {many} browl doesn't support: {quoted}. browl supports a"
+        " language's code of 2 or 3 letters, which an extended language, a script and a region may follow, in that"
+        " order, e.g. 'en', 'en-US', 'zh-yue' or 'zh-Hant-TW'. Correct the tags, and upload it again."
+    )
 
 
 def invalid_iris_reason(invalid: InvalidIRIs, *, upload: bool) -> str:
@@ -349,16 +513,7 @@ def invalid_iris_reason(invalid: InvalidIRIs, *, upload: bool) -> str:
     holder = "the uploaded file" if upload else "it"
     parts = []
     if invalid.count:
-        if invalid.count > MAX_INVALID_COUNTED:
-            many = f"more than {MAX_INVALID_COUNTED:,} IRIs"
-        else:
-            many = "an IRI" if invalid.count == 1 else f"{invalid.count:,} IRIs"
-        examples = invalid.examples[: MAX_INVALID_SHOWN if upload else 1]
-        quoted = ", ".join(map(_shown, examples))
-        if invalid.count > len(examples):
-            quoted += (
-                ", and more" if invalid.count > MAX_INVALID_COUNTED else f", and {invalid.count - len(examples)} more"
-            )
+        many, quoted = _counted(invalid, "an IRI", "IRIs", upload=upload)
         parts.append(f"{holder} holds {many} not valid by RFC 3987: {quoted}")
     if invalid.unchecked is not None:
         parts.append(f"{holder} holds {invalid.unchecked}, which browl can't check")
@@ -696,8 +851,8 @@ async def list_imports(
     """Return what a document imports; an OFN document is converted to Turtle, which then stands in for it.
 
     The triples are counted too, an OFN document's in its Turtle, and `on_count`, if given, called with the count so
-    far. Every IRI is checked by `list_rdf_imports`, in an OFN document's Turtle too, which `riot` reads only for that
-    and the count: the OWLAPI's listing is kept.
+    far. Every IRI and language tag is checked by `list_rdf_imports`, in an OFN document's Turtle too, which `riot`
+    reads only for that and the count: the OWLAPI's listing is kept.
 
     Raises:
         StageError: It couldn't be parsed.
@@ -710,7 +865,7 @@ async def list_imports(
     found = await convert_ofn(document.path, converted, settings)
     document.path, document.syntax = converted, FileSyntax.TURTLE
     checked = await list_rdf_imports(converted, FileSyntax.TURTLE, settings, on_count)
-    return replace(found, triples=checked.triples, invalid_iris=checked.invalid_iris)
+    return replace(checked, imports=found.imports, names=found.names, declared=found.declared)
 
 
 class _Closure:
@@ -730,6 +885,7 @@ class _Closure:
         self.settings = settings
         self.client = client
         self.results: dict[str, ImportResult] = {}
+        self.unregistered_tags: list[UnregisteredTags] = []
         self.files: dict[str, _Document] = {}
         self.queue: deque[_Document] = deque()
         self.own: frozenset[str] = frozenset()  # the upload's own IRIs, which an import cycle may lead back to
@@ -742,8 +898,8 @@ class _Closure:
         """List the upload's imports, fetch them, and so on for each one fetched.
 
         Raises:
-            StageError: The upload couldn't be parsed, or holds an invalid IRI, or the documents list more than
-                `MAX_LISTED` imports.
+            StageError: The upload couldn't be parsed, or holds an invalid IRI or an unsupported language tag,
+                or the documents list more than `MAX_LISTED` imports.
         """
         self.queue.append(upload)
         while self.queue:
@@ -761,9 +917,7 @@ class _Closure:
             source = document.path  # an OFN document's, which its Turtle then stands in for
             try:
                 listing = await list_imports(document, self.settings, on_count)
-                if listing.invalid_iris is not None:
-                    log_invalid_iris(listing.invalid_iris, document.iri)
-                    raise StageError(invalid_iris_reason(listing.invalid_iris, upload=document.iri is None))
+                self._refuse_invalid(listing, document.iri)
             except StageError as error:
                 if document.iri is None:
                     raise
@@ -777,6 +931,11 @@ class _Closure:
             if listing.triples is not None:
                 self.counts[document.path] = listing.triples
             self._declare(listing.declared)
+            if (tags := listing.unregistered_tags) is not None:
+                log_found("Unregistered language tags", tags, document.iri)
+                self.unregistered_tags.append(
+                    UnregisteredTags(document.iri, tags.examples[:MAX_INVALID_SHOWN], tags.count)
+                )
             if document.iri is None:
                 self.own = listing.names
             for iri in listing.imports:
@@ -784,6 +943,23 @@ class _Closure:
                     logger.info("Not fetching %s, imported by %s: it's the ontology's own IRI", iri, document.iri)
                 elif iri not in self.results:
                     await self._add(iri, document.iri)
+
+    def _refuse_invalid(self, listing: Listing, iri: str | None) -> None:
+        """Refuse the upload, or the import `iri`, if it holds an invalid IRI or an unsupported language tag.
+
+        Raises:
+            StageError: It does.
+        """
+        upload = iri is None
+        reasons = []
+        if listing.invalid_iris is not None:
+            log_found("Invalid IRIs", listing.invalid_iris, iri)
+            reasons.append(invalid_iris_reason(listing.invalid_iris, upload=upload))
+        if listing.unsupported_tags is not None:
+            log_found("Unsupported language tags", listing.unsupported_tags, iri)
+            reasons.append(unsupported_tags_reason(listing.unsupported_tags, upload=upload))
+        if reasons:
+            raise StageError((" Also, " if upload else "; ").join(reasons))
 
     def _declare(self, declared: frozenset[str] | None) -> None:
         """Add a document's annotation-property declarations to the load's, unless they come to too many."""
@@ -847,8 +1023,8 @@ async def imports_stage(context: JobContext, allowed: AddressCheck | None = None
         allowed: Whether an address may be fetched from; `is_public` if not given.
 
     Raises:
-        StageError: The upload couldn't be parsed, or holds an invalid IRI, or the documents list more than
-            `MAX_LISTED` imports.
+        StageError: The upload couldn't be parsed, or holds an invalid IRI or an unsupported language tag, or
+            the documents list more than `MAX_LISTED` imports.
     """
     if context.upload is None:
         return
@@ -868,6 +1044,7 @@ async def imports_stage(context: JobContext, allowed: AddressCheck | None = None
         context.report("Hashing the converted Turtle")
         context.sha256[context.converted.name] = await asyncio.to_thread(file_sha256, context.converted)
     context.imports = list(closure.results.values())
+    context.unregistered_tags = closure.unregistered_tags
     context.import_files = {iri: document.path for iri, document in closure.files.items()}
     context.triple_counts = closure.counts
     context.declared_annotation_properties = None if closure.declared is None else frozenset(closure.declared)
