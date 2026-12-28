@@ -145,6 +145,10 @@ instructions specific to coding agents. Requirements and architecture are in [`D
 - When a change alters a setting, a deployment step or what a page shows, update the manual (`docs/manual/`) in the
   same PR, and retake its screenshots if the pages they show changed (`scripts/manual_screenshots.py`, and by hand for
   the README's, in `docs/screenshots/`, as its README says). Remove a manual's "not yet" note when the feature lands.
+- **Don't name a release of browl where the docs work without one:** write `pipx install browl`. Where an example needs
+  a version, say with it "or the latest release", so it stays right after the next one. For a shell command, say so in
+  the text before it: zsh doesn't take a pasted `# …` as a comment. If commands repeat the version, set it once, in a
+  variable. A version that says when browl's behavior changed ("Up to 0.3.0") stays.
 
 ## Runtime conventions
 
