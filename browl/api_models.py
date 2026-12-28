@@ -564,7 +564,7 @@ class Ontology(Documented, BaseModel):
     meta: Annotated[browl.derived.Meta, Described(browl.derived.Meta)]
     entity_counts: dict[OWLEntityType, PositiveInt]
     axiom_counts: dict[AxiomCountKind, NonNegativeInt]
-    prefixes: Annotated[dict[PrefixName, IRI], Field(json_schema_extra=_keyed_by_pattern)]
+    prefixes: dict[PrefixName, IRI] = Field(json_schema_extra=_keyed_by_pattern)
     prefix_count: NonNegativeInt
     triples: NonNegativeInt | None
     imports: list[Annotated[ImportResult, Described(ImportResult)]] | None
