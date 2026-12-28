@@ -70,7 +70,7 @@
             <a id="nextFileLink" class="nav" href="z_be91e90b682b6cbb_api_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.17.3">coverage.py v7.17.3</a>,
-            created at 2026-12-27 09:06 +0000
+            created at 2026-12-28 00:21 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -332,7 +332,7 @@
     <p class="pln"><span class="n"><a id="t245" href="#t245">245</a></span><span class="t">    <span class="str">&quot;&quot;&quot;Return an RDF term as an annotation node&#x27;s value; a literal&#x27;s base direction, which nodes don&#x27;t hold, is lost.&quot;&quot;&quot;</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t246" href="#t246">246</a></span><span class="t">    <span class="key">if</span> <span class="nam">isinstance</span><span class="op">(</span><span class="nam">term</span><span class="op">,</span> <span class="nam">IRI</span><span class="op">)</span><span class="op">:</span>&nbsp;</span><span class="r"><label for="ctxs246" class="ctx">(empty)</label></span></p>
     <p class="run"><span class="n"><a id="t247" href="#t247">247</a></span><span class="t">        <span class="key">return</span> <span class="nam">owl</span><span class="op">.</span><span class="nam">IRIReference</span><span class="op">(</span><span class="nam">iri</span><span class="op">=</span><span class="nam">term</span><span class="op">)</span>&nbsp;</span><span class="r"><label for="ctxs247" class="ctx">(empty)</label></span></p>
-    <p class="run"><span class="n"><a id="t248" href="#t248">248</a></span><span class="t">    <span class="key">return</span> <span class="nam">owl</span><span class="op">.</span><span class="nam">Literal</span><span class="op">(</span><span class="nam">lexical</span><span class="op">=</span><span class="nam">term</span><span class="op">.</span><span class="nam">value</span><span class="op">,</span> <span class="nam">datatype</span><span class="op">=</span><span class="nam">IRI</span><span class="op">(</span><span class="nam">term</span><span class="op">.</span><span class="nam">datatype</span><span class="op">)</span><span class="op">,</span> <span class="nam">language</span><span class="op">=</span><span class="nam">term</span><span class="op">.</span><span class="nam">language</span><span class="op">)</span>&nbsp;</span><span class="r"><label for="ctxs248" class="ctx">(empty)</label></span></p>
+    <p class="run"><span class="n"><a id="t248" href="#t248">248</a></span><span class="t">    <span class="key">return</span> <span class="nam">owl</span><span class="op">.</span><span class="nam">Literal</span><span class="op">(</span><span class="nam">lexical</span><span class="op">=</span><span class="nam">term</span><span class="op">.</span><span class="nam">value</span><span class="op">,</span> <span class="nam">datatype</span><span class="op">=</span><span class="nam">IRI</span><span class="op">.</span><span class="nam">trusted</span><span class="op">(</span><span class="nam">term</span><span class="op">.</span><span class="nam">datatype</span><span class="op">)</span><span class="op">,</span> <span class="nam">language</span><span class="op">=</span><span class="nam">term</span><span class="op">.</span><span class="nam">language</span><span class="op">)</span>&nbsp;</span><span class="r"><label for="ctxs248" class="ctx">(empty)</label></span></p>
     <p class="pln"><span class="n"><a id="t249" href="#t249">249</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t250" href="#t250">250</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t251" href="#t251">251</a></span><span class="t"><span class="key">def</span> <span class="nam">annotated</span><span class="op">(</span>&nbsp;</span><span class="r"><label for="ctxs251" class="ctx">(empty)</label></span></p>
@@ -490,7 +490,7 @@
             <a class="nav" href="z_be91e90b682b6cbb_api_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.17.3">coverage.py v7.17.3</a>,
-            created at 2026-12-27 09:06 +0000
+            created at 2026-12-28 00:21 +0000
         </p>
     </div>
 </footer>
