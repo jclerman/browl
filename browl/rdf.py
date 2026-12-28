@@ -39,8 +39,9 @@ DIRECTIONS = frozenset({"ltr", "rtl"})
 # Patterns from the Turtle and N-Triples grammars (https://www.w3.org/TR/turtle/#sec-grammar-grammar). The pieces
 # first; then the term classes' checks of values, and the parsers' checks of terms' syntax in TSV and N-Triples.
 # They match IRIs as those grammars write them (`IRIREF`), more loosely than `browl.iris.is_iri`, which checks values.
-# `_IRI_CHAR` and `_SCHEME` are also ECMA-262 (`u` flag), as `_CURIE_OR_IRI`'s pattern is in a JSON Schema: no
-# possessive quantifiers, and in a class, `"` unescaped and `{`, `}` and `|` escaped.
+# `_IRI_CHAR` and `_SCHEME` are also ECMA-262 (`u` flag), as the patterns that use them, `_CURIE` and `_CURIE_OR_IRI`,
+# are given in JSON Schemas, the first in the API's: no possessive quantifiers, and in a class, `"` unescaped and `{`,
+# `}` and `|` escaped.
 _IRI_CHAR = r'[^\x00-\x20<>"\{\}\|^`\\]'
 _WRITTEN_IRI_CHAR = r'[^\x00-\x13\x20<>"\{\}\|^`\\]'  # as Jena writes IRIs: U+0014–U+001F unescaped
 _SCHEME = r"[A-Za-z][A-Za-z0-9+.\-]*:"  # an absolute IRI's scheme, with its colon
@@ -112,10 +113,11 @@ def _matching(
 PrefixName = Annotated[str, *_matching(PREFIX_NAME, "a prefix name")]
 """A CURIE prefix name (`PREFIX_NAME`), for settings and the API."""
 Curie = Annotated[str, *_matching(_CURIE, "a CURIE", examples=("schema:Person", "skos:Concept", "wd:Q42"))]
-"""A CURIE browl makes from an IRI (`browl.names.curie`), for the API: a prefix name, a colon, and the IRI's rest.
+"""A CURIE browl makes from an IRI (`browl.names.curie`), for the API: a prefix name, a colon, and the IRI's remainder.
 
-The rest is checked only for the characters Turtle allows in an IRI, as IRIs read from the store are: a load checks them
-in full (DESIGN.md §2.4, "IRIs"). Syntax doesn't tell a CURIE from an IRI, so many IRIs match too."""
+The remainder is checked only for the characters Turtle allows in an IRI, as IRIs read from the store are:
+a load checks them in full (DESIGN.md §2.4, "IRIs"). Syntax doesn't tell a CURIE from an IRI, so many IRIs
+match too."""
 CurieOrIRI = Annotated[str, *_matching(_CURIE_OR_IRI, "an IRI or a CURIE", _valid_after_colon)]
 """An IRI, or a CURIE: a scheme or a prefix name (`PREFIX_NAME`) and a colon, then what may follow an IRI's scheme.
 

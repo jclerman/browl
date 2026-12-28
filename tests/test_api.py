@@ -19,6 +19,7 @@ from typing import Any, get_args
 import pytest
 import regress
 from fastapi import FastAPI
+from pydantic import BaseModel, ValidationError
 
 import browl
 import browl.api
@@ -39,9 +40,13 @@ from browl.api_models import (
     BAD_PARAMETER,
     NAMED_UNIONS,
     AxiomCountKind,
+    EntityHeader,
     Hierarchy,
     LeftOut,
+    ListedEntity,
+    ListedIndividual,
     OWLEntityType,
+    SearchResult,
     Section,
     named_unions,
 )
@@ -2335,6 +2340,30 @@ def test_clear_caches_database_error(secured: TestClient, monkeypatch: pytest.Mo
     response = secured.delete(f"{API}/caches", headers={"Authorization": f"Bearer {new_token()}"})
     assert response.status_code == 500
     assert response.json()["detail"] == "Couldn't check the request's access."
+
+
+@pytest.mark.parametrize("model", [EntityHeader, ListedEntity, ListedIndividual, SearchResult])
+def test_curie_checked(model: type[BaseModel]) -> None:
+    """Check that each model with a `curie` refuses one that isn't a CURIE."""
+    with pytest.raises(ValidationError) as raised:
+        model.model_validate({"curie": "a b"})
+    [message] = [each["msg"] for each in raised.value.errors() if each["loc"] == ("curie",)]
+    assert message == "Value error, not a CURIE: 'a b'"
+
+
+@pytest.mark.parametrize("prefix", ["ex", ""])
+def test_curies_expand(data_dir: Path, prefix: str) -> None:
+    """Check that `ontology`'s prefixes expand each CURIE to its IRI, even one that isn't valid by RFC 3987."""
+    iris = {ex("Top"), ex("a:b"), f"{EX}x#b#c"}
+    app = make_app(settings={"EXTRA_PREFIXES": {prefix: EX}})
+    with TestClient(app) as client:
+        load_stage(client, app, derived_stage([(iri, CLASS) for iri in iris], ex("onto"), "Onto", curies=True))
+        prefixes = get(client, "ontology")["prefixes"]
+        curies = {item["iri"]: item["curie"] for item in get(client, "classes")["items"]}
+    assert set(curies) == iris
+    for iri, curie in curies.items():
+        name, _, rest = curie.partition(":")
+        assert (name, prefixes[name] + rest) == (prefix, iri)
 
 
 def test_search_by_curie(data_dir: Path) -> None:
