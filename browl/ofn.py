@@ -49,7 +49,9 @@ class FoundTags:
     Attributes:
         examples: The tags, each once, as Jena writes them, up to `browl.imports.MAX_INVALID_COUNTED`; a long one is
             cut to one more character than an error quotes.
-        count: How many distinct ones were found.
+        count: How many distinct ones were found: of unsupported tags, counted up to one more than
+            `browl.imports.MAX_INVALID_COUNTED`; of unregistered ones, among the first `browl.imports.MAX_TAGS_KEPT`
+            tags the document holds.
     """
 
     examples: tuple[str, ...]

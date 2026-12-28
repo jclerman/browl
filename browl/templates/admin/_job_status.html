@@ -61,8 +61,8 @@ Load {{ job.generation }} · started {{ time_element(job.started_at, seconds=Tru
 {% endif %}
 {% if job.unregistered_tags %}
 <div class="unregistered-tags">
-  <p><strong>Some language tags may be mistakes</strong>, as their languages aren't registered with IANA. They were
-    loaded as they are.</p>
+  <p><strong>Some language tags may be mistakes</strong>, as their languages aren't registered with IANA. browl
+    doesn't change them.</p>
   <ul>
     {% for found in job.unregistered_tags %}
     <li>{% if found.iri is none %}The uploaded file{% else %}<code>{{ found.iri }}</code>{% endif %}:

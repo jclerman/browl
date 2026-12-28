@@ -1,4 +1,4 @@
-"""What load jobs share with the code of their stages: the imports' results, and `StageError`.
+"""What load jobs share with the code of their stages: the imports' results, the tags to warn of, and `StageError`.
 
 They're apart from the job runner (`browl.jobs`) so that pre-caching's build keys, which cover the code pre-caching
 imports, don't cover the runner (DESIGN.md §2.5, Build keys).
@@ -39,7 +39,7 @@ class UnregisteredTags:
     Attributes:
         iri: The import's IRI; None for the upload.
         tags: The first few, as Jena writes them.
-        count: How many distinct ones it has.
+        count: How many distinct ones it has, among the tags looked up (`browl.imports.MAX_TAGS_KEPT`).
     """
 
     iri: str | None

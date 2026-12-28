@@ -215,12 +215,15 @@ class Settings(BaseSettings):
     @classmethod
     def check_language_ranking(cls, value: list[str]) -> list[str]:
         """Lowercase and check the language tags, appending `UNTAGGED` when it isn't listed (O-5)."""
-        # They're lowercased (RDF compares tags case-insensitively) but not standardized: `iw` stays `iw`, not `he`, so
-        # it still matches literals tagged `iw`.
+        # The tags are lowercased (RDF compares tags case-insensitively) but not standardized: `iw` stays `iw`, not
+        # `he`, so it still matches literals tagged `iw`.
         ranking = [tag.lower() for tag in value]
         invalid = [tag for tag in ranking if tag != UNTAGGED and not (is_language_tag(tag) and is_registered(tag))]
         if invalid:
-            raise ValueError(f"invalid language tags: {', '.join(invalid)}")
+            raise ValueError(
+                "language tags browl doesn't support, or whose language isn't registered with IANA:"
+                f" {', '.join(invalid)}"
+            )
         if UNTAGGED not in ranking:
             ranking.append(UNTAGGED)
         return ranking

@@ -14,9 +14,10 @@ the Turtle stands in for it.
 A relative import resolves against the local file, even in a fetched import, so it isn't fetched: ROBOT reads a fetched
 import from the file the catalog names, and would resolve it the same way, not against the URL it came from.
 
-The same pass checks every IRI, so that nothing past this stage meets an invalid one (`browl.iris.is_iri`;
-DESIGN.md §2.4, "IRIs"): one in the upload fails the load, and an import holding one is dropped. An OFN document's
-Turtle is checked by `riot` too.
+The same pass checks every IRI and language tag, so that nothing past this stage meets an invalid IRI
+(`browl.iris.is_iri`) or an unsupported tag (`browl.language_tags.is_language_tag`; DESIGN.md §2.4, "IRIs" and "Language
+tags"): one in the upload fails the load, and an import holding one is dropped. An OFN document's Turtle is checked by
+`riot` too.
 
 Gzipped uploads and imports: DESIGN.md §2.4 "Gzipped files".
 """
@@ -29,6 +30,7 @@ import re
 import shutil
 import socket
 import xml.etree.ElementTree as ET
+import zlib
 from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
@@ -39,7 +41,7 @@ import httpcore2
 import httpx2
 
 import browl
-from browl.compressed import GZIP_MAGIC, Gunzip, GunzipError, GunzipLimitError, plain_path
+from browl.compressed import GZIP_MAGIC, Gunzip, GunzipError, GunzipLimitError, open_file, plain_path
 from browl.enums import FileSyntax
 from browl.jobs import JobContext
 from browl.jobtypes import ImportResult, StageError, UnregisteredTags
@@ -101,9 +103,9 @@ MAX_IMPORT_LINE_BYTES = 2**20
 """The longest N-Triples line read for an import; a longer one, e.g. a large literal, is skipped without being held."""
 
 KEPT_LINE_BYTES = 2**16
-"""How much of each end of a line longer than `MAX_IMPORT_LINE_BYTES` is kept, to check the IRIs there: its subject and
-predicate at its start, and its object, or its literal's datatype or language tag, at its end. A line with an IRI longer
-than this fails the check, as it can't be checked."""
+"""How much of each end of a line longer than `MAX_IMPORT_LINE_BYTES` is kept, to check the IRIs and any language tag
+there: its subject and predicate at its start, and its object, or its literal's datatype or language tag, at its end. A
+line with an IRI longer than this fails the check, as it can't be checked."""
 
 MAX_INVALID_COUNTED = 1000
 """The most distinct invalid IRIs, or unsupported language tags, counted in one document; the message says "more than"
@@ -112,6 +114,9 @@ past it."""
 MAX_INVALID_SHOWN = 10
 """How many invalid IRIs, or unsupported language tags, the upload's error quotes, and the log for an import; the log
 has up to `MAX_INVALID_COUNTED` of the upload's. It's also how many unregistered tags a warning lists for a document."""
+
+MAX_TURTLE_SCANNED = 64 * 2**20
+"""How much of a Turtle document `riot` couldn't read is searched for the language tags that may be why."""
 
 MAX_TAGS_KEPT = 10_000
 """How many distinct supported language tags are looked up in the registry for one document; any more aren't."""
@@ -124,7 +129,7 @@ MAX_CHECKED_BYTES = 500
 """The longest IRI or tag the check remembers, so a hostile document's can't fill memory; a longer one is checked each
 time."""
 
-SHOWN_IRI_CHARS = 100
+SHOWN_CHARS = 100
 """How much of an invalid IRI or an unsupported language tag an error, a dropped import's reason or the log quotes."""
 
 ACCEPT = "text/turtle, application/rdf+xml;q=0.9, text/owl-functional;q=0.8, */*;q=0.1"
@@ -164,6 +169,19 @@ _NT_TAG = re.compile(rf"@({LANGUAGE_TAG})(?:--(?:ltr|rtl))?(?: \)>>)* \.", re.IG
 """A language tag browl accepts, as `_NT_TERMS` finds it: with any base direction and ends of triple terms (RDF 1.2)."""
 _TAG_WARNING = re.compile(r"\bWARN\s+riot\s+:: \[line: \d+, col: \d+\s*\] Language not valid: (.*)")
 """Jena's warning of a malformed language tag, cut off at the tag's first line break."""
+_TURTLE_TOKENS = re.compile(
+    rb"#[^\n]*+|<[^<>\n]*+"  # a comment; an IRI
+    rb'|(?:"""(?:[^"\\]++|\\.|"(?!""))*+(?:""")?+'  # a string, of Turtle's four kinds
+    rb"|'''(?:[^'\\]++|\\.|'(?!''))*+(?:''')?+"
+    rb'|"(?:[^"\\\n]++|\\.)*+"?+'
+    rb"|'(?:[^'\\\n]++|\\.)*+'?+)"
+    rb"""(?:[ \t]*+@([^\s"'<>\#;,()\[\]{}|]*+))?+""",  # with any language tag
+    re.DOTALL,
+)
+"""Turtle's strings, each with any language tag, and the comments and IRIs, which may hold quotes. One with no end is
+taken as far as it can go, so that nothing is read from twice."""
+_TURTLE_TAG = re.compile(r"[a-zA-Z]+(?:-[a-zA-Z0-9]+)*(?:--(?:ltr|rtl))?")
+"""A language tag as Turtle's grammar allows it, with any base direction (RDF 1.2)."""
 
 
 class _Distinct:
@@ -192,7 +210,7 @@ class _Distinct:
             if digest not in self._digests:
                 self._digests.add(digest)
                 if len(self._examples) < MAX_INVALID_COUNTED:
-                    self._examples.append(text[: SHOWN_IRI_CHARS + 1])  # one more, so `_shown` still marks the cut
+                    self._examples.append(text[: SHOWN_CHARS + 1])  # one more, so `_shown` still marks the cut
 
 
 class _ImportLines:
@@ -250,7 +268,7 @@ class _ImportLines:
     def on_warning(self, line: str) -> None:
         """Note a line of `riot`'s stderr, if it warns of a language tag."""
         if match := _TAG_WARNING.search(line):
-            self._warned.add([_with_line_break(match[1])])
+            self._warned.add([match[1]])
 
     def __call__(self, chunk: bytes) -> None:
         self.triples += chunk.count(b"\n")
@@ -372,10 +390,11 @@ async def list_rdf_imports(
     """Return what an RDF document imports, each once, and how many triples it holds, parsing it with Jena's `riot`.
 
     `on_count`, if given, is called with the triples read so far, as they arrive. Every IRI and language tag is checked
-    (`Listing.invalid_iris`, `unsupported_tags`, `unregistered_tags`).
+    (`Listing.invalid_iris`, `unsupported_tags`, `unregistered_tags`). Of a Turtle document that holds tags Turtle's
+    grammar forbids, only the unsupported tags are returned, as `riot` can't read it.
 
     Raises:
-        StageError: `riot` couldn't parse it.
+        StageError: `riot` couldn't parse it, for any other reason.
     """
     found: dict[str, None] = {}
     command = [str(settings.jena_home / "bin" / "riot"), f"--syntax={SYNTAX_NAMES[syntax]}", "--output=nt", str(path)]
@@ -386,6 +405,8 @@ async def list_rdf_imports(
     if reason := completed.limit_reason("listing imports (riot)", f"{SCAN_TIMEOUT_S:g} s"):
         raise StageError(reason)
     if not completed.ok:
+        if syntax is FileSyntax.TURTLE and (tags := await asyncio.to_thread(_tags_breaking_turtle, path)) is not None:
+            return Listing([], unsupported_tags=tags)
         raise StageError(f"parse error: Jena couldn't read {path.name} as {SYNTAX_NAMES[syntax]}:\n{completed.output}")
     declared = None if lines.declared is None else frozenset(lines.declared)
     return Listing(
@@ -395,8 +416,32 @@ async def list_rdf_imports(
         declared,
         lines.invalid_found,
         lines.unsupported_found,
-        await asyncio.to_thread(_unregistered, lines.tags),  # in a thread, as reading the registry takes a while
+        await asyncio.to_thread(_unregistered, lines.tags),  # in a thread, as the first look-up reads a file
     )
+
+
+def _tags_breaking_turtle(path: Path) -> FoundTags | None:
+    """Return the unsupported language tags at the start of a Turtle document that `riot` couldn't read.
+
+    None if Turtle's grammar allows all its tags, so they aren't why, or if it's gzipped and corrupt.
+    `MAX_TURTLE_SCANNED` bounds what's read.
+    """
+    try:
+        with open_file(path) as file:
+            data = file.read(MAX_TURTLE_SCANNED)
+    except (OSError, EOFError, zlib.error):  # gzip's errors: `BadGzipFile` (an `OSError`), cut short, corrupt
+        return None
+    found = _Distinct()
+    forbidden = False
+    for match in _TURTLE_TOKENS.finditer(data):
+        if match[1] is None or match.end() == MAX_TURTLE_SCANNED:  # the last tag read may be cut off
+            continue
+        written = match[1].decode("utf-8", "replace").rstrip(".")  # a triple's end may follow with no space
+        forbidden = forbidden or not _TURTLE_TAG.fullmatch(written)
+        tag = written.removesuffix("--ltr").removesuffix("--rtl")
+        if not is_language_tag(tag):
+            found.add([tag])
+    return FoundTags(found.examples, found.count) if forbidden else None
 
 
 def _with_line_break(tag: str) -> str:
@@ -411,9 +456,9 @@ def _unregistered(tags: Iterable[str]) -> FoundTags | None:
 
 
 def _shown(text: str, *, end: bool = False) -> str:
-    """Return an IRI, a tag or a line quoted for a message, shortened to `SHOWN_IRI_CHARS`, its end kept if `end`."""
-    if len(text) > SHOWN_IRI_CHARS:
-        text = "…" + text[-SHOWN_IRI_CHARS:] if end else text[:SHOWN_IRI_CHARS] + "…"
+    """Return an IRI, a tag or a line quoted for a message, shortened to `SHOWN_CHARS`, its end kept if `end`."""
+    if len(text) > SHOWN_CHARS:
+        text = "…" + text[-SHOWN_CHARS:] if end else text[:SHOWN_CHARS] + "…"
     return repr(text)
 
 

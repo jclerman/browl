@@ -68,6 +68,7 @@ from browl.enums import (
 from browl.hierarchy_column import IndividualTypes
 from browl.individuals import MAX_MEMBER_TYPES
 from browl.jobs import STATE_DB, JobState, StageFunction
+from browl.language_tags import LANGUAGE_TAG_EXAMPLES
 from browl.links import LOOKUP_BATCH
 from browl.overview import ReadAxioms
 from browl.page_cache import MAX_CACHED_PAGE_BYTES
@@ -406,6 +407,17 @@ developers (`browl.documented.public_text`)."""
 def properties(schema: dict[str, Any]) -> list[dict[str, Any]]:
     """Return a schema's properties' schemas."""
     return list(schema.get("properties", {}).values())
+
+
+def test_openapi_language_tags(client: TestClient) -> None:
+    """Check that every language tag the API gives has realistic examples in the schema."""
+    schemas = get(client, "openapi.json")["components"]["schemas"]
+    properties = {name: schema.get("properties", {}) for name, schema in schemas.items()}
+    fields = {name: each["language"] for name, each in properties.items() if "language" in each}
+    assert {"Literal", "LiteralValue"} <= fields.keys()
+    for name, field in fields.items():
+        given = [each["examples"] for each in (field, *field.get("anyOf", ())) if "examples" in each]
+        assert given == [list(LANGUAGE_TAG_EXAMPLES)], name
 
 
 def test_openapi_descriptions(client: TestClient) -> None:

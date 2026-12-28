@@ -15,7 +15,7 @@ AUTH = {
     "SEED_ADMINS": '["Admin@Example.org"]',
 }
 
-INVALID_TAG = "invalid language tags"
+INVALID_TAG = "language tags browl doesn't support, or whose language isn't registered with IANA"
 DUPLICATES = "duplicate entries"
 HEAP_SIZE = "must be a size in -Xmx syntax"
 PREFIX_RULE = "must start with '_' and be one path segment"

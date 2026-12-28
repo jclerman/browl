@@ -42,6 +42,7 @@ from pydantic_core import CoreSchema
 
 from browl.documented import Documented
 from browl.enums import AxiomTokenKind, EntityKind
+from browl.language_tags import LANGUAGE_TAG_EXAMPLES
 from browl.names import BUILTIN_PREFIXES
 from browl.rdf import IRI, RDF, RDF_PLAIN_LITERAL, XSD, XSD_LEXICAL_FORMS, XSD_STRING
 
@@ -652,13 +653,14 @@ class Literal(Node):
     Attributes:
         lexical: Its lexical form.
         datatype: Its datatype's IRI.
-        language: Its language tag, if it has one.
+        language: Its language tag, lowercased, if it has one; with its base direction, if it has one (RDF 1.2), e.g.
+            `ar--rtl`.
     """
 
     type: typing.Literal[NodeType.LITERAL] = NodeType.LITERAL
     lexical: str
     datatype: IRI
-    language: str | None = None
+    language: str | None = Field(default=None, examples=list(LANGUAGE_TAG_EXAMPLES))
 
     @override
     def unspaced_manchester_tokens(self) -> Iterator[Token]:

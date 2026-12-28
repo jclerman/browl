@@ -28,6 +28,7 @@ from browl.imports import (
     Fetched,
     FetchError,
     _ImportLines,
+    _tags_breaking_turtle,
     catalog_names,
     empty_ontology,
     fetch,
@@ -259,8 +260,8 @@ def test_import_lines_long_iris_not_kept(monkeypatch: pytest.MonkeyPatch) -> Non
     collect(("\n".join(lines) + "\n").encode())
     found = collect.invalid_found
     assert found is not None and found.count == 4
-    assert [len(example) for example in found.examples] == [browl.imports.SHOWN_IRI_CHARS + 1] * 4
-    assert found.examples[0] == f"{EX}0{'x' * 1000}"[: browl.imports.SHOWN_IRI_CHARS + 1]
+    assert [len(example) for example in found.examples] == [browl.imports.SHOWN_CHARS + 1] * 4
+    assert found.examples[0] == f"{EX}0{'x' * 1000}"[: browl.imports.SHOWN_CHARS + 1]
     assert collect._invalid._digests == {
         hashlib.sha256(f"{EX}{number}{'x' * 1000}|".encode()).digest() for number in range(4)
     }
@@ -435,7 +436,9 @@ def test_import_lines_tags(size: int) -> None:
         pytest.param("en_US", "en_US", id="underscore"),
         pytest.param("de-1996", "de-1996", id="variant"),
         pytest.param("a1--ltr", "a1", id="direction"),
+        pytest.param("a1--rtl", "a1", id="right-to-left"),
         pytest.param("a1 )>>", "a1", id="triple term"),
+        pytest.param("a1 )>> )>>", "a1", id="nested triple terms"),
         pytest.param(" en ", " en ", id="spaces"),
         pytest.param('e"n', 'e"n', id="quote"),
         pytest.param("en <a b>", "en <a b>", id="IRI"),
@@ -590,12 +593,24 @@ async def test_rdf_xml_unsupported_tag(settings: Settings, tmp_path: Path, writt
 
 
 async def test_rdf_xml_cut_tag(settings: Settings, tmp_path: Path) -> None:
-    """Check that a tag whose first line looks right, and is all `riot`'s warning shows of it, is shown as cut off."""
+    """Check that a tag whose line break is followed by what looks like a triple's end is found, up to there."""
     path = tmp_path / "o.rdf"
     path.write_text(rdf_xml(f"en&#10;&lt;{EX}s&gt; .&#10;&lt;{EX}s&gt; &lt;{EX}p&gt; &quot;x&quot;@fr"))
     listing = await list_rdf_imports(path, FileSyntax.RDF_XML, settings)
-    assert listing.unsupported_tags is not None
-    assert listing.unsupported_tags.examples[0].startswith("en\n")
+    assert listing.unsupported_tags == FoundTags((f"en\n<{EX}s>",), 1)
+
+
+def test_import_lines_warned_tag() -> None:
+    """Check that a tag `riot` warned of is found if the N-Triples show none, and else left to what they show."""
+    warning = "18:09:21 WARN  riot            :: [line: 1, col: 155] Language not valid: en ."
+    scan = scan_lines([ntriple(f"<{EX}a>", '"x"@en')])
+    scan.on_warning("18:09:21 WARN  riot            :: [line: 1, col: 155] Bad IRI: <en_US>")
+    assert scan.unsupported_found is None
+    scan.on_warning(warning)
+    assert scan.unsupported_found == FoundTags(("en .",), 1)
+    scan = scan_lines([ntriple(f"<{EX}a>", '"x"@en_US')])
+    scan.on_warning(warning)
+    assert scan.unsupported_found == FoundTags(("en_US",), 1)
 
 
 async def test_rdf_xml_supported_tags(settings: Settings, tmp_path: Path) -> None:
@@ -621,6 +636,125 @@ async def test_upload_invalid_iri_and_tag(settings: Settings, data_dir: Path) ->
     context = JobContext(1, settings, upload=store_upload(data_dir, content))
     with pytest.raises(StageError, match=r"^invalid IRIs: .* Also, unsupported language tags: .*'de-1996'"):
         await imports_stage(context)
+
+
+async def test_import_invalid_iri_and_tag(site: StaticServer, settings: Settings, data_dir: Path) -> None:
+    """Check that an import with an invalid IRI and an unsupported tag is dropped with both reasons."""
+    bad = site.page("/bad.ttl", f'<{EX}a#b#c> <{EX}p> "x"@de-1996 .\n')
+    context = JobContext(1, settings, upload=store_upload(data_dir, turtle(f"{EX}o", bad)))
+    await imports_stage(context, allow_all)
+    [result] = context.imports
+    assert result.reason == (
+        f"invalid IRIs: it holds an IRI not valid by RFC 3987: '{EX}a#b#c'; unsupported language tags: it holds a"
+        " language tag browl doesn't support: 'de-1996'"
+    )
+
+
+async def test_unregistered_tags_limit(settings: Settings, data_dir: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Check that a warning lists a document's first ten unregistered tags, with how many there are, and logs them."""
+    tags = [f"en-yue-{region}" for region in ("AT", "BE", "CH", "DE", "ES", "FR", "GB", "HK", "IT", "JP", "KR", "LU")]
+    content = turtle(f"{EX}o", extra="".join(f'<{EX}a> <{EX}p> "x"@{tag} . ' for tag in tags))
+    context = JobContext(1, settings, upload=store_upload(data_dir, content))
+    await imports_stage(context)
+    assert context.unregistered_tags == [UnregisteredTags(None, tuple(tags[:10]), 12)]
+    assert f"Unregistered language tags in the upload: {', '.join(map(repr, tags))}" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("tags", "found"),
+    [
+        pytest.param(("en_US",), ("en_US",), id="underscore"),
+        pytest.param(("en-",), ("en-",), id="ends in a hyphen"),
+        pytest.param(("a1",), ("a1",), id="digit in the language"),
+        pytest.param(("en", "de-1996", "en_US", "en_US", "a1"), ("de-1996", "en_US", "a1"), id="all unsupported"),
+    ],
+)
+@pytest.mark.parametrize("suffix", [".ttl", ".ttl.gz", ".ofn"])
+async def test_upload_tag_turtle_forbids(
+    java: None, settings: Settings, data_dir: Path, suffix: str, tags: tuple[str, ...], found: tuple[str, ...]
+) -> None:
+    """Check that a Turtle or OFN upload with a tag Turtle's grammar forbids fails with its unsupported tags quoted."""
+    if suffix == ".ofn":
+        # In order, as the OWLAPI sorts what it writes.
+        labels = "\n".join(
+            f'AnnotationAssertion(<{RDFS}label> <{EX}a{number}> "x"@{tag})' for number, tag in enumerate(tags)
+        )
+        content = f"Ontology(<{EX}o>\n{labels}\n)\n"
+        found = tuple(tag.lower() for tag in found)  # as the OWLAPI reads them
+    else:
+        content = turtle(f"{EX}o", extra="".join(f'<{EX}a> <{EX}p> "x"@{tag} . ' for tag in tags))
+    upload = store_upload(data_dir, content, suffix)
+    with pytest.raises(StageError) as failed:
+        await imports_stage(JobContext(1, settings, upload=upload))
+    assert str(failed.value) == unsupported_tags_reason(FoundTags(found, len(found)), upload=True)
+
+
+async def test_import_tag_turtle_forbids(site: StaticServer, settings: Settings, data_dir: Path) -> None:
+    """Check that a Turtle import with a tag Turtle's grammar forbids is dropped for it."""
+    bad = site.page("/bad.ttl", f'<{EX}a> <{EX}p> "x"@en_US .\n')
+    context = JobContext(1, settings, upload=store_upload(data_dir, turtle(f"{EX}o", bad)))
+    await imports_stage(context, allow_all)
+    assert [result.reason for result in context.imports] == [
+        "unsupported language tags: it holds a language tag browl doesn't support: 'en_US'"
+    ]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param('<x:a> <x:p> "x"@de-1996 ; ; <y> .', id="tag Turtle allows"),
+        pytest.param('<x:a> <x:p> \'x\'@en, """say "y"@en_US"""@ar--rtl.\n<x:a> <b', id="in a string"),
+        pytest.param('# "x"@en_US\n<x:a> <http://e/"x"@en_US> <b', id="in a comment and an IRI"),
+        pytest.param('@prefix x: <x:> . x:a x:p "unended .\n@prefix y_1: <y:> .', id="string with no end"),
+    ],
+)
+async def test_turtle_parse_error_not_tags(settings: Settings, tmp_path: Path, content: str) -> None:
+    """Check that a parse error that isn't due to a language tag is given as it is."""
+    path = tmp_path / "o.ttl"
+    path.write_text(content)
+    with pytest.raises(StageError, match=r"^parse error: Jena couldn't read o\.ttl as Turtle"):
+        await list_rdf_imports(path, FileSyntax.TURTLE, settings)
+
+
+@pytest.mark.parametrize("content", [b"\x1f\x8bnot gzip", gzip.compress(b'<x:a> <x:p> "x"@en_US .' * 99)[:-20]])
+def test_tags_breaking_turtle_corrupt(tmp_path: Path, content: bytes) -> None:
+    """Check that a corrupt gzipped document, or one cut short, isn't searched for tags."""
+    path = tmp_path / "o.ttl.gz"
+    path.write_bytes(content)
+    assert _tags_breaking_turtle(path) is None
+
+
+def test_tags_breaking_turtle_strings(tmp_path: Path) -> None:
+    """Check that tags are found after each kind of string Turtle has, and before each kind of token."""
+    path = tmp_path / "o.ttl"
+    path.write_text(
+        """<x:a> <x:p> 'x'@a_1, "x\\"" @a_2;<x:p> \'\'\'it's\n\'\'\'@a_3], \"\"\"say "x"\n\"\"\"@a_4--ltr.\n"""
+        """<x:b> <x:p> "x"@a_5#"x"@a_6\n, "x"@a_7. <x:c#"> <x:p> "x"@a_8"""
+    )
+    assert _tags_breaking_turtle(path) == FoundTags(tuple(f"a_{number}" for number in (1, 2, 3, 4, 5, 7, 8)), 7)
+
+
+def test_tags_breaking_turtle_cut(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Check that a tag cut off where the search ends isn't taken as it is."""
+    path = tmp_path / "o.ttl"
+    path.write_text(start := '<x:a> <x:p> "x"@en-')
+    assert _tags_breaking_turtle(path) == FoundTags(("en-",), 1)
+    monkeypatch.setattr(browl.imports, "MAX_TURTLE_SCANNED", len(start))
+    path.write_text(f"{start}US .")
+    assert _tags_breaking_turtle(path) is None
+
+
+@pytest.mark.parametrize("piece", ['"', "'", '"""', '\\"""', "'''", "<", "#", '"@', '"x"@', " ", '""@a\n', "\\"])
+def test_tags_breaking_turtle_linear(tmp_path: Path, piece: str) -> None:
+    """Check that crafted Turtle is searched in linear time: quadratic would take minutes."""
+    path = tmp_path / "o.ttl"
+    path.write_text('"""' + piece * 500_000)
+    path_plain = tmp_path / "p.ttl"
+    path_plain.write_text(piece * 500_000)
+    start = time.perf_counter()
+    _tags_breaking_turtle(path)
+    _tags_breaking_turtle(path_plain)
+    assert time.perf_counter() - start < 10
 
 
 async def test_import_tags(site: StaticServer, settings: Settings, data_dir: Path) -> None:
@@ -1119,6 +1253,17 @@ async def test_stage_cycle_to_upload(site: StaticServer, settings: Settings, dat
     assert site.requested == ["/a.ttl"]
     assert [result.iri for result in context.imports] == [a]
     assert list(context.import_files) == [a]
+
+
+async def test_ofn_cycle_to_version(java: None, site: StaticServer, settings: Settings, data_dir: Path) -> None:
+    """Check that an import of an OFN upload's own version IRI, through a cycle, isn't fetched either."""
+    version, a = site.url + "/v.ttl", site.url + "/a.ttl"
+    site.page("/v.ttl", turtle(version))
+    site.page("/a.ttl", turtle(a, version))
+    content = f"Ontology(<{EX}o> <{version}>\nImport(<{a}>)\n)\n"
+    context = JobContext(1, settings, Reasoner.NONE, store_upload(data_dir, content, ".ofn"))
+    await imports_stage(context, allow_all)
+    assert site.requested == ["/a.ttl"]
 
 
 async def test_stage_parse_error(settings: Settings, data_dir: Path) -> None:

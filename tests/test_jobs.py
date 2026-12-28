@@ -48,7 +48,7 @@ from browl.jobs import (
     StageFunction,
     time_limit,
 )
-from browl.jobtypes import ImportResult, StageError
+from browl.jobtypes import ImportResult, StageError, UnregisteredTags
 from browl.progress_text import format_duration
 from tests import stress
 from tests.helpers import WAIT_S, endless, make_settings, served_load, state_at_version, until, with_served
@@ -613,6 +613,7 @@ async def test_stage_results_recorded(data_dir: Path) -> None:
     async def listing(context: JobContext) -> None:
         context.imports = imports
         context.declared_annotation_properties = frozenset({"http://a/note"})
+        context.unregistered_tags = [UnregisteredTags(None, ("jp",), 1)]
 
     async def loading(context: JobContext) -> None:
         context.triples = 7
@@ -629,6 +630,7 @@ async def test_stage_results_recorded(data_dir: Path) -> None:
     assert (stored.failed_stage, stored.imports, stored.triples) == (JobStage.PRE_CACHING, tuple(imports), 7)
     assert stored.prefixes == {"ex": "http://example.org/"}
     assert stored.declared_annotation_properties == {"http://a/note"}
+    assert stored.unregistered_tags == (UnregisteredTags(None, ("jp",), 1),)
     assert stored.dropped_imports == [imports[1]]
     assert imports[1].dropped and not imports[0].dropped
 
@@ -1569,6 +1571,7 @@ READY = JobState(
     declared_annotation_properties=frozenset({"http://example.org/note"}),
     sha256={"ontology.ttl": "0" * 64},
     single_gzip_member=True,
+    unregistered_tags=(UnregisteredTags(None, ("jp",), 1), UnregisteredTags("http://example.org/i", ("en-yue",), 1)),
 ).ready(STARTED + timedelta(minutes=1))
 """A job that reached ready, whose pre-caching a restart may re-run."""
 
@@ -1622,6 +1625,7 @@ async def test_rebuild(data_dir: Path) -> None:
         context.declared_annotation_properties,
         context.sha256,
         context.single_gzip_member,
+        context.unregistered_tags,
         context.started_at,
     ) == (
         3,
@@ -1632,6 +1636,7 @@ async def test_rebuild(data_dir: Path) -> None:
         READY.declared_annotation_properties,
         READY.sha256,
         True,
+        list(READY.unregistered_tags),
         STARTED,
     )
     for state in runner.state, JobStore(data_dir / STATE_DB).read():

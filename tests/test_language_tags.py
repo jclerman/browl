@@ -1,6 +1,11 @@
 """Tests for which language tags browl accepts, and whether their languages are registered (`browl.language_tags`)."""
 
+import itertools
+from importlib.resources import files
+from string import ascii_lowercase
+
 import pytest
+from iana_bcp47._registry import get_registry
 
 from browl.language_tags import LANGUAGE_TAG_EXAMPLES, is_language_tag, is_registered
 
@@ -54,3 +59,63 @@ def test_examples() -> None:
         assert is_language_tag(tag)
         assert is_registered(tag)
         assert tag == tag.lower()
+
+
+def registry_records(kind: str) -> dict[str, list[str]]:
+    """Return the prefixes of each subtag of a kind, read from the text of the registry the package holds.
+
+    It's read apart from the package's code, to check that. A range such as `qaa..qtz` is given as all it covers.
+    """
+    text = files("iana_bcp47").joinpath("language-subtag-registry.txt").read_text(encoding="utf-8")
+    records: dict[str, list[str]] = {}
+    for record in text.split("\n%%\n")[1:]:
+        fields = [line.partition(": ")[::2] for line in record.splitlines() if not line.startswith(" ")]
+        if ("Type", kind) not in fields:
+            continue
+        [subtag] = (value for name, value in fields if name == "Subtag")
+        first, _, last = subtag.partition("..")
+        covered = [first]
+        if last:
+            assert (first[0], last[0], len(first), len(last)) == ("q", "q", 3, 3)
+            letters = map("".join, itertools.product("q", ascii_lowercase, ascii_lowercase))
+            covered = [code for code in letters if first <= code <= last]
+        for code in covered:
+            records[code] = [value for name, value in fields if name == "Prefix"]
+    return records
+
+
+def test_registry_languages() -> None:
+    """Check every 2- and 3-letter code against the registry's text, as the module that looks them up is private."""
+    registered = registry_records("language").keys()
+    assert len(registered) > 8000  # so an empty or cut registry fails
+    assert {"en", "zh", "gsw", "iw", "qaa", "qtz"} <= registered
+    codes = {"".join(letters) for n in (2, 3) for letters in itertools.product(ascii_lowercase, repeat=n)}
+    assert {code for code in codes if is_registered(code)} == {code for code in registered if len(code) <= 3}
+
+
+def test_registry_extended_languages() -> None:
+    """Check every extended language against the registry's text, after its own prefix and after others'."""
+    extended = registry_records("extlang")
+    assert len(extended) > 200
+    assert extended["yue"] == ["zh"]
+    prefixes = {prefix for each in extended.values() for prefix in each} | {"en"}
+    for code, own in extended.items():
+        assert own  # each has one, or none would be accepted
+        assert {prefix for prefix in prefixes if is_registered(f"{prefix}-{code}")} == set(own)
+
+
+def test_registry_entry() -> None:
+    """Check the types browl relies on: a text of prefixes, not a tuple, would match parts of one."""
+    registry = get_registry()
+    entry = registry.lookup("extlang", "yue")
+    assert entry is not None
+    assert entry.prefixes == ("zh",)
+    assert registry.lookup("extlang", "aaa") is None
+    assert registry.lookup("language", "jp") is None
+
+
+@pytest.mark.parametrize("tag", ["en_US", "", "de-1996"])
+def test_registered_unsupported(tag: str) -> None:
+    """Check that a tag of a form browl doesn't accept isn't looked up."""
+    with pytest.raises(ValueError, match="not a language tag browl accepts"):
+        is_registered(tag)

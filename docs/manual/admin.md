@@ -171,8 +171,9 @@ The home page lists every import with its triple count, or why it was dropped.
 browl supports a language's code of 2 or 3 letters, which an extended language, a script and a region may follow, in
 that order: `en`, `en-US`, `zh-yue`, `zh-Hant-TW`.
 
-- **A tag of any other form**, such as `en_US` or `de-1996`, fails the load, and the status page lists the tags to
-  correct. An import with one is dropped.
+- **A tag of any other form**, such as `en_US` or `de-1996`, fails the load. The status page quotes the first ten such
+  tags, and the app's log lists up to 1,000 (in lowercase, for OWL Functional Syntax). An import with one is
+  dropped.
 - **A language that isn't registered** with IANA, such as `jp` (Japanese is `ja`), is loaded as it is, but the status
   page warns of it, as it may be a mistake.
 
