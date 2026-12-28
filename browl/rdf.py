@@ -114,8 +114,8 @@ PrefixName = Annotated[str, *_matching(PREFIX_NAME, "a prefix name")]
 Curie = Annotated[str, *_matching(_CURIE, "a CURIE", examples=("schema:Person", "skos:Concept", "wd:Q42"))]
 """A CURIE browl makes from an IRI (`browl.names.curie`), for the API: a prefix name, a colon, and the IRI's rest.
 
-The rest is checked only for the characters Turtle allows in an IRI, as a store loaded under an earlier, looser rule may
-hold invalid IRIs (DESIGN.md §2.4, "IRIs"). Syntax doesn't tell a CURIE from an IRI, so many IRIs match too."""
+The rest is checked only for the characters Turtle allows in an IRI, as IRIs read from the store are: a load checks them
+in full (DESIGN.md §2.4, "IRIs"). Syntax doesn't tell a CURIE from an IRI, so many IRIs match too."""
 CurieOrIRI = Annotated[str, *_matching(_CURIE_OR_IRI, "an IRI or a CURIE", _valid_after_colon)]
 """An IRI, or a CURIE: a scheme or a prefix name (`PREFIX_NAME`) and a colon, then what may follow an IRI's scheme.
 
@@ -212,9 +212,8 @@ class _CheckedStr(str):
         """Make one without the check, from a value browl itself already checked.
 
         browl checks IRIs once, as a document is loaded. Use this only for values read back from the store or browl's
-        own databases, or matched by browl's own patterns. An IRI from a store loaded under an earlier, looser rule may
-        not be valid, but has only characters Turtle allows. Never use it for input from a request, a setting or a file;
-        construct those with the check.
+        own databases, or matched by browl's own patterns. Never use it for input from a request, a setting or a
+        file; construct those with the check.
         """
         return str.__new__(cls, value)
 
@@ -345,9 +344,8 @@ def _literal(match: re.Match[str], prefix: str = "") -> Literal:
 def _iri(value: str) -> IRI:
     """Make an IRI from an IRI term's escaped value, once the term's pattern has matched it.
 
-    Without escapes, only the scheme is checked, for speed: a load checks every IRI, though a store loaded under an
-    earlier, looser rule may hold invalid ones (DESIGN.md §2.4). An escape can stand for any character, so then the
-    unescaped value is checked.
+    Without escapes, only the scheme is checked, for speed, as a load checks every IRI in full (DESIGN.md §2.4, "IRIs").
+    An escape can stand for any character, so then the unescaped value is checked.
     """
     if "\\" not in value and IRI_SCHEME.match(value):
         return IRI.trusted(value)

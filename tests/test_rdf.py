@@ -237,7 +237,7 @@ def test_iri_rejects(value: str) -> None:
 def test_curie(value: str, valid: bool) -> None:
     """Check that a CURIE has a prefix name, which may be empty, then a colon and the rest of an IRI.
 
-    The rest may be invalid by RFC 3987, as it may be in a store loaded under the earlier, looser rule.
+    The rest is checked only for its characters, not by RFC 3987.
     """
     adapter = TypeAdapter(Curie)
     schema = adapter.json_schema()
@@ -316,7 +316,7 @@ def test_literal_rejects(datatype: str, language: str | None, direction: str | N
 
 
 def test_literal_invalid_stored_datatype() -> None:
-    """Check that an invalid datatype IRI is accepted from a store, which an earlier rule may have let in, only."""
+    """Check that a datatype IRI is checked in full when a literal is made directly, but not when it's parsed."""
     datatype = "http://e.org/d#e#f"
     (literal,) = parse_tsv_row(f'"l"^^<{datatype}>', 1)
     assert isinstance(literal, Literal)

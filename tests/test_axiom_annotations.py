@@ -257,7 +257,7 @@ def test_value_annotations() -> None:
 
 
 def test_value_annotations_invalid_datatype() -> None:
-    """Check that literals with an invalid datatype IRI, from a store loaded under an earlier, looser rule, are kept."""
+    """Check that literals read from the store are kept even if their datatype IRI is invalid."""
     text = f'"x"^^<{NS}a#b>'
     row = parse_tsv_row("\t".join(["_:ax", f"<{KIDNEY}>", f"<{COMMENT}>", text, f"<{NOTE}>", text]), 6)
     ((_, target), (annotation,)) = next(iter(value_annotations(KIDNEY, [row]).items()))
