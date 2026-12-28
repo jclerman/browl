@@ -60,7 +60,7 @@ against your cluster. Any platform must provide what Compose does:
 Each release after 0.1.0 publishes its images, for amd64 and arm64, to GitHub's container registry, from which the
 manifests below pull them: `ghcr.io/jclerman/browl:<version>` for the app and the sandbox, and
 `ghcr.io/jclerman/browl-fuseki:<version>`. Pin the version, as they do, rather than `latest`, and for production the
-digest too (`ghcr.io/jclerman/browl:0.3.0@sha256:…`); the operator manual's
+digest too (`ghcr.io/jclerman/browl:0.4.0@sha256:…`); the operator manual's
 [Using the published images](operator.md#using-the-published-images) says how to read an image's digest and check its
 build provenance.
 
@@ -69,11 +69,11 @@ image takes browl's version as a build argument, since the build doesn't see `.g
 `0.0.0+unknown`.
 
 ```sh
-git checkout 0.3.0
-docker build --build-arg BROWL_VERSION="$(make --silent version)" -t registry.example.org/browl-app:0.3.0 .
-docker build -t registry.example.org/browl-fuseki:0.3.0 docker/fuseki
-docker push registry.example.org/browl-app:0.3.0
-docker push registry.example.org/browl-fuseki:0.3.0
+git checkout 0.4.0
+docker build --build-arg BROWL_VERSION="$(make --silent version)" -t registry.example.org/browl-app:0.4.0 .
+docker build -t registry.example.org/browl-fuseki:0.4.0 docker/fuseki
+docker push registry.example.org/browl-app:0.4.0
+docker push registry.example.org/browl-fuseki:0.4.0
 ```
 
 Build on, or for (`docker buildx build --platform …`), your nodes' architecture.
@@ -164,7 +164,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       initContainers:
         - name: fuseki
-          image: ghcr.io/jclerman/browl-fuseki:0.3.0
+          image: ghcr.io/jclerman/browl-fuseki:0.4.0
           restartPolicy: Always # a native sidecar: started, and up, before the app
           env:
             - name: JDK_JAVA_OPTIONS
@@ -191,7 +191,7 @@ spec:
             failureThreshold: 6
       containers:
         - name: app
-          image: ghcr.io/jclerman/browl:0.3.0
+          image: ghcr.io/jclerman/browl:0.4.0
           ports:
             - {name: http, containerPort: 8000}
           envFrom:
@@ -252,7 +252,7 @@ spec:
       # Creates the jobs volume's outbox/, the only place the sandbox writes, before the sandbox mounts it.
       initContainers:
         - name: jobs-init
-          image: ghcr.io/jclerman/browl:0.3.0
+          image: ghcr.io/jclerman/browl:0.4.0
           command: [mkdir, -p, /data/uploads/outbox]
           securityContext:
             readOnlyRootFilesystem: true
@@ -262,7 +262,7 @@ spec:
             - {name: jobs, mountPath: /data/uploads}
       containers:
         - name: sandbox
-          image: ghcr.io/jclerman/browl:0.3.0
+          image: ghcr.io/jclerman/browl:0.4.0
           command: [python, -m, browl.sandbox, /sandbox/runner.sock, /data/uploads]
           workingDir: /tmp
           env:
@@ -415,8 +415,8 @@ To upgrade, set both Deployments' images to the new release's ([Images](#images)
 them first):
 
 ```sh
-kubectl set image deploy/browl fuseki=ghcr.io/jclerman/browl-fuseki:0.3.0 app=ghcr.io/jclerman/browl:0.3.0
-kubectl set image deploy/browl-sandbox jobs-init=ghcr.io/jclerman/browl:0.3.0 sandbox=ghcr.io/jclerman/browl:0.3.0
+kubectl set image deploy/browl fuseki=ghcr.io/jclerman/browl-fuseki:0.4.0 app=ghcr.io/jclerman/browl:0.4.0
+kubectl set image deploy/browl-sandbox jobs-init=ghcr.io/jclerman/browl:0.4.0 sandbox=ghcr.io/jclerman/browl:0.4.0
 ```
 
 **Up to 0.2.1**, the sandbox mounted the jobs volume read-write, with no `jobs-init`, and its command had no jobs

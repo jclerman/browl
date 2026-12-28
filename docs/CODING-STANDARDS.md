@@ -235,8 +235,11 @@ instructions specific to coding agents. Requirements and architecture are in [`D
   `pypi` requires a reviewer. The README's links to the repo's files are absolute, for PyPI, and a build pins them to
   its tag.
 - **The steps:**
-  1. Tag the commit and push the tag.
-  2. Draft a GitHub release for it, marked pre-release just when the tag is a pre-release's, and publish it.
+  1. Draft a GitHub release with the new tag's name, marked pre-release just when the tag is a pre-release's. Its target
+     is the branch or commit to release: `main`, or for a hotfix its `hotfix/X.Y` branch.
+  2. Check that the target is at the intended commit, and that CI passed there, then publish the release. GitHub then
+     creates the tag at the target, so there's no need to push one first. If the tag already exists, GitHub uses it as
+     it is, and ignores the target.
   3. When the TestPyPI job is done, check its upload in a fresh venv, taking only browl from TestPyPI, as anyone
      can put other packages' names there: `pip download --no-deps --index-url https://test.pypi.org/simple/
      browl==X.Y.Z --dest DIR`, then `pip install DIR/browl-*.whl`. Once the images are tagged, run `browl demo` from
