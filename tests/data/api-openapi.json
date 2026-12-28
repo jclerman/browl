@@ -7714,12 +7714,12 @@
         "operationId": "search__browl_api_v1_search_get",
         "parameters": [
           {
-            "description": "The text to find, or an entity's CURIE, with any of the site's prefixes, or its full IRI. To list entities without one, use `entities`.",
+            "description": "The text to find. To list entities without one, use `entities`.",
             "in": "query",
             "name": "q",
             "required": true,
             "schema": {
-              "description": "The text to find, or an entity's CURIE, with any of the site's prefixes, or its full IRI. To list entities without one, use `entities`.",
+              "description": "The text to find. To list entities without one, use `entities`.",
               "title": "Q",
               "type": "string"
             }
