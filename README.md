@@ -33,12 +33,13 @@
 | browl/hierarchy.py              |      151 |        0 |    100.00% |           |
 | browl/hierarchy\_column.py      |      182 |        2 |     98.90% |  200, 375 |
 | browl/home.py                   |       65 |        0 |    100.00% |           |
-| browl/imports.py                |      510 |        8 |     98.43% |333, 457, 465, 468, 791, 793-798, 812 |
+| browl/imports.py                |      603 |        8 |     98.67% |471, 612, 620, 623, 967, 969-974, 988 |
 | browl/individuals.py            |       81 |        0 |    100.00% |           |
 | browl/iris.py                   |       27 |        0 |    100.00% |           |
 | browl/job\_view.py              |      113 |        0 |    100.00% |           |
-| browl/jobs.py                   |      709 |        5 |     99.29% |1225, 1352, 1410-1412 |
-| browl/jobtypes.py               |       11 |        0 |    100.00% |           |
+| browl/jobs.py                   |      713 |        5 |     99.30% |1241, 1368, 1426-1428 |
+| browl/jobtypes.py               |       13 |        0 |    100.00% |           |
+| browl/language\_tags.py         |       21 |        0 |    100.00% |           |
 | browl/links.py                  |       32 |        0 |    100.00% |           |
 | browl/list\_index.py            |       29 |        0 |    100.00% |           |
 | browl/loading.py                |      192 |        3 |     98.44% |164, 339-340 |
@@ -46,10 +47,10 @@
 | browl/lookup.py                 |      316 |        0 |    100.00% |           |
 | browl/names.py                  |       91 |        0 |    100.00% |           |
 | browl/nesting.py                |       28 |        0 |    100.00% |           |
-| browl/ofn.py                    |       89 |        0 |    100.00% |           |
+| browl/ofn.py                    |       93 |        0 |    100.00% |           |
 | browl/outbox.py                 |      107 |        1 |     99.07% |       172 |
 | browl/overview.py               |      229 |        0 |    100.00% |           |
-| browl/owl.py                    |      764 |        2 |     99.74% |1260, 1262 |
+| browl/owl.py                    |      765 |        2 |     99.74% |1262, 1264 |
 | browl/owlapi.py                 |       55 |        0 |    100.00% |           |
 | browl/page\_cache.py            |       57 |        0 |    100.00% |           |
 | browl/pager.py                  |       52 |        0 |    100.00% |           |
@@ -76,7 +77,7 @@
 | browl/process.py                |      223 |        0 |    100.00% |           |
 | browl/progress\_text.py         |       12 |        0 |    100.00% |           |
 | browl/property\_usages.py       |       74 |        0 |    100.00% |           |
-| browl/rdf.py                    |      255 |        1 |     99.61% |       200 |
+| browl/rdf.py                    |      256 |        1 |     99.61% |       206 |
 | browl/rdf\_formats.py           |       42 |        0 |    100.00% |           |
 | browl/render.py                 |      300 |        9 |     97.00% |323, 357-358, 537, 553-555, 577-578 |
 | browl/render\_worker.py         |       87 |       18 |     79.31% |137-138, 148-149, 180-192, 196 |
@@ -100,7 +101,7 @@
 | browl/usage\_tables.py          |      332 |        2 |     99.40% |   175-176 |
 | browl/usages.py                 |      275 |        2 |     99.27% |  294, 394 |
 | browl/users\_page.py            |      137 |        0 |    100.00% |           |
-| **TOTAL**                       | **15259** |   **91** | **99.40%** |           |
+| **TOTAL**                       | **15385** |   **91** | **99.41%** |           |
 
 
 ## Setup coverage badge
