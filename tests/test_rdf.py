@@ -235,7 +235,10 @@ def test_iri_rejects(value: str) -> None:
     ],
 )
 def test_curie(value: str, valid: bool) -> None:
-    """Check that a CURIE has a prefix name, maybe empty, and a rest, which may be invalid in an older store."""
+    """Check that a CURIE has a prefix name, which may be empty, then a colon and the rest of an IRI.
+
+    The rest may be invalid by RFC 3987, as it may be in a store loaded under the earlier, looser rule.
+    """
     adapter = TypeAdapter(Curie)
     schema = adapter.json_schema()
     assert (regress.Regex(schema["pattern"], "u").find(value) is not None) == valid
