@@ -24,7 +24,7 @@
 Load {{ job.generation }} · started {{ time_element(job.started_at, seconds=True) }}
       · {% if job.running %}running for{% elif outcome != "ready" %}{{ outcome }} after{% else %}took{% endif %} {{ elapsed }}
 {%- endmacro %}
-{# A load's file, triples and imports. #}
+{# A load's file, triples, imports, and language tags to check. #}
 {% macro load_details(job) %}
 {% if job.upload_name is not none %}
 <p class="upload-file">
@@ -58,6 +58,19 @@ Load {{ job.generation }} · started {{ time_element(job.started_at, seconds=Tru
     {% endfor %}
   </ul>
 </details>
+{% endif %}
+{% if job.unregistered_tags %}
+<div class="unregistered-tags">
+  <p><strong>Some language tags may be mistakes</strong>, as their languages aren't registered with IANA. They were
+    loaded as they are.</p>
+  <ul>
+    {% for found in job.unregistered_tags %}
+    <li>{% if found.iri is none %}The uploaded file{% else %}<code>{{ found.iri }}</code>{% endif %}:
+      {% for tag in found.tags %}<code>{{ tag }}</code>{% if not loop.last %}, {% endif %}{% endfor %}
+      {%- if found.count > found.tags | length %}, and {{ "{:,}".format(found.count - found.tags | length) }} more{% endif %}</li>
+    {% endfor %}
+  </ul>
+</div>
 {% endif %}
 {% endmacro %}
 {# The work in the background on the served load. #}

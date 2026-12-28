@@ -11,6 +11,7 @@ menu).
 - [Following a load](#following-a-load)
 - [Canceling a load](#canceling-a-load)
 - [Imports](#imports)
+- [Language tags](#language-tags)
 - [When a load fails](#when-a-load-fails)
 - [Managing users](#managing-users)
 - [The JSON API and its tokens](#the-json-api-and-its-tokens)
@@ -165,6 +166,16 @@ their entities get pages and appear in the trees and search.
 
 The home page lists every import with its triple count, or why it was dropped.
 
+## Language tags
+
+browl supports a language's code of 2 or 3 letters, which an extended language, a script and a region may follow, in
+that order: `en`, `en-US`, `zh-yue`, `zh-Hant-TW`.
+
+- **A tag of any other form**, such as `en_US` or `de-1996`, fails the load, and the status page lists the tags to
+  correct. An import with one is dropped.
+- **A language that isn't registered** with IANA, such as `jp` (Japanese is `ja`), is loaded as it is, but the status
+  page warns of it, as it may be a mistake.
+
 ## When a load fails
 
 The status page says which stage failed and why. The site goes on serving the ontology it served before, whose load the
@@ -180,6 +191,7 @@ The common reasons:
 | Reason | What to do |
 | --- | --- |
 | Parse error | The file isn't valid in its syntax; the message quotes the parser. Check it with ROBOT or Protégé |
+| Unsupported language tags | The message lists tags such as `en_US`. Correct them; see [Language tags](#language-tags) |
 | Inconsistent ontology | The reasoner found the ontology inconsistent. Fix it, or upload without a reasoner |
 | Unsatisfiable classes | The reasoner found classes that can have no members; the message lists them. Fix them, or upload without a reasoner |
 | Time limit | The stage ran past the operator's time limit. For reasoning, try ELK, or ask the operator to raise `REASONER_TIMEOUT_S`; for Pre-Cache, `PRE_CACHING_TIMEOUT_S` |

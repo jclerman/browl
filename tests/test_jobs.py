@@ -83,7 +83,7 @@ def schema_version(path: Path) -> int:
 def test_store_migrates_new_database(data_dir: Path) -> None:
     """Check that a new database is created at the latest schema version, with no job."""
     store = JobStore(data_dir / "sub" / STATE_DB)
-    assert schema_version(store.path) == len(browl.jobs.MIGRATIONS) == 14
+    assert schema_version(store.path) == len(browl.jobs.MIGRATIONS) == 15
     assert store.read() == JobState()
 
 
@@ -416,6 +416,24 @@ def test_store_migrates_version_13(
         single_gzip_member=True,
     )
     assert (state.site is SiteState.AVAILABLE) is usable
+
+
+def test_store_migrates_version_14(data_dir: Path) -> None:
+    """Check that a version 14 database migrates, its job and its served load with no language tags to warn of."""
+    path = state_at_version(
+        data_dir,
+        14,
+        "INSERT INTO job (id, generation, stage, started_at, finished_at)"
+        " VALUES (1, 4, 'ready', '2026-01-02T03:04:05+00:00', '2026-01-02T03:05:17+00:00');"
+        " INSERT INTO served (id, generation, started_at, ready_at, usable, reasoner, imports, prefixes, stage_seconds,"
+        " sha256, single_gzip_member)"
+        " VALUES (1, 4, '2026-01-02T03:04:05+00:00', '2026-01-02T03:05:17+00:00', 1, 'none',"
+        " '[]', '{}', '{}', '{}', 0);",
+    )
+    state = JobStore(path).read()
+    assert state.served is not None
+    assert (state.unregistered_tags, state.served.unregistered_tags) == ((), ())
+    assert state.site is SiteState.AVAILABLE
 
 
 def test_store_migrates_version_13_without_job(data_dir: Path) -> None:

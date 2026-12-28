@@ -36,15 +36,16 @@ from browl.imports import (
     invalid_iris_reason,
     is_public,
     list_rdf_imports,
-    log_invalid_iris,
+    log_found,
+    unsupported_tags_reason,
     write_catalog,
 )
 from browl.jobs import STATE_DB, JobContext, JobState, JobStore
-from browl.jobtypes import ImportResult, StageError
-from browl.ofn import InvalidIRIs
+from browl.jobtypes import ImportResult, StageError, UnregisteredTags
+from browl.ofn import FoundTags, InvalidIRIs
 from browl.pages import templates
 from browl.process import Completed
-from browl.rdf import OWL, RDF
+from browl.rdf import OWL, RDF, RDFS
 from browl.robot import reasoning_stage
 from browl.settings import Settings
 from tests.conftest import find_robot_jar
@@ -158,12 +159,17 @@ def ntriple(subject: str, obj: str = f"<{EX}o>") -> str:
 
 
 def check_lines(lines: list[str], size: int = 10_000) -> InvalidIRIs | None:
-    """Return what the scan finds in the lines, as N-Triples arriving in chunks of `size` bytes."""
+    """Return the invalid IRIs the scan finds in the lines, as N-Triples arriving in chunks of `size` bytes."""
+    return scan_lines(lines, size).invalid_found
+
+
+def scan_lines(lines: list[str], size: int = 10_000) -> _ImportLines:
+    """Return the scan of the lines, as N-Triples arriving in chunks of `size` bytes."""
     data = ("\n".join(lines) + "\n").encode()
     collect = _ImportLines({})
     for start in range(0, len(data), size):
         collect(data[start : start + size])
-    return collect.invalid_found
+    return collect
 
 
 def test_import_lines_iris_clean() -> None:
@@ -255,9 +261,11 @@ def test_import_lines_long_iris_not_kept(monkeypatch: pytest.MonkeyPatch) -> Non
     assert found is not None and found.count == 4
     assert [len(example) for example in found.examples] == [browl.imports.SHOWN_IRI_CHARS + 1] * 4
     assert found.examples[0] == f"{EX}0{'x' * 1000}"[: browl.imports.SHOWN_IRI_CHARS + 1]
-    assert collect._invalid == {hashlib.sha256(f"{EX}{number}{'x' * 1000}|".encode()).digest() for number in range(4)}
+    assert collect._invalid._digests == {
+        hashlib.sha256(f"{EX}{number}{'x' * 1000}|".encode()).digest() for number in range(4)
+    }
     assert not any(len(iri) > browl.imports.MAX_CHECKED_BYTES for iri in collect._checked)
-    assert f"{EX}p".encode() in collect._checked
+    assert f"<{EX}p>".encode() in collect._checked
 
 
 @pytest.mark.parametrize(
@@ -342,12 +350,12 @@ def test_import_lines_checked_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     assert max(sizes) == 5  # so IRIs are remembered, too
 
 
-def test_log_invalid_iris(caplog: pytest.LogCaptureFixture) -> None:
+def test_log_found(caplog: pytest.LogCaptureFixture) -> None:
     """Check that the log says whose the invalid IRIs are, and lists all the upload's, but only an import's first."""
     invalid = InvalidIRIs(tuple(f"{EX}{number}|" for number in range(12)), 12)
     assert "/11|" not in invalid_iris_reason(invalid, upload=True)
-    log_invalid_iris(invalid, None)
-    log_invalid_iris(invalid, f"{EX}import")
+    log_found("Invalid IRIs", invalid, None)
+    log_found("Invalid IRIs", invalid, f"{EX}import")
     upload, imported = (record.getMessage() for record in caplog.records)
     quoted = [f"'{iri}'" for iri in invalid.examples]
     assert upload == f"Invalid IRIs in the upload: {', '.join(quoted)}"
@@ -404,9 +412,107 @@ def test_invalid_iris_reason(invalid: InvalidIRIs, upload: bool, reason: str) ->
     assert invalid_iris_reason(invalid, upload=upload) == reason
 
 
+@pytest.mark.parametrize("size", [1, 7, 10_000])
+def test_import_lines_tags(size: int) -> None:
+    """Check that tags are collected, without RDF 1.2's base directions and triple terms, and IRIs beside them found."""
+    lines = [
+        ntriple(f"<{EX}a>", '"x"@en'),
+        ntriple(f"<{EX}a>", '"\\"@en_US"@zh-Hant-TW'),  # one in a string isn't a tag
+        ntriple(f"<{EX}a>", '"x"@ar--rtl'),
+        ntriple(f"<{EX}a>", f'<<( <{EX}s> <{EX}p> <<( <{EX}s> <{EX}p> "x"@fr )>> )>>'),
+        ntriple(f"<{EX}a>", f'<<( <{EX}s> <{EX}p> "x"@he--rtl )>>'),
+        ntriple(f"<{EX}a|b>", '"x"@en'),
+    ]
+    scan = scan_lines(lines, size)
+    assert scan.tags == {"en", "zh-Hant-TW", "ar", "fr", "he"}
+    assert scan.unsupported_found is None
+    assert scan.invalid_found == InvalidIRIs((f"{EX}a|b",), 1)
+
+
+@pytest.mark.parametrize(
+    ("written", "tag"),
+    [
+        pytest.param("en_US", "en_US", id="underscore"),
+        pytest.param("de-1996", "de-1996", id="variant"),
+        pytest.param("a1--ltr", "a1", id="direction"),
+        pytest.param("a1 )>>", "a1", id="triple term"),
+        pytest.param(" en ", " en ", id="spaces"),
+        pytest.param('e"n', 'e"n', id="quote"),
+        pytest.param("en <a b>", "en <a b>", id="IRI"),
+        pytest.param("en\n<a b>", "en\n<a b>", id="line break"),
+        pytest.param("en\n\n<a b>\n", "en\n\n<a b>\n", id="line breaks"),
+    ],
+)
+def test_import_lines_unsupported_tag(written: str, tag: str) -> None:
+    """Check that an unsupported tag is found once, whole, whatever it holds, with no invalid IRI found in it."""
+    scan = scan_lines([ntriple(f"<{EX}a>", f'"x"@{written}')] * 2 + [ntriple(f"<{EX}a>", '"x"@en')])
+    assert scan.unsupported_found == FoundTags((tag,), 1)
+    assert scan.invalid_found is None
+    assert scan.tags == {"en"}
+
+
+def test_import_lines_tags_long_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that the tag at the end of a line too long to hold is checked."""
+    monkeypatch.setattr(browl.imports, "MAX_IMPORT_LINE_BYTES", 100)
+    monkeypatch.setattr(browl.imports, "KEPT_LINE_BYTES", 60)
+    scan = scan_lines([ntriple(f"<{EX}a>", f'"{"x" * 300}"@{tag}') for tag in ("en", "en_US")], 50)
+    assert scan.tags == {"en"}
+    assert scan.unsupported_found == FoundTags(("en_US",), 1)
+
+
+def test_import_lines_tags_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check the limits on the supported tags kept, and on the unsupported ones counted and quoted."""
+    monkeypatch.setattr(browl.imports, "MAX_TAGS_KEPT", 2)
+    monkeypatch.setattr(browl.imports, "MAX_INVALID_COUNTED", 3)
+    tags = ["en", "fr", "de", *(f"{number}{'x' * 200}" for number in range(6))]
+    scan = scan_lines([ntriple(f"<{EX}a>", f'"x"@{tag}') for tag in tags])
+    assert scan.tags == {"en", "fr"}
+    assert scan.unsupported_found == FoundTags(tuple(f"{number}{'x' * 100}" for number in range(3)), 4)
+
+
+def test_import_lines_tag_cut_off() -> None:
+    """Check that a tag is shown as cut off at its line break, if the rest of it hasn't arrived with it."""
+    scan = scan_lines([ntriple(f"<{EX}a>", '"x"@en\nb')], 1)
+    assert scan.unsupported_found == FoundTags(("en\n",), 1)
+
+
+@pytest.mark.parametrize("piece", [" )>>", " .x", "\n", "--ltr", '"', "a-", "<"])
+def test_import_lines_tag_linear(piece: str) -> None:
+    """Check that a long crafted tag is checked in linear time: quadratic would take minutes."""
+    start = time.perf_counter()
+    scan = scan_lines([ntriple(f"<{EX}a>", f'"x"@en{piece * 200_000}!')], 2**16)
+    assert time.perf_counter() - start < 5
+    assert scan.unsupported_found is not None
+
+
+@pytest.mark.parametrize(
+    ("found", "upload", "reason"),
+    [
+        pytest.param(
+            FoundTags(("en_US",), 1),
+            True,
+            "unsupported language tags: the uploaded file holds a language tag browl doesn't support: 'en_US'. browl"
+            " supports a language's code of 2 or 3 letters, which an extended language, a script and a region may"
+            " follow, in that order, e.g. 'en', 'en-US', 'zh-yue' or 'zh-Hant-TW'. Correct the tags, and upload it"
+            " again.",
+            id="upload",
+        ),
+        pytest.param(
+            FoundTags(("en_US", "a1"), 2),
+            False,
+            "unsupported language tags: it holds 2 language tags browl doesn't support: 'en_US', and 1 more",
+            id="import",
+        ),
+    ],
+)
+def test_unsupported_tags_reason(found: FoundTags, upload: bool, reason: str) -> None:
+    """Check the reasons an upload fails, and an import is dropped, for unsupported language tags."""
+    assert unsupported_tags_reason(found, upload=upload) == reason
+
+
 @pytest.mark.parametrize("syntax", ["N-Triples", "Turtle"])
 def test_riot_iri_escapes(jena_home: Path, tmp_path: Path, syntax: str) -> None:
-    """Pin which characters Jena's N-Triples writer escapes in an IRI, which `_NT_IRIS` relies on.
+    """Pin which characters Jena's N-Triples writer escapes in an IRI, which `_NT_TERMS` relies on.
 
     Each ASCII character is read in an IRI as an escape, and a few that Turtle doesn't allow raw too, with a warning.
     """
@@ -450,16 +556,104 @@ async def test_rdf_imports_unicode_spaces(settings: Settings, tmp_path: Path) ->
     assert listing.invalid_iris is None
 
 
-async def test_rdf_language_tag(settings: Settings, tmp_path: Path) -> None:
-    """Check that an RDF/XML language tag, which `riot` writes as it is, isn't searched for IRIs."""
-    path = tmp_path / "o.rdf"
-    path.write_text(
-        f'<rdf:RDF xmlns:rdf="{RDF}" xmlns:ex="{EX}"><rdf:Description rdf:about="{EX}a">'
-        '<ex:p xml:lang="en &lt;a b&gt;">x</ex:p></rdf:Description></rdf:RDF>'
+def rdf_xml(*tags: str) -> str:
+    """Return an RDF/XML document with a literal for each language tag, given as XML writes it."""
+    literals = "".join(f'<ex:p xml:lang="{tag}">x{number}</ex:p>' for number, tag in enumerate(tags))
+    return (
+        f'<rdf:RDF xmlns:rdf="{RDF}" xmlns:ex="{EX}"><rdf:Description rdf:about="{EX}a">{literals}'
+        "</rdf:Description></rdf:RDF>"
     )
+
+
+@pytest.mark.parametrize(
+    ("written", "tag"),
+    [
+        pytest.param("en_US", "en_US", id="underscore"),
+        pytest.param("en &lt;a b&gt;", "en <a b>", id="IRI"),
+        pytest.param("en&#10;&lt;a b&gt;", "en\n<a b>", id="line break"),
+        pytest.param(f"en .&#10;&lt;{EX}s&gt; &lt;{EX}p&gt; &lt;{EX}o&gt;", "en .", id="triple"),
+        pytest.param("en )&gt;&gt;", "en )>>", id="triple term"),
+        pytest.param("en--ltr", "en--ltr", id="direction"),
+        pytest.param("en-x-mine", "en-x-mine", id="private use"),
+    ],
+)
+async def test_rdf_xml_unsupported_tag(settings: Settings, tmp_path: Path, written: str, tag: str) -> None:
+    """Check that an unsupported RDF/XML tag, which `riot` writes as it is, is found, and not searched for IRIs.
+
+    Some leave valid N-Triples, so only `riot`'s warning tells.
+    """
+    path = tmp_path / "o.rdf"
+    path.write_text(rdf_xml("en-US", written))
     listing = await list_rdf_imports(path, FileSyntax.RDF_XML, settings)
-    assert listing.triples == 1
+    assert listing.unsupported_tags == FoundTags((tag,), 1)
     assert listing.invalid_iris is None
+
+
+async def test_rdf_xml_cut_tag(settings: Settings, tmp_path: Path) -> None:
+    """Check that a tag whose first line looks right, and is all `riot`'s warning shows of it, is shown as cut off."""
+    path = tmp_path / "o.rdf"
+    path.write_text(rdf_xml(f"en&#10;&lt;{EX}s&gt; .&#10;&lt;{EX}s&gt; &lt;{EX}p&gt; &quot;x&quot;@fr"))
+    listing = await list_rdf_imports(path, FileSyntax.RDF_XML, settings)
+    assert listing.unsupported_tags is not None
+    assert listing.unsupported_tags.examples[0].startswith("en\n")
+
+
+async def test_rdf_xml_supported_tags(settings: Settings, tmp_path: Path) -> None:
+    """Check that `riot` warns of none of the tags browl accepts, and that those not registered are listed."""
+    path = tmp_path / "o.rdf"
+    path.write_text(rdf_xml("en", "EN-us", "zh-yue-Hant-HK", "es-419", "qab", "en-Latm-YY", "jp", "en-yue"))
+    listing = await list_rdf_imports(path, FileSyntax.RDF_XML, settings)
+    assert listing.unsupported_tags is None
+    assert listing.unregistered_tags == FoundTags(("en-yue", "jp"), 2)
+
+
+async def test_upload_unsupported_tag(settings: Settings, data_dir: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Check that an RDF/XML upload with `xml:lang="en_US"` fails, quoting the tag, which is logged too."""
+    context = JobContext(1, settings, upload=store_upload(data_dir, rdf_xml("en", "en_US", "de-1996"), ".rdf"))
+    with pytest.raises(StageError, match=r"holds 2 language tags browl doesn't support: 'en_US', 'de-1996'\."):
+        await imports_stage(context)
+    assert "Unsupported language tags in the upload: 'en_US', 'de-1996'" in caplog.text
+
+
+async def test_upload_invalid_iri_and_tag(settings: Settings, data_dir: Path) -> None:
+    """Check that an upload with an invalid IRI and an unsupported tag fails with both reasons."""
+    content = turtle(f"{EX}o", extra=f'<{EX}a#b#c> <{EX}p> "x"@de-1996 .')
+    context = JobContext(1, settings, upload=store_upload(data_dir, content))
+    with pytest.raises(StageError, match=r"^invalid IRIs: .* Also, unsupported language tags: .*'de-1996'"):
+        await imports_stage(context)
+
+
+async def test_import_tags(site: StaticServer, settings: Settings, data_dir: Path) -> None:
+    """Check that an unsupported tag drops an import, and an unregistered one is loaded, with a warning."""
+    bad = site.page("/bad.rdf", rdf_xml("en_US"), "application/rdf+xml")
+    odd = site.page("/odd.rdf", rdf_xml("jp"), "application/rdf+xml")
+    fine = site.page("/fine.rdf", rdf_xml("en"), "application/rdf+xml")
+    content = turtle(f"{EX}o", bad, odd, fine, extra=f'<{EX}a> <{EX}p> "x"@en-yue .')
+    context = JobContext(1, settings, upload=store_upload(data_dir, content))
+    await imports_stage(context, allow_all)
+    reasons = {result.iri: result.reason for result in context.imports}
+    assert reasons == {
+        bad: "unsupported language tags: it holds a language tag browl doesn't support: 'en_US'",
+        odd: None,
+        fine: None,
+    }
+    assert context.unregistered_tags == [UnregisteredTags(None, ("en-yue",), 1), UnregisteredTags(odd, ("jp",), 1)]
+
+
+async def test_ofn_tags(java: None, settings: Settings, data_dir: Path) -> None:
+    """Check that an OFN upload's tags are checked, in the Turtle it's converted to."""
+    labels = "\n".join(f'AnnotationAssertion(<{RDFS}label> <{EX}a> "x"@{tag})' for tag in ("en", "jp", "de-1996"))
+    context = JobContext(1, settings, upload=store_upload(data_dir, f"Ontology(<{EX}o>\n{labels}\n)\n", ".ofn"))
+    with pytest.raises(StageError, match="holds a language tag browl doesn't support: 'de-1996'"):
+        await imports_stage(context)
+
+
+async def test_ofn_unregistered_tag(java: None, settings: Settings, data_dir: Path) -> None:
+    """Check that an OFN upload's unregistered tag is loaded, with a warning."""
+    content = f'Ontology(<{EX}o>\nAnnotationAssertion(<{RDFS}label> <{EX}a> "x"@jp)\n)\n'
+    context = JobContext(1, settings, upload=store_upload(data_dir, content, ".ofn"))
+    await imports_stage(context)
+    assert context.unregistered_tags == [UnregisteredTags(None, ("jp",), 1)]
 
 
 async def test_rdf_parse_error(settings: Settings, tmp_path: Path) -> None:
@@ -1236,6 +1430,25 @@ async def test_unreadable_ofn_import(java: None, site: StaticServer, settings: S
     assert target.read_text() == f"Ontology(<{bad}>)\n"
     await reasoning_stage(context)
     assert context.reasoned is not None
+
+
+def test_status_shows_unregistered_tags(data_dir: Path) -> None:
+    """Check that the status warns of the unregistered tags of a load, stored with its state, and of none without."""
+    now = datetime.now(UTC)
+    tags = (UnregisteredTags(None, ("en-yue", "jp"), 1202), UnregisteredTags(f"{EX}<a>", ("jp",), 1))
+    state = JobState(1, JobStage.READY, now, now, served=served_load(), unregistered_tags=tags)
+    store = JobStore(data_dir / STATE_DB)
+    store.write(state)
+    assert store.read().unregistered_tags == tags
+    with TestClient(make_app()) as client:
+        page = " ".join(client.get("/_browl/admin/status").text.split())
+    assert "Some language tags may be mistakes" in page
+    assert "<li>The uploaded file: <code>en-yue</code>, <code>jp</code>, and 1,200 more</li>" in page
+    assert f"<li><code>{EX}&lt;a&gt;</code>: <code>jp</code></li>" in page
+    page = templates.get_template("admin/_job_status.html").render(
+        status_context(JobState(1, JobStage.READY, now, now))
+    )
+    assert "language tags" not in page
 
 
 def test_status_shows_dropped_imports(data_dir: Path) -> None:

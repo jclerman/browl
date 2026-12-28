@@ -43,6 +43,20 @@ class InvalidIRIs:
 
 
 @dataclass(frozen=True)
+class FoundTags:
+    """Some of a document's language tags, as the imports stage finds them (DESIGN.md §2.4, "Language tags").
+
+    Attributes:
+        examples: The tags, each once, as Jena writes them, up to `browl.imports.MAX_INVALID_COUNTED`; a long one is
+            cut to one more character than an error quotes.
+        count: How many distinct ones were found.
+    """
+
+    examples: tuple[str, ...]
+    count: int
+
+
+@dataclass(frozen=True)
 class Listing:
     """What a document says about imports, as the parser that reads it next reads it.
 
@@ -56,6 +70,9 @@ class Listing:
             `MAX_DECLARED`.
         invalid_iris: The invalid IRIs it holds, if any, or part it couldn't check; None if it holds none, or wasn't
             checked.
+        unsupported_tags: The language tags it holds that browl doesn't accept, counted as invalid IRIs are; None if it
+            holds none, or wasn't checked.
+        unregistered_tags: Those it accepts, but whose language isn't registered; None likewise.
     """
 
     imports: list[str]
@@ -63,6 +80,8 @@ class Listing:
     triples: int | None = None
     declared: frozenset[str] | None = frozenset()
     invalid_iris: InvalidIRIs | None = None
+    unsupported_tags: FoundTags | None = None
+    unregistered_tags: FoundTags | None = None
 
 
 MAX_DECLARED = 10_000

@@ -269,7 +269,7 @@ at startup and refuses to start, naming the variable, if one is missing or inval
 | `AUTH_DISABLED` | `false` | `true` turns sign-in off and makes everyone an admin. For local development only; **never in production**. The JSON API then needs no token, so it allows no other origin (no CORS), and browl answers only to requests for `BASE_URL`'s host, `localhost`, `127.0.0.1` or `[::1]` |
 | `RESERVED_PREFIX` | `_browl` | The first path segment of browl's own pages (search, trees, admin). Must start with `_`. Change it only if your ontology's IRIs use `_browl` |
 | `NAME_PROPERTIES` | `["rdfs:label"]` | The annotation properties that name entities, best first, as CURIEs or IRIs, e.g. `'["rdfs:label", "skos:prefLabel"]'`. Used for display names and search |
-| `LANGUAGE_RANKING` | `["en"]` | Preferred languages for names, best first. `none` stands for values with no language tag, last unless listed |
+| `LANGUAGE_RANKING` | `["en"]` | Preferred languages for names, best first, as language tags such as `en`, `en-GB` or `zh-Hant`, whose languages must be registered with IANA. `none` stands for values with no language tag, last unless listed |
 | `EXTRA_PREFIXES` | `{}` | CURIE prefixes to show, overriding the ontology's own and browl's built-in ones, e.g. `'{"ex": "http://example.org/"}'` |
 | `REASONER_TIMEOUT_S` | `3600` | Time limit for a reasoner run, in seconds |
 | `REASONER_MAX_HEAP` | `8g` | Heap limit for a reasoner run. Set `16g` for ontologies of NCBITaxon's size |

@@ -757,6 +757,21 @@ files = [
 ]
 
 [[package]]
+name = "iana-bcp47"
+version = "0.2.1"
+description = "Validate RFC 5646 language tags against the IANA Language Subtag Registry"
+optional = false
+python-versions = ">=3.11"
+groups = ["main"]
+files = [
+    {file = "iana_bcp47-0.2.1-py3-none-any.whl", hash = "sha256:1f02d8a672c5b903b8fb6c2b5d7ee4be1242a8f9cb78ce5dcdc32c4270b3e770"},
+    {file = "iana_bcp47-0.2.1.tar.gz", hash = "sha256:a1cb25ddf48ef7432d79d00762d6b2386825a04cca7add46be720f4d410f5f78"},
+]
+
+[package.extras]
+dev = ["build (>=1.5.0)", "check-wheel-contents (>=0.6.3)", "pytest (>=9.1.1)", "ruff (>=0.16.2)", "twine (>=7.0.0)"]
+
+[[package]]
 name = "identify"
 version = "2.6.20"
 description = "File identification library for Python"
@@ -912,23 +927,6 @@ packaging = "*"
 [package.extras]
 docs = ["sphinx", "sphinx-rtd-theme", "towncrier"]
 tests = ["pytest"]
-
-[[package]]
-name = "langcodes"
-version = "3.5.1"
-description = "Tools for labeling human languages with IETF language tags"
-optional = false
-python-versions = ">=3.9"
-groups = ["main"]
-files = [
-    {file = "langcodes-3.5.1-py3-none-any.whl", hash = "sha256:b6a9c25c603804e2d169165091d0cdb23934610524a21d226e4f463e8e958a72"},
-    {file = "langcodes-3.5.1.tar.gz", hash = "sha256:40bff315e01b01d11c2ae3928dd4f5cbd74dd38f9bd912c12b9a3606c143f731"},
-]
-
-[package.extras]
-build = ["build", "twine"]
-data = ["language-data (>=1.2)"]
-test = ["pytest", "pytest-cov"]
 
 [[package]]
 name = "librt"
@@ -2804,4 +2802,4 @@ test = ["pytest", "ruff"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12"
-content-hash = "b282173053ed1bfdbf7fc3032503ad5ec832f5c9805caf665af74fd0060f05b5"
+content-hash = "99f3f911a7b2691d7fa8787726fd28e40acd3ffc2a16a41916447cfd62fd7cc5"

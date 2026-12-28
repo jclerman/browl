@@ -32,5 +32,20 @@ class ImportResult:
         return self.reason is not None
 
 
+@validated_dataclass(frozen=True, config=ConfigDict(extra="forbid"))
+class UnregisteredTags:
+    """A loaded document's language tags whose language isn't registered, which may be mistakes, e.g. `jp` for `ja`.
+
+    Attributes:
+        iri: The import's IRI; None for the upload.
+        tags: The first few, as Jena writes them.
+        count: How many distinct ones it has.
+    """
+
+    iri: str | None
+    tags: tuple[str, ...]
+    count: NonNegativeInt
+
+
 class StageError(Exception):
     """A stage failed for a reason worth showing to admins as it is (A-6), e.g. "time limit"."""

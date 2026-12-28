@@ -25,7 +25,7 @@ CREATE TABLE served (
         declared_annotation_properties TEXT,
         sha256 TEXT NOT NULL,
         single_gzip_member INTEGER NOT NULL
-    )
+    , unregistered_tags TEXT NOT NULL DEFAULT '[]')
 ```
 
 </details>
@@ -50,6 +50,7 @@ CREATE TABLE served (
 | declared_annotation_properties | TEXT    |         | true     |          |         | The IRIs declared annotation properties, as in job.                                                                                                                         |
 | sha256                         | TEXT    |         | false    |          |         | The SHA-256 of each file it kept to download, as in job. One that's lacking, as in a load stored before they were recorded, is added at startup (DESIGN.md 2.4, Downloads). |
 | single_gzip_member             | INTEGER |         | false    |          |         | Whether the upload is gzipped as one gzip member, as in job.                                                                                                                |
+| unregistered_tags              | TEXT    | '[]'    | false    |          |         | The language tags to warn admins about, as in job.                                                                                                                          |
 
 ## Constraints
 
@@ -81,6 +82,7 @@ erDiagram
   TEXT declared_annotation_properties
   TEXT sha256
   INTEGER single_gzip_member
+  TEXT unregistered_tags
 }
 ```
 

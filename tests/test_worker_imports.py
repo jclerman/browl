@@ -32,6 +32,7 @@ ALLOWED_BROWL = frozenset(
         "browl.fuseki",
         "browl.iris",  # by browl.rdf (standard library only)
         "browl.jobtypes",  # by browl.precache.core
+        "browl.language_tags",  # by browl.rdf and browl.settings
         "browl.logs",  # by browl.render_worker (standard library only)
         "browl.names",  # by browl.owl
         "browl.nesting",
@@ -57,9 +58,9 @@ ALLOWED_PACKAGES = frozenset(
         "docstring_parser",  # by browl.documented
         "dotenv",  # by pydantic_settings
         "httpx2",  # by browl.fuseki (about 2 MB with idna): the same gap as browl.fuseki's
+        "iana_bcp47",  # by browl.language_tags; its registry is read only when a language is looked up
         "idna",  # by httpx2
         "jpype",
-        "langcodes",  # by browl.settings, for language tags
         "numpy",  # by jpype
         "pydantic",
         "pydantic_core",  # by pydantic
