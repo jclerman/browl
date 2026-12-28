@@ -11,7 +11,6 @@ import logging
 from collections.abc import Iterable
 from pathlib import PurePosixPath
 from typing import Annotated
-from urllib.parse import urlsplit
 
 import anyio
 import anyio.to_thread
@@ -33,6 +32,7 @@ from browl.download import (
 )
 from browl.enums import EntityType
 from browl.fuseki import NamedQuery, SparqlError
+from browl.iris import path_and_fragment
 from browl.jobs import JobState
 from browl.loading import dataset_name
 from browl.overview import declared
@@ -106,8 +106,8 @@ def file_name(iri: str, format_: RdfFormat) -> str:
         >>> file_name("http://example.org/onto#Foo", RdfFormat.JSON_LD), file_name("urn:x:a b", RdfFormat.RDF_XML)
         ('Foo.jsonld', 'entity.rdf')
     """
-    parts = urlsplit(iri)
-    segment = parts.fragment or PurePosixPath(parts.path).name
+    path, fragment = path_and_fragment(iri)
+    segment = fragment or PurePosixPath(path).name
     return f"{segment if is_plain_name(segment) else DEFAULT_STEM}{FORMAT_SPECS[format_].suffix}"
 
 

@@ -15,17 +15,12 @@ from pydantic import HttpUrl
 from pydantic_core import Url, ValidationError
 
 from browl import caches
+from browl.iris import IRI_PARTS
 
 FALLBACK_PATH = "iri"
 """The fallback route's path under the reserved prefix (DESIGN.md §2.13)."""
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
-
-# RFC 3986 appendix B, with the scheme required; DOTALL, so a newline can't end a part early.
-_IRI = re.compile(
-    r"(?P<scheme>[^:/?#]+):(?://(?P<authority>[^/?#]*))?(?P<path>[^?#]*)(?P<query>\?[^#]*)?(?:#(?P<fragment>.*))?",
-    re.DOTALL,
-)
 
 # The printable ASCII characters any browser escapes in a URL's path and in its fragment: the WHATWG URL standard's
 # percent-encode sets, and some more (DESIGN.md §2.3, #229). So browsers send a URL in this form unchanged. Everything
@@ -94,7 +89,7 @@ class URLMapper:
         a URL (U-15). An empty path is read as `/`. A hash IRI's fragment is kept apart, in URI form; the rules apply to
         the rest of it.
         """
-        match = _IRI.fullmatch(iri)
+        match = IRI_PARTS.fullmatch(iri)
         if match is None or (authority := match["authority"]) is None or match["query"] is not None:
             return self._fallback(iri)
         scheme = match["scheme"].lower()

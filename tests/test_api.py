@@ -578,7 +578,8 @@ def test_unknown_iri(client: TestClient) -> None:
 def test_bad_parameters(client: TestClient) -> None:
     """Check that a missing or invalid parameter gets 400 with FastAPI's errors, in JSON."""
     assert error(client, "entity", 400)[0]["loc"] == ["query", "iri"]
-    for iri in ("http://x/a b", "", "a|b"):  # malformed, not looked up: else a 404, "No entity has the IRI"
+    # Malformed, so not looked up: else a 404, "No entity has the IRI".
+    for iri in ("http://x/a b", "http://x/a#b#c", "", "a|b"):
         assert error(client, "entity", 400, iri=iri)[0]["loc"] == ["query", "iri"]
     assert error(client, "tree/classes/roots", 400, page=0)[0]["loc"] == ["query", "page"]
     assert error(client, "search", 400, q="x", match="some")[0]["loc"] == ["query", "match"]

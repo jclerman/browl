@@ -605,6 +605,12 @@ def test_with_declarations() -> None:
     assert found == [f'<{NS}i> <{NS}d> "v"', f"<{NS}i> <{NS}p> <{NS}j>"]
 
 
+def test_fragment_predicates_line_separator() -> None:
+    """Check that a literal holding U+2028 unescaped doesn't hide its triple's predicate."""
+    ntriples = f'<{NS}i> <{NS}d> "a\u2028b" .\n'.encode()
+    assert axioms.fragment_predicates(ntriples, f"{NS}i") == {f"{NS}d": False}
+
+
 def relative_iri() -> list[owl.AnyAxiom]:
     """Convert an axiom whose class has a relative IRI, which the OWLAPI's data factory allows, and one without."""
     factory = jpype.JClass("org.semanticweb.owlapi.apibinding.OWLManager").getOWLDataFactory()

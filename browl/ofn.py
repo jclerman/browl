@@ -28,10 +28,11 @@ OUT_OF_MEMORY = "OutOfMemoryError"
 
 @dataclass(frozen=True)
 class InvalidIRIs:
-    """The IRIs in a document that Turtle and N-Triples don't allow (IRIREF), as the imports stage finds them (§2.4).
+    """A document's IRIs that aren't valid (`browl.iris.is_iri`), as the imports stage finds them (DESIGN.md §2.4).
 
     Attributes:
-        examples: The first few found, unescaped, each once, cut to one more character than an error quotes.
+        examples: Those found, up to `browl.imports.MAX_INVALID_COUNTED`, unescaped, each once, cut to one more
+            character than an error quotes.
         count: How many distinct ones were found, counted up to one more than `browl.imports.MAX_INVALID_COUNTED`.
         unchecked: Why part of the document couldn't be checked, e.g. an IRI too long to hold; None if all of it was.
     """
@@ -53,8 +54,8 @@ class Listing:
         declared: The IRIs it declares annotation properties, as written, before any reasoning or conversion adds
             declarations (`browl.jobs.JobContext.declared_annotation_properties`); None if there are more than
             `MAX_DECLARED`.
-        invalid_iris: The IRIs it holds that Turtle and N-Triples don't allow, if any, or part it couldn't check; None
-            if it holds none, or wasn't checked.
+        invalid_iris: The invalid IRIs it holds, if any, or part it couldn't check; None if it holds none, or wasn't
+            checked.
     """
 
     imports: list[str]

@@ -20,7 +20,6 @@ from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from stat import S_ISDIR
 from typing import IO, Annotated, Any, Protocol
-from urllib.parse import urlsplit
 
 import anyio
 import anyio.to_thread
@@ -49,6 +48,7 @@ from browl.documented import Documented
 from browl.durable import replace_durably
 from browl.enums import FileSyntax, Reasoner
 from browl.imports import CONVERTED, SYNTAX_NAMES
+from browl.iris import path_and_fragment
 from browl.jobs import JobRunner, ServedLoad
 from browl.jobtypes import StageError
 from browl.pages import RETRY_AFTER_S, href, read_derived
@@ -265,7 +265,7 @@ def download_name(
         >>> download_name(pizza, FileSyntax.TURTLE, DownloadVersion.REASONED, RdfFormat.JSON_LD)
         'pizza-reasoned.jsonld'
     """
-    segment = PurePosixPath(urlsplit(ontology_iri or "").path).name
+    segment = PurePosixPath(path_and_fragment(ontology_iri or "")[0]).name
     if not is_plain_name(segment):
         segment = DEFAULT_STEM
     if is_gzipped(segment):

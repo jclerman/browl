@@ -4,9 +4,9 @@ import copy
 import pickle
 
 import pytest
-import regress
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from browl.iris import IRI_EXAMPLES, is_iri
 from browl.rdf import (
     IRI,
     RDF_DIR_LANG_STRING,
@@ -14,6 +14,7 @@ from browl.rdf import (
     XSD,
     XSD_STRING,
     BlankNode,
+    CurieOrIRI,
     Literal,
     RDFSyntaxError,
     check_ntriples_triple,
@@ -206,33 +207,61 @@ def test_ntriples_terms_rejects() -> None:
 
 @pytest.mark.parametrize(
     "value",
-    ["", "example.org/a", "http://example.org/a b", "http://example.org/<a>", 'http://example.org/"a"', "1http://a"],
+    [
+        "",
+        "example.org/a",
+        "http://example.org/a b",
+        "http://example.org/<a>",
+        'http://example.org/"a"',
+        "1http://a",
+        "http://example.org/x#b#c",
+        "http://example.org/%zz",
+        "http://[bad/x",
+    ],
 )
 def test_iri_rejects(value: str) -> None:
-    """Check that an IRI must be absolute, with only characters IRIs allow."""
+    """Check that an IRI must be valid (`tests/test_iris.py` has the grammar's cases)."""
     with pytest.raises(RDFSyntaxError, match="not a valid IRI"):
         IRI(value)
 
 
-IRI_SAMPLES = [
-    *("http://example.org/a", "urn:x", "a:", "ht-tp+a.b:x", "mailto:a@b", "http://x/[1]", "http://x/%"),
-    *("HTTP://x/é/𝄞", "http://x/\u00a0", "http://x/\x7f", "", "http", ":x", "1http:x", "ht_tp:x"),
-    *(f"http://x/{char}" for char in ' <>"{}|^`\\\n\x00'),
-]
+@pytest.mark.parametrize(
+    "value",
+    [
+        *("rdfs:label", "obo:BFO_0000050", ":x", "_p:x", "ex:a/b#c", "ex:é"),
+        *("http://www.w3.org/2004/02/skos/core#prefLabel", "urn:x:y"),
+    ],
+)
+def test_curie_or_iri(value: str) -> None:
+    """Check that IRIs are accepted, and CURIEs, whether or not their prefix could be a scheme."""
+    assert TypeAdapter(CurieOrIRI).validate_python(value) == value
 
 
-@pytest.mark.parametrize("value", IRI_SAMPLES)
-def test_iri_json_schema_pattern(value: str) -> None:
-    """Check that the JSON Schema's pattern is ECMA-262, as JSON Schema needs, and matches just what `IRI` accepts."""
+@pytest.mark.parametrize(
+    "value",
+    [
+        *("rdfs", "a b:c", "http://e.org/x#b#c", "http://e.org/%zz", "http://[bad/x"),
+        *("ex:a#b#c", "ex:[x]", "ex:%4"),
+    ],
+)
+def test_curie_or_iri_rejects(value: str) -> None:
+    """Check that what follows the colon must be valid in an IRI."""
+    with pytest.raises(ValidationError, match="not an IRI or a CURIE: "):
+        TypeAdapter(CurieOrIRI).validate_python(value)
+
+
+def test_iri_json_schema() -> None:
+    """Check that the JSON Schema gives an IRI's format, not a pattern, and examples that are IRIs."""
     schema = TypeAdapter(IRI).json_schema()
-    assert schema["type"] == "string"
-    try:
-        IRI(value)
-    except RDFSyntaxError:
-        accepted = False
-    else:
-        accepted = True
-    assert (regress.Regex(schema["pattern"], "u").find(value) is not None) == accepted
+    assert schema == {"type": "string", "format": "iri", "examples": list(IRI_EXAMPLES)}
+    assert all(map(is_iri, IRI_EXAMPLES))
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\x85", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e"])
+def test_ntriples_iris_line_separators(separator: str) -> None:
+    """Check that only a line feed ends a triple, not the other separators, which a literal may hold unescaped."""
+    ntriples = f'<x:a> <x:p> "b{separator}c" .\n<x:d> <x:p> <x:e> .\n'
+    assert ntriples_iris(ntriples.encode()) == {"x:a", "x:p", "x:d", "x:e"}
 
 
 @pytest.mark.parametrize("value", ["", "b 0", "-b0", "b0.", "_:b0"])
@@ -260,6 +289,17 @@ def test_literal_rejects(datatype: str, language: str | None, direction: str | N
     """Check a literal's datatype, its lowercase tag (just for (dir)langStrings) and its direction (dirLangStrings)."""
     with pytest.raises(RDFSyntaxError, match=message):
         Literal("x", datatype, language, direction)
+
+
+def test_literal_invalid_stored_datatype() -> None:
+    """Check that an invalid datatype IRI is accepted from a store, which an earlier rule may have let in, only."""
+    datatype = "http://e.org/d#e#f"
+    (literal,) = parse_tsv_row(f'"l"^^<{datatype}>', 1)
+    assert isinstance(literal, Literal)
+    assert (literal.value, literal.datatype) == ("l", datatype)
+    check_ntriples_triple(f'<x:a> <x:p> "l"^^<{datatype}> .')
+    with pytest.raises(RDFSyntaxError, match="not a valid IRI"):
+        Literal("l", datatype)
 
 
 @pytest.mark.parametrize("cell", ["<http://example.org/a\\u0020b>", '"x"^^<http://example.org/\\u003c>'])

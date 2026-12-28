@@ -245,7 +245,7 @@ def _node_value(term: IRI | rdf.Literal) -> owl.IRIReference | owl.Literal:
     """Return an RDF term as an annotation node's value; a literal's base direction, which nodes don't hold, is lost."""
     if isinstance(term, IRI):
         return owl.IRIReference(iri=term)
-    return owl.Literal(lexical=term.value, datatype=IRI(term.datatype), language=term.language)
+    return owl.Literal(lexical=term.value, datatype=IRI.trusted(term.datatype), language=term.language)
 
 
 def annotated(

@@ -33,7 +33,7 @@ from browl.fuseki import CONSTRUCT_MAX_BYTES, FusekiClient, NamedQuery
 from browl.links import EntityLink
 from browl.nesting import annotation_sources
 from browl.pages import templates
-from browl.rdf import IRI, OWL, RDF, RDFS, XSD, BlankNode, Literal, Term
+from browl.rdf import IRI, OWL, RDF, RDFS, XSD, BlankNode, Literal, Term, parse_tsv_row
 from tests.helpers import (
     TestClient,
     boxed,
@@ -254,6 +254,15 @@ def test_value_annotations() -> None:
         (COMMENT, value.model_copy(update={"annotations": (note("a source", remark), note("second"))})),
         (IRI(f"{RDFS}label"), value),
     ]
+
+
+def test_value_annotations_invalid_datatype() -> None:
+    """Check that literals with an invalid datatype IRI, from a store loaded under an earlier, looser rule, are kept."""
+    text = f'"x"^^<{NS}a#b>'
+    row = parse_tsv_row("\t".join(["_:ax", f"<{KIDNEY}>", f"<{COMMENT}>", text, f"<{NOTE}>", text]), 6)
+    ((_, target), (annotation,)) = next(iter(value_annotations(KIDNEY, [row]).items()))
+    assert isinstance(target, LiteralValue) and isinstance(annotation.value, owl.Literal)
+    assert target.datatype == annotation.value.datatype == f"{NS}a#b"
 
 
 def test_value_annotations_cycle(monkeypatch: pytest.MonkeyPatch) -> None:

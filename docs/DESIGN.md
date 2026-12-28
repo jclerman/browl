@@ -354,7 +354,7 @@ its base, running as the tests' user. Run outside Compose, the app writes to `/d
 | Configuration | pydantic-settings | Defaults in code; environment variables override. _(Q13)_ |
 | Ontology store | Apache Jena Fuseki with TDB2, in its own container | Queried with SPARQL over HTTP. Jena 6 needs Java 21. _(S-4)_ |
 | SPARQL client | HTTPX2 (async) | Pydantic's maintained continuation of HTTPX, which Starlette's test client also prefers. Plain SPARQL protocol; results read as TSV, fragments as N-Triples. |
-| Parsing results and RDF text | browl's own strict parsers (`browl.rdf`); rdflib in tests only | SPARQL TSV results and N-Triples are parsed as they stream, every cell and line checked, so error text Fuseki appends can't pass (2.14); fragments are pruned with the same N-Triples parser (2.8). rdflib's TSV parser doesn't stream and is slow, and its N-Triples parser accepts comments. pyoxigraph was tried for TSV and not adopted (#265; below the table). Two regex scans stay: `browl.imports`'s `_NT_IMPORT` matches only the lines a byte search finds in ROBOT's multi-GB output, cheaper than any full parse; `browl.prefixes`'s `_TURTLE_DIRECTIVE` reads directives from a file's truncated head, which a full parser rejects. The load-time IRI check (2.4, "IRIs") parses only the lines a byte search flags, with `browl.rdf`'s N-Triples patterns. Queries are filled from templates (`browl.fuseki.NamedQuery.filled`), most of them `.rq` files, and sent after a comment with their name and the prologue, their dataset as protocol parameters (2.4). Otherwise browl only adds a `LIMIT` or wraps a bulk query whole (2.14), so it never edits query text; rdflib can't reliably turn algebra back into query text, and checks the templates in tests. |
+| Parsing results and RDF text | browl's own strict parsers (`browl.rdf`); rdflib in tests only | SPARQL TSV results and N-Triples are parsed as they stream, every cell and line checked, so error text Fuseki appends can't pass (2.14); fragments are pruned with the same N-Triples parser (2.8). rdflib's TSV parser doesn't stream and is slow, and its N-Triples parser accepts comments. pyoxigraph was tried for TSV and not adopted (#265; below the table). Three regex scans stay: `browl.imports`'s `_NT_IMPORT` matches only the lines a byte search finds in ROBOT's multi-GB output, cheaper than any full parse; `browl.prefixes`'s `_TURTLE_DIRECTIVE` reads directives from a file's truncated head, which a full parser rejects; and the load-time IRI check's (2.4, "IRIs") `_NT_IRIS` finds the IRIs in all of `riot`'s N-Triples, which a parse of each line would slow. That check, and `browl.rdf.IRI`, validate IRIs with browl's own pattern of RFC 3987's grammar (`browl.iris`), as no package would do: `rfc3987-syntax` took 7.5 ms an IRI, against about 1 µs, and refused valid ones (IPv6 hosts, an emoji in the path); `rfc3987` is GPL; and Pydantic's `AnyUrl` follows the WHATWG URL standard, not RFC 3987, and accepts most invalid IRIs. Queries are filled from templates (`browl.fuseki.NamedQuery.filled`), most of them `.rq` files, and sent after a comment with their name and the prologue, their dataset as protocol parameters (2.4). Otherwise browl only adds a `LIMIT` or wraps a bulk query whole (2.14), so it never edits query text; rdflib can't reliably turn algebra back into query text, and checks the templates in tests. |
 | Content negotiation | python-mimeparse (`best_match`), the Falcon project's; MIT | Chooses an entity URL's RDF format or page from `Accept` (2.3), rather than a parser of browl's own. It compares media types as given ([python-mimeparse#55](https://github.com/falconry/python-mimeparse/issues/55)), so browl lowercases the header, and raises on a comma in a quoted parameter (#58), which gets the page. _(P-65)_ |
 | Manchester rendering | browl's own, in Python, from a typed tree of the axioms the OWLAPI parses (`browl.owl`) | The OWLAPI, from the classes bundled in `robot.jar`, parses per-page fragments; see [2.8](#28-entity-pages). _(post-log; P-15b)_ |
 | Python ↔ Java bridge | JPype | One JVM per process, started at app startup. _(post-log)_ |
@@ -367,14 +367,15 @@ its base, running as the tests' user. Run outside Compose, the app writes to `/d
 pyoxigraph 0.5.14 parsed TSV faster than browl's parser but couldn't replace it (#265). Its TSV parser trims whitespace
 around cells and accepts doubles with no digits before the exponent (`E1`,
 [oxigraph#2109](https://github.com/oxigraph/oxigraph/issues/2109)); its IRI (RFC 3987) and language tag (BCP 47) checks
-are stricter than Jena's, which returns IRIs such as `<http://e.org/a#b#c>`, so browl's parser had to stay as a fallback
-anyway; it raised `MemoryError` on long non-ASCII lines, allocating a 16 MiB byte buffer per line; and its N-Triples
-parser accepts comments. Instead, `parse_tsv_term` stopped checking each IRI twice: without escapes, the term's pattern
-already allows only IRI characters, so only the scheme is checked. On 500,000 rows, browl's parser went from 2.13 s to
-1.74 s, against pyoxigraph's 1.28–1.45 s (2.83 s, 2.48 s and 1.89 s with every row kept in memory), about half the gap.
-Against `main`, which lacks other changes of #265 too, pre-caching Uberon took 4% less time (medians of three, 16.7 s
-against 17.4 s) and building its usage table 11% less (7.5 s against 8.4 s). The pyoxigraph version, with its fallback,
-took 16.6 s and 7.6 s in an earlier run of the same benchmark, no clear difference.
+are stricter than Jena's, which returned IRIs such as `<http://e.org/a#b#c>` (a load refuses those now, 2.4), so browl's
+parser had to stay as a fallback anyway; it raised `MemoryError` on long non-ASCII lines, allocating a 16 MiB byte
+buffer per line; and its N-Triples parser accepts comments. Instead, `parse_tsv_term` stopped checking each IRI twice:
+without escapes, only the scheme is checked beyond the term's pattern (2.4, "IRIs", says why that's enough). On 500,000
+rows, browl's parser went from 2.13 s to 1.74 s, against pyoxigraph's 1.28–1.45 s (2.83 s, 2.48 s and 1.89 s with every
+row kept in memory), about half the gap. Against `main`, which lacks other changes of #265 too, pre-caching Uberon took
+4% less time (medians of three, 16.7 s against 17.4 s) and building its usage table 11% less (7.5 s against 8.4 s). The
+pyoxigraph version, with its fallback, took 16.6 s and 7.6 s in an earlier run of the same benchmark, no clear
+difference.
 
 ### 2.3 IRI → URL mapping
 
@@ -941,10 +942,10 @@ without a reasoner, as revised in P-8's review (the OWLAPI lists OFN imports; RO
    connection made to the very address checked. Each fetch is limited to an hour; all of them together to
    `MAX_UPLOAD_BYTES` and two hours, and to 100 attempts, failed ones included. An import must be RDF/XML, Turtle or
    OWL Functional Syntax, optionally gzipped (see Gzipped files, above; an OFN import is converted to Turtle as it's
-   listed). An import that can't be fetched or read, or isn't allowed, or holds an IRI that Turtle doesn't allow (IRIs,
-   below), or is past a limit, is dropped, and its file deleted: its `owl:imports` declaration stays in the ontology as
-   written, but nothing is loaded for it. A load whose documents list more than 1000 distinct imports fails, since
-   each needs a catalog entry and no real ontology has that many.
+   listed). An import that can't be fetched or read, or isn't allowed, or holds an invalid IRI (IRIs, below), or is
+   past a limit, is dropped, and its file deleted: its `owl:imports` declaration stays in the ontology as written, but
+   nothing is loaded for it. A load whose documents list more than 1000 distinct imports fails, since each needs a
+   catalog entry and no real ontology has that many.
    An import of the ontology's own IRI (or version IRI, for OFN), by a cycle back to it, isn't fetched: its published
    version may differ from the upload, which ROBOT already holds. For RDF, the ontology's IRIs are taken to be those
    of the subjects of its `owl:imports` triples, as only an ontology that imports something can be in a cycle.
@@ -974,34 +975,39 @@ it. The status page lists them, and says in red how many were dropped; the ontol
 (P-17). Neither Jena nor the OWLAPI expands an RDF/XML upload's external XML entities (each reads one as empty), so a
 `DOCTYPE` can't read local files either.
 
-**IRIs** ([#267](https://github.com/jclerman/browl/issues/267)): browl accepts exactly the IRIs that Turtle and
-N-Triples can write, their `IRIREF`: a scheme, then no space, control character (U+0000 to U+0020), or any of
-`<>"{}|^` `` ` `` `\`, which is what `browl.rdf.IRI` checks. Every IRI is checked once, at load time, in the imports
-stage, on every path, so none that breaks this reaches Fuseki, ROBOT and the reasoners, or the derived database.
+**IRIs** ([#267](https://github.com/jclerman/browl/issues/267)): browl accepts exactly RFC 3987's absolute IRIs, with or
+without a fragment, except its form for future IP versions (`http://[v1.a]/`). `browl.iris.is_iri` is the one rule,
+which `browl.rdf.IRI` checks too. Every IRI is checked once, at load time, in the imports stage, on every path, so none
+that breaks this reaches Fuseki, ROBOT and the reasoners, or the derived database.
 
-- **Why:** a load should fail early, with a message an admin can act on, not late: Jena's loader takes `<a|b>` with
-  only a warning, and Fuseki then serves it, but browl's strict parsing of results (2.14) refuses it, so pre-caching
-  failed with a generic SPARQL error. One standard serves every tool: Jena, ROBOT and the OWLAPI, and browl's own
-  parsers, all accept `IRIREF`, and none needs RFC 3987, which would refuse IRIs that ontologies use and these tools
-  read (and RFC 3987 allows none of these characters either).
-- **How:** the `riot` pass that lists an RDF document's imports (Imports, step 1) checks its N-Triples as they stream.
-  Jena writes U+0000 to U+0013, space, ``"<>\^`{|}`` and U+007F in an IRI as `\u` escapes, and U+0014 to U+001F as they
-  are, so a chunk with no `\u`, `\U` or control character holds no such IRI; a byte search for those (about 500 MB/s,
-  0.1–0.2% of the load's time) finds the few lines that need the exact check, which parses them with `browl.rdf`'s
-  N-Triples patterns, then checks each IRI, a literal's datatype too. `tests/test_imports.py` pins that escape set. A
-  line longer than 1 MiB, which the listing doesn't hold, keeps its first and last 64 KiB, where its subject and
-  predicate, and its object or datatype IRI, are; an IRI longer than that fails the check, as it can't be checked.
-  An OFN document's Turtle, which the OWLAPI writes and which stands in for it, gets the same `riot` pass, only to be
-  checked: one checker for every path, for one more parse of the Turtle.
+- **Why:** a load should fail early, with a message an admin can act on, not late or in part. Turtle and N-Triples can
+  write more (their `IRIREF` only leaves out some characters), and Jena loads that with at most a warning. But the
+  OWLAPI's N-Triples parser refuses a whole fragment that holds an IRI such as `http://e.org/x#b#c`, `…/%zz` or
+  `http://[bad/x`, so a page lost its axioms, even a valid entity's that only mentions the IRI, and Fuseki couldn't
+  write it as RDF/XML. browl accepted all of `IRIREF` at first, on the assumption that ontologies use such IRIs. None
+  of 25 published ones did (Uberon, EFO, schema.org, QUDT, DBpedia and others; about 275,000 distinct IRIs).
+- **How:** the `riot` pass that lists an RDF document's imports (Imports, step 1) checks its N-Triples as they stream. A
+  regex finds each IRI, a datatype too, and each distinct one is unescaped and checked once; browl remembers up to
+  100,000 at a time. For Uberon (1.17 million triples, 28,413 distinct IRIs), that takes about 1 s. The regex passes
+  over literals' strings, and over the rest of a line after a language tag, because Jena writes RDF/XML's `xml:lang` as
+  it is, whatever characters it holds; without that, a crafted tag would take quadratic time on the event loop. It
+  relies on what Jena escapes, which `tests/test_imports.py` pins. A line longer than 1 MiB, which the listing doesn't
+  hold, keeps its first and last 64 KiB, where its subject and predicate, and its object or datatype IRI, are; an IRI
+  longer than that fails the check, as it can't be checked. An OFN document's Turtle, which the OWLAPI writes and which
+  stands in for it, gets the same `riot` pass, only to be checked: one checker for every path, for one more parse of the
+  Turtle.
 - **The upload:** a bad IRI in it, or in the Turtle an OFN upload is converted to, fails the job in the imports stage,
-  saying how many IRIs and quoting the first three.
+  saying how many IRIs and quoting the first ten; the app's log lists up to 1,000.
 - **An import:** a fetched import with a bad IRI is dropped, a warning like any other dropped import (A-4), its
-  reason quoting the first. Its own imports aren't read, and the catalog maps it to an empty ontology.
-- **Stricter by its parser:** `riot` refuses many `IRIREF`-valid IRIs in RDF/XML that RFC 3986 doesn't allow either,
-  as parse errors, so such an upload fails, and such an import is dropped, as unreadable. It refuses the IRIs this
-  check would too (`<http://e.org/a|b>`: "Bad character in IRI path"), so in RDF/XML those fail with Jena's parse
-  error, not the check's message. Jena resolves dot segments
-  (`a/../b` to `b`) in Turtle and RDF/XML; the check sees IRIs as resolved, as the loader loads them.
+  reason quoting the first; the app's log lists only the first ten, as imports are third parties' content. Its own
+  imports aren't read, and the catalog maps it to an empty ontology.
+- **Results aren't checked again:** an IRI in Fuseki's results, a literal's datatype too, is checked only for `IRIREF`'s
+  characters and a scheme, for speed, as it passed the full check at load time; only one written with an escape is
+  checked in full again. So a store loaded under the earlier, looser rule is still served until it's loaded again, with
+  the gaps above for its invalid IRIs, whose own pages may fail.
+- **RDF/XML:** `riot` refuses invalid IRIs itself there, as parse errors (`<http://e.org/a|b>`: "Bad character in IRI
+  path"), so such an upload fails, and such an import is dropped, with Jena's message, not the check's. Jena resolves
+  dot segments (`a/../b` to `b`) in Turtle and RDF/XML; the check sees IRIs as resolved, as the loader loads them.
 
 **The sandbox** (P-30): ROBOT and the OFN lister (`browl.ofn`) run in the `sandbox` container, so an import that gets
 past the listing reaches no network and nothing secret; the job fails, naming it.
@@ -1837,11 +1843,12 @@ so link text costs nothing at render time.
 not the ontology's own, so a setting means the same whatever is loaded; one whose prefix is unknown, so that it's still
 not an IRI, is left out, with a warning.
 
-**Settings that hold IRIs** are checked at startup, by the same rule as a load's IRIs (2.4, "IRIs"), so a malformed one
-stops browl starting rather than going wrong later: `EXTRA_PREFIXES`' names must be prefix names and its namespaces
-IRIs (`browl.rdf.PrefixName`, `IRI`), and `NAME_PROPERTIES` and `MATERIALIZE_PROPERTIES` must be IRIs or CURIEs, with
-no character an IRI doesn't allow (`browl.rdf.CurieOrIRI`). So every namespace in the `prefix` table, the ontology's
-own included, is an IRI.
+**Settings that hold IRIs** are checked at startup, so a malformed one stops browl starting rather than going wrong
+later: `EXTRA_PREFIXES`' names must be prefix names, and its namespaces IRIs by the same rule as a load's (2.4, "IRIs";
+`browl.rdf.PrefixName`, `IRI`), and `NAME_PROPERTIES` and `MATERIALIZE_PROPERTIES` must be IRIs or CURIEs
+(`browl.rdf.CurieOrIRI`). Syntax doesn't tell those two apart, so they're checked by the same rule except for what's
+before the colon, which may be a scheme or a prefix name. So every namespace in the `prefix` table, the ontology's own
+included, is an IRI.
 
 **Language matching** (wherever tags are compared, including search ranking, [2.6](#26-search)):
 
@@ -2626,7 +2633,8 @@ error is logged, with the OWLAPI's parser log and stack trace, and the panel say
 An axiom holding a value its node refuses (an IRI the OWLAPI accepts but browl doesn't, such as a relative one) is
 logged and shown in functional syntax as an `OtherAxiom`, without links, so the entity's other axioms still show.
 A stored IRI with an escaped illegal character, which Jena accepts and writes back escaped, fails the fetch already:
-browl's Fuseki client checks every IRI it reads (2.14).
+browl's Fuseki client checks in full an IRI written with an escape, and others only for their characters and scheme
+(2.4, "IRIs").
 
 **Base directions** (RDF 1.2's `"…"@ar--rtl`): Fuseki stores and returns them, and browl's Fuseki client reads them as
 `rdf:dirLangString` literals. The OWLAPI 4.5 predates RDF 1.2: its N-Triples parser accepts them but reads `ar--rtl`

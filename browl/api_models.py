@@ -405,7 +405,7 @@ class EntityRef(Documented, BaseModel):
 
 
 def _keyed_by_pattern(schema: dict[str, Any]) -> None:
-    """Describe a map whose keys have a pattern, such as IRIs, by it (`propertyNames`), and its values for every key.
+    """Describe a map whose keys have a pattern, e.g. prefix names, by it (`propertyNames`), and its values for all.
 
     Pydantic gives a key's pattern as `patternProperties`, which leaves a key that doesn't match it unconstrained.
     """
@@ -414,7 +414,7 @@ def _keyed_by_pattern(schema: dict[str, Any]) -> None:
     schema["additionalProperties"] = value
 
 
-EntityRefs = Annotated[dict[IRI, EntityRef], Field(json_schema_extra=_keyed_by_pattern)]
+EntityRefs = dict[IRI, EntityRef]
 """An `entities` map: the name and page of each IRI an object mentions, by IRI."""
 
 

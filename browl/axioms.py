@@ -186,7 +186,7 @@ def fragment_predicates(ntriples: bytes, iri: str) -> dict[str, bool]:
     """
     subject = f"<{iri}>"
     found: dict[str, bool] = {}
-    for line in ntriples.decode("utf-8", "replace").splitlines():
+    for line in ntriples.decode("utf-8", "replace").split("\n"):  # not `splitlines`, as in `ntriples_iris`
         if not line.startswith(subject):
             continue
         try:

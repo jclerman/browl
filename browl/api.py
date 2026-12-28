@@ -252,7 +252,7 @@ _LIST_ROUTES = (
 )
 """Each OWL entity type's own list route: its path, the type, and for its docs, what it lists, and a note."""
 
-# An `IRI`, so a malformed one is a bad parameter (400, `validation_error`), and the schema gives its pattern; one that
+# An `IRI`, so a malformed one is a bad parameter (400, `validation_error`), and the schema gives its format; one that
 # names no entity is a 404.
 IRIParam = Annotated[IRI, Query(description="The entity's IRI.")]
 PageParam = Annotated[int, Query(ge=1, le=MAX_PAGE, description="The page's number, from 1.")]

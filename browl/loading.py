@@ -168,7 +168,8 @@ async def _query_store(settings: Settings, store: Path, query: str) -> list[tupl
         raise StageError(f"tdb2.tdbquery's result isn't UTF-8: {error}") from error
     if not text:
         raise StageError("tdb2.tdbquery printed no result")
-    header, *lines = text.splitlines()
+    # Not `splitlines`: a graph's IRI may hold other line separators, such as U+2028.
+    header, *lines = text.removesuffix("\n").split("\n")
     try:
         width = len(parse_tsv_header(header))
         return [parse_tsv_row(line, width) for line in lines]
