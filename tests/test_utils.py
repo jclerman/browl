@@ -1,0 +1,70 @@
+"""Unit tests for utils.py."""
+
+from collections.abc import Sequence
+
+import pytest
+
+from browl.utils import Trie
+
+
+@pytest.mark.parametrize(
+    "sequence",
+    [
+        ("a", "b", "c"),
+        ("a", "b", "d"),
+        ("x", "y"),
+    ],
+)
+def test_trie_insert_and_contains(sequence: Sequence) -> None:
+    """Confirm that inserting a sequence makes it findable, and that prefixes aren't considered complete sequences."""
+    trie = Trie()
+    trie.insert(sequence)
+
+    assert trie.contains(sequence)
+    if len(sequence) > 1:
+        assert not trie.contains(sequence[:-1])  # Check that the prefix is not considered a complete sequence
+        assert trie.contains(sequence[:-1], require_complete=False)
+
+
+def test_trie_from_sequences() -> None:
+    """Confirm that sequences given at instantiation are all stored, and share nodes for shared prefixes."""
+    # The second sequence is a prefix of the first; the third shares only its first element.
+    seqs = [("red", "fish", "soup"), ("red", "fish"), ("red", "herring"), ("blue", "fish")]
+    trie = Trie(seqs)
+
+    end = {Trie.LEAF: None}
+    assert trie == {
+        "red": {"fish": {"soup": end, Trie.LEAF: None}, "herring": end},
+        "blue": {"fish": end},
+    }
+    for seq in seqs:
+        assert trie.contains(seq)
+
+
+@pytest.mark.parametrize(
+    ("text", "start", "ends"),
+    [
+        pytest.param("left lung upper lobe", 0, [2, 4], id="nested matches"),
+        pytest.param("left lung upper part", 0, [2], id="falls back to the last complete match"),
+        pytest.param("left lung upper", 0, [2], id="text ends within a longer sequence"),
+        pytest.param("left kidney", 0, [], id="only a prefix"),
+        pytest.param("the left lung", 0, [], id="begins later"),
+        pytest.param("the left lung", 1, [3], id="from start"),
+        pytest.param("left lung", 2, [], id="start at the end"),
+        pytest.param("", 0, [], id="no tokens"),
+    ],
+)
+def test_trie_matches(text: str, start: int, ends: list[int]) -> None:
+    """Confirm that every complete sequence beginning at the start index is found, and which is the longest."""
+    trie = Trie([("left", "lung"), ("left", "lung", "upper", "lobe")])
+
+    assert list(trie.match_ends(text.split(), start)) == ends
+    assert trie.longest_match(text.split(), start) == (ends[-1] if ends else None)
+
+
+def test_trie_matches_ignore_empty_sequence() -> None:
+    """Confirm that a stored empty sequence never matches, so a scan can't stall on it."""
+    trie = Trie([()])
+
+    assert list(trie.match_ends(["lung"])) == []
+    assert trie.longest_match(["lung"]) is None
