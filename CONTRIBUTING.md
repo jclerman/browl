@@ -70,9 +70,9 @@ poetry run pytest -m browser --headed --slowmo 500
 playwright install-deps webkit` or `firefox`.
 
 One test is opt-in, as it pulls images: `test_demo_in_docker` runs `browl demo` in real Docker, with the published
-images of the release `BROWL_TEST_DEMO_IMAGE_TAG` names (`BROWL_TEST_DEMO_IMAGE_TAG=0.2.0 poetry run pytest -m demo`);
-CI runs the same check, `scripts/check-demo.sh`, on the images it builds. A source checkout's `browl` command refuses
-to start anything unless `BROWL_IMAGE_TAG` names a release.
+images of the release `BROWL_TEST_DEMO_IMAGE_TAG` names, such as 0.4.0 or the latest release
+(`BROWL_TEST_DEMO_IMAGE_TAG=0.4.0 poetry run pytest -m demo`); CI runs the same check, `scripts/check-demo.sh`, on the
+images it builds. A source checkout's `browl` command refuses to start anything unless `BROWL_IMAGE_TAG` names a release.
 
 After a merge to `main`, CI also checks an upgrade from the latest release to the images it built, keeping the
 volumes: `scripts/check-upgrade.sh TAG PORT` runs it locally, on images tagged `ghcr.io/jclerman/browl:TAG` and

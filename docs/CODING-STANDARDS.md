@@ -145,6 +145,10 @@ instructions specific to coding agents. Requirements and architecture are in [`D
 - When a change alters a setting, a deployment step or what a page shows, update the manual (`docs/manual/`) in the
   same PR, and retake its screenshots if the pages they show changed (`scripts/manual_screenshots.py`, and by hand for
   the README's, in `docs/screenshots/`, as its README says). Remove a manual's "not yet" note when the feature lands.
+- **Don't name a release of browl where the docs work without one:** write `pipx install browl`. Where an example needs
+  a version, say with it "or the latest release", so it stays right after the next one. For a shell command, say so in
+  the text before it: zsh doesn't take a pasted `# …` as a comment. If commands repeat the version, set it once, in a
+  variable. A version that says when browl's behavior changed ("Up to 0.3.0") stays.
 
 ## Runtime conventions
 
@@ -235,8 +239,11 @@ instructions specific to coding agents. Requirements and architecture are in [`D
   `pypi` requires a reviewer. The README's links to the repo's files are absolute, for PyPI, and a build pins them to
   its tag.
 - **The steps:**
-  1. Tag the commit and push the tag.
-  2. Draft a GitHub release for it, marked pre-release just when the tag is a pre-release's, and publish it.
+  1. Draft a GitHub release with the new tag's name, marked pre-release just when the tag is a pre-release's. Its target
+     is the branch or commit to release: `main`, or for a hotfix its `hotfix/X.Y` branch.
+  2. Check that the target is at the intended commit, and that CI passed there, then publish the release. GitHub then
+     creates the tag at the target, so there's no need to push one first. If the tag already exists, GitHub uses it as
+     it is, and ignores the target.
   3. When the TestPyPI job is done, check its upload in a fresh venv, taking only browl from TestPyPI, as anyone
      can put other packages' names there: `pip download --no-deps --index-url https://test.pypi.org/simple/
      browl==X.Y.Z --dest DIR`, then `pip install DIR/browl-*.whl`. Once the images are tagged, run `browl demo` from

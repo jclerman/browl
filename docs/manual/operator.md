@@ -90,12 +90,12 @@ derived database. [DESIGN.md](../DESIGN.md#data-and-persistence) has the details
 `make up` builds the images from the source, with Compose. To run the published images instead, see
 [Using the published images](#using-the-published-images).
 
-1. **Get the source** at the release you want:
+1. **Get the source** at the release you want, here 0.4.0, or the latest release:
 
    ```sh
    git clone https://github.com/jclerman/browl.git
    cd browl
-   git checkout 0.1.0
+   git checkout 0.4.0
    ```
 
 2. **Register Google sign-in** as [`AUTHENTICATION.md`](../AUTHENTICATION.md) says. The redirect URI to register is
@@ -159,11 +159,12 @@ version, and `latest` for the newest release that isn't a pre-release. The compo
 To use them instead of building, follow the steps above, with these in place of steps 1, 3 and 4. To try browl
 first, see [Trying browl](#trying-browl) below.
 
-- **Step 1: install browl** at the release you want, which needs Python 3.12 or later (check `python3 --version`).
-  [pipx](https://pipx.pypa.io/) installs the `browl` command in a virtual environment of its own:
+- **Step 1: install browl**, which needs Python 3.12 or later (check `python3 --version`). These commands install the
+  latest release; for another, add its version, as in `browl==0.4.0`. [pipx](https://pipx.pypa.io/) installs the `browl`
+  command in a virtual environment of its own:
 
   ```sh
-  pipx install browl==0.3.0
+  pipx install browl
   ```
 
   Or, without pipx, install it in a virtual environment in a directory for the deployment, and run it as
@@ -171,14 +172,15 @@ first, see [Trying browl](#trying-browl) below.
 
   ```sh
   python3.12 -m venv .venv
-  .venv/bin/pip install browl==0.3.0
+  .venv/bin/pip install browl
   ```
 
   Releases up to 0.2.0a2 have no `browl` command: run the packaged file with `docker compose`, as that release's
   manual says.
 
 - **Step 3: write `.env`** in a directory for the deployment (`mkdir browl && cd browl`), as in step 3 above, from the
-  release's example, which the package doesn't include: e.g. <https://github.com/jclerman/browl/blob/0.3.0/.env.example>.
+  release's example, which the package doesn't include: e.g. <https://github.com/jclerman/browl/blob/0.4.0/.env.example>,
+  with the version you installed in place of 0.4.0.
   As there, for a real deployment delete `AUTH_DISABLED=true` and run `chmod 600 .env`.
 
 - **Step 4: start it**, in that directory:
@@ -200,32 +202,32 @@ above.
 
 `browl backup` and `browl restore` are under [Backups](#backups).
 
-The images' tag is the installed browl's version; `BROWL_IMAGE_TAG=0.3.0` in `.env` runs another release's instead.
-Set it to a release's version, not `latest`, which moves to each new release; to pin the images, use their digests
-(below). If you installed browl from source between releases, set `BROWL_IMAGE_TAG` to a release. A clone's
+The images' tag is the installed browl's version; `BROWL_IMAGE_TAG` in `.env` runs another release's instead. Set it to
+a release's version, such as `0.4.0`, not `latest`, which moves to each new release; to pin the images, use their
+digests (below). If you installed browl from source between releases, set `BROWL_IMAGE_TAG` to a release. A clone's
 `docker-compose.yml` ignores it, as it builds the images.
 
 For production, pin each image by its digest as well, so the registry can't serve you different images under the tag.
 Write a second Compose file in the deployment's directory, `docker-compose.override.yml`, that names the images with
-their digests:
+their digests. The version here, 0.4.0, stands for the one you installed:
 
 ```yaml
 services:
   app:
-    image: ghcr.io/jclerman/browl:0.3.0@sha256:…
+    image: ghcr.io/jclerman/browl:0.4.0@sha256:…
   sandbox:
-    image: ghcr.io/jclerman/browl:0.3.0@sha256:…
+    image: ghcr.io/jclerman/browl:0.4.0@sha256:…
   jobs-init:
-    image: ghcr.io/jclerman/browl:0.3.0@sha256:…
+    image: ghcr.io/jclerman/browl:0.4.0@sha256:…
   fuseki:
-    image: ghcr.io/jclerman/browl-fuseki:0.3.0@sha256:…
+    image: ghcr.io/jclerman/browl-fuseki:0.4.0@sha256:…
 ```
 
 `browl` adds it after the packaged file, and Compose then pulls the digests and ignores the tag. This prints an image's
 digest (for all architectures):
 
 ```sh
-docker buildx imagetools inspect --format '{{.Manifest.Digest}}' ghcr.io/jclerman/browl:0.3.0
+docker buildx imagetools inspect --format '{{.Manifest.Digest}}' ghcr.io/jclerman/browl:0.4.0
 ```
 
 Each image has signed build provenance, which names the commit and the workflow run that built it. To check that the
@@ -298,7 +300,7 @@ Compose itself reads a few more from `.env`, which aren't browl settings:
 | `SANDBOX_MEM_LIMIT` | none | A memory limit for the sandbox's container: `REASONER_MAX_HEAP` plus about 0.5 GiB, e.g. `8704m` |
 | `BROWL_LOG_MAX_FILE_SIZE`, `BROWL_LOG_MAX_FILES` | `50m`, `5` | The largest a container's log file may get, and how many of them Docker keeps, for each container ([Logs and health](#logs-and-health)) |
 | `FUSEKI_LOG_QUERIES` | `names` | How Fuseki logs queries: `names` logs each one's name and result, `full` its whole text too ([Logs and health](#logs-and-health)). Any other value means `names` |
-| `BROWL_IMAGE_TAG` | the installed browl's version | The release whose [published images](#using-the-published-images) the packaged compose file runs, e.g. `0.3.0`: a release's version, not `latest`. A clone's `docker-compose.yml`, which builds the images, ignores it |
+| `BROWL_IMAGE_TAG` | the installed browl's version | The release whose [published images](#using-the-published-images) the packaged compose file runs, e.g. `0.4.0`: a release's version, not `latest`. A clone's `docker-compose.yml`, which builds the images, ignores it |
 
 The rest (`FUSEKI_URL`, `SANDBOX_SOCKET`, `DATA_DIR`, `FUSEKI_BASE`, `ROBOT_JAR`, `JENA_HOME`) have defaults that suit
 the images, or are set by the compose file; change them only when deploying another way.
@@ -402,20 +404,19 @@ That upgrade also rebuilds the derived data, as above.
 
 ### From a clone
 
-Check out the new release, here 0.3.0, and rebuild:
+Check out the new release, here 0.4.0, or the latest release, and rebuild:
 
 ```sh
 git fetch --tags
-git checkout 0.3.0
+git checkout 0.4.0
 make up
 ```
 
 ### With the published images
 
-With the [published images](#using-the-published-images), install the new release in the deployment's directory,
-`pipx install --force browl==0.3.0` (or `.venv/bin/pip install browl==0.3.0`), update `BROWL_IMAGE_TAG` in `.env` if
-you set it, and the digests in `docker-compose.override.yml` if you pin them, then run `browl up` in the deployment's
-directory.
+With the [published images](#using-the-published-images), install the latest release in the deployment's directory,
+`pipx install --force browl` (or `.venv/bin/pip install --upgrade browl`), update `BROWL_IMAGE_TAG` in `.env` if you set
+it, and the digests in `docker-compose.override.yml` if you pin them, then run `browl up` in the deployment's directory.
 
 A clone that ran the published images with a `docker-compose.images.yml` override, named by `COMPOSE_FILE` in `.env`
 (as this manual said before 0.2.0), must drop both on upgrading: delete that line and the file. With them, `make up`
