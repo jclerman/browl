@@ -1900,13 +1900,19 @@
           "curie": {
             "anyOf": [
               {
+                "examples": [
+                  "schema:Person",
+                  "skos:Concept",
+                  "wd:Q42"
+                ],
+                "pattern": "^([A-Za-z_][A-Za-z0-9._-]*)?:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]+$",
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Its CURIE; None if no prefix covers it.",
+            "description": "Its CURIE: its IRI, with the namespace of one of the site's prefixes (`ontology`'s `prefixes`) replaced by the prefix's name and a colon. None if no prefix covers it.",
             "title": "Curie"
           },
           "deprecated": {
@@ -3055,13 +3061,19 @@
           "curie": {
             "anyOf": [
               {
+                "examples": [
+                  "schema:Person",
+                  "skos:Concept",
+                  "wd:Q42"
+                ],
+                "pattern": "^([A-Za-z_][A-Za-z0-9._-]*)?:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]+$",
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Its CURIE; None if no prefix covers it.",
+            "description": "Its CURIE: its IRI, with the namespace of one of the site's prefixes (`ontology`'s `prefixes`) replaced by the prefix's name and a colon. None if no prefix covers it.",
             "title": "Curie"
           },
           "deprecated": {
@@ -3144,13 +3156,19 @@
           "curie": {
             "anyOf": [
               {
+                "examples": [
+                  "schema:Person",
+                  "skos:Concept",
+                  "wd:Q42"
+                ],
+                "pattern": "^([A-Za-z_][A-Za-z0-9._-]*)?:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]+$",
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Its CURIE; None if no prefix covers it.",
+            "description": "Its CURIE: its IRI, with the namespace of one of the site's prefixes (`ontology`'s `prefixes`) replaced by the prefix's name and a colon. None if no prefix covers it.",
             "title": "Curie"
           },
           "deprecated": {
@@ -4390,7 +4408,7 @@
               "format": "iri",
               "type": "string"
             },
-            "description": "The prefixes the site's CURIEs use, name \u2192 namespace, by name: the first 1,000.",
+            "description": "The prefixes the site's CURIEs use, name \u2192 namespace, by name: the first 1,000. A CURIE stands for its prefix's namespace followed by what's after its first colon.",
             "propertyNames": {
               "pattern": "^([A-Za-z_][A-Za-z0-9._-]*)?$"
             },
@@ -5007,13 +5025,19 @@
           "curie": {
             "anyOf": [
               {
+                "examples": [
+                  "schema:Person",
+                  "skos:Concept",
+                  "wd:Q42"
+                ],
+                "pattern": "^([A-Za-z_][A-Za-z0-9._-]*)?:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]+$",
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Its CURIE; None if no prefix covers it.",
+            "description": "Its CURIE: its IRI, with the namespace of one of the site's prefixes (`ontology`'s `prefixes`) replaced by the prefix's name and a colon. None if no prefix covers it.",
             "title": "Curie"
           },
           "deprecated": {
@@ -7746,6 +7770,13 @@
               "anyOf": [
                 {
                   "items": {
+                    "examples": [
+                      "https://schema.org/Person",
+                      "http://www.w3.org/2004/02/skos/core#Concept",
+                      "http://www.wikidata.org/entity/Q42",
+                      "urn:isbn:0451450523"
+                    ],
+                    "format": "iri",
                     "type": "string"
                   },
                   "maxItems": 100,

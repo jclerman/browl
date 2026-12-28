@@ -133,7 +133,7 @@ async def test_display_names(data_dir: Path) -> None:
 
 
 async def test_invalid_stored_iris(data_dir: Path) -> None:
-    """Check that the hook accepts invalid IRIs, a datatype's too, from a store loaded under an earlier, looser rule."""
+    """Check that the hook accepts invalid IRIs read from the store, including a literal's datatype."""
     settings = make_settings()
     entity = f"{EX}x#b#c"
     results = entities_results(entity_result((entity, "Class")))

@@ -4,6 +4,7 @@ import copy
 import pickle
 
 import pytest
+import regress
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from browl.iris import IRI_EXAMPLES, is_iri
@@ -14,6 +15,7 @@ from browl.rdf import (
     XSD,
     XSD_STRING,
     BlankNode,
+    Curie,
     CurieOrIRI,
     Literal,
     RDFSyntaxError,
@@ -226,6 +228,28 @@ def test_iri_rejects(value: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("value", "valid"),
+    [
+        *((value, True) for value in ("rdfs:label", ":x", "_p:x", "ex:a/b#c", "ex:é", "ex:a:b", "ex:b#c#d")),
+        *((value, False) for value in ("rdfs", "ex:", ":", "", "1x:a", "é:a", "ex:a b", "ex:<a>", "ex:a\n")),
+    ],
+)
+def test_curie(value: str, valid: bool) -> None:
+    """Check that a CURIE has a prefix name, which may be empty, then a colon and the rest of an IRI.
+
+    The rest is checked only for its characters, not by RFC 3987.
+    """
+    adapter = TypeAdapter(Curie)
+    schema = adapter.json_schema()
+    assert (regress.Regex(schema["pattern"], "u").find(value) is not None) == valid
+    if valid:
+        assert adapter.validate_python(value) == value
+    else:
+        with pytest.raises(ValidationError, match="not a CURIE: "):
+            adapter.validate_python(value)
+
+
+@pytest.mark.parametrize(
     "value",
     [
         *("rdfs:label", "obo:BFO_0000050", ":x", "_p:x", "ex:a/b#c", "ex:é"),
@@ -292,7 +316,7 @@ def test_literal_rejects(datatype: str, language: str | None, direction: str | N
 
 
 def test_literal_invalid_stored_datatype() -> None:
-    """Check that an invalid datatype IRI is accepted from a store, which an earlier rule may have let in, only."""
+    """Check that a datatype IRI is checked in full when a literal is made directly, but not when it's parsed."""
     datatype = "http://e.org/d#e#f"
     (literal,) = parse_tsv_row(f'"l"^^<{datatype}>', 1)
     assert isinstance(literal, Literal)

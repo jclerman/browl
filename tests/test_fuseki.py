@@ -324,7 +324,7 @@ async def test_select_stream_truncated(body: str | list[bytes]) -> None:
 
 
 async def test_select_stream_later_chunks() -> None:
-    """Check that each chunk's rows parse, as the first's do, such as an IRI with two '#'s, from an older store."""
+    """Check that each chunk's rows parse, as the first's do, even with an invalid IRI, such as one with two '#'s."""
     chunks = [f"?s\n{A}\n".encode(), b"<http://example.org/a#b#c>\n", f"{A}\n".encode()]
     async with answer(chunks).select_stream("ds", named("SELECT")) as stream:
         rows = [row async for row in stream]

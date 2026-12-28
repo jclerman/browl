@@ -8,7 +8,7 @@ as RDF terms or N-Triples.
 import hashlib
 import json
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any, Self
 
@@ -39,8 +39,9 @@ DIRECTIONS = frozenset({"ltr", "rtl"})
 # Patterns from the Turtle and N-Triples grammars (https://www.w3.org/TR/turtle/#sec-grammar-grammar). The pieces
 # first; then the term classes' checks of values, and the parsers' checks of terms' syntax in TSV and N-Triples.
 # They match IRIs as those grammars write them (`IRIREF`), more loosely than `browl.iris.is_iri`, which checks values.
-# `_IRI_CHAR` and `_SCHEME` are also ECMA-262 (`u` flag), as `_CURIE_OR_IRI`'s pattern is in a JSON Schema: no
-# possessive quantifiers, and in a class, `"` unescaped and `{`, `}` and `|` escaped.
+# `_IRI_CHAR` and `_SCHEME` are also ECMA-262 (`u` flag), as the patterns that use them, `_CURIE` and `_CURIE_OR_IRI`,
+# are given in JSON Schemas, the first in the API's: no possessive quantifiers, and in a class, `"` unescaped and `{`,
+# `}` and `|` escaped.
 _IRI_CHAR = r'[^\x00-\x20<>"\{\}\|^`\\]'
 _WRITTEN_IRI_CHAR = r'[^\x00-\x13\x20<>"\{\}\|^`\\]'  # as Jena writes IRIs: U+0014–U+001F unescaped
 _SCHEME = r"[A-Za-z][A-Za-z0-9+.\-]*:"  # an absolute IRI's scheme, with its colon
@@ -79,6 +80,7 @@ def _literal_pattern(prefix: str) -> str:
 PREFIX_NAME = re.compile(r"([A-Za-z_][A-Za-z0-9._-]*)?")
 """A CURIE prefix name browl accepts, in configuration or from an ontology: ASCII, and empty for the default prefix."""
 
+_CURIE = re.compile(rf"{PREFIX_NAME.pattern}:{_IRI_CHAR}+")
 _CURIE_OR_IRI = re.compile(rf"(?:{_SCHEME}|{PREFIX_NAME.pattern}:){_IRI_CHAR}*")
 
 
@@ -87,11 +89,14 @@ def _valid_after_colon(value: str) -> bool:
     return is_iri("a:" + value.partition(":")[2])
 
 
-def _matching(pattern: re.Pattern[str], what: str, also: Callable[[str], bool] | None = None) -> Any:
+def _matching(
+    pattern: re.Pattern[str], what: str, also: Callable[[str], bool] | None = None, examples: Sequence[str] = ()
+) -> Any:
     """Return pydantic metadata that requires a string to match a pattern, as `what`, and gives it in the JSON Schema.
 
     The patterns given are ECMA-262 too, as JSON Schema needs (see `_IRI_CHAR`). A string must pass `also` too, if
-    given, which the JSON Schema leaves out, so its pattern is looser than the check.
+    given, which the JSON Schema leaves out, so its pattern is looser than the check. The JSON Schema gives any
+    `examples`, which a `Field` beside this metadata can't add.
     """
 
     def check(value: str) -> str:
@@ -99,11 +104,20 @@ def _matching(pattern: re.Pattern[str], what: str, also: Callable[[str], bool] |
             raise ValueError(f"not {what}: {value[:200]!r}")
         return value
 
-    return (AfterValidator(check), WithJsonSchema({"type": "string", "pattern": f"^{pattern.pattern}$"}))
+    schema: dict[str, Any] = {"type": "string", "pattern": f"^{pattern.pattern}$"}
+    if examples:
+        schema["examples"] = list(examples)
+    return AfterValidator(check), WithJsonSchema(schema)
 
 
 PrefixName = Annotated[str, *_matching(PREFIX_NAME, "a prefix name")]
 """A CURIE prefix name (`PREFIX_NAME`), for settings and the API."""
+Curie = Annotated[str, *_matching(_CURIE, "a CURIE", examples=("schema:Person", "skos:Concept", "wd:Q42"))]
+"""A CURIE browl makes from an IRI (`browl.names.curie`), for the API: a prefix name, a colon, and the IRI's remainder.
+
+The remainder is checked only for the characters Turtle allows in an IRI, as IRIs read from the store are:
+a load checks them in full (DESIGN.md §2.4, "IRIs"). Syntax doesn't tell a CURIE from an IRI, so many IRIs
+match too."""
 CurieOrIRI = Annotated[str, *_matching(_CURIE_OR_IRI, "an IRI or a CURIE", _valid_after_colon)]
 """An IRI, or a CURIE: a scheme or a prefix name (`PREFIX_NAME`) and a colon, then what may follow an IRI's scheme.
 
@@ -200,9 +214,8 @@ class _CheckedStr(str):
         """Make one without the check, from a value browl itself already checked.
 
         browl checks IRIs once, as a document is loaded. Use this only for values read back from the store or browl's
-        own databases, or matched by browl's own patterns. An IRI from a store loaded under an earlier, looser rule may
-        not be valid, but has only characters Turtle allows. Never use it for input from a request, a setting or a file;
-        construct those with the check.
+        own databases, or matched by browl's own patterns. Never use it for input from a request, a setting or a
+        file; construct those with the check.
         """
         return str.__new__(cls, value)
 
@@ -333,9 +346,8 @@ def _literal(match: re.Match[str], prefix: str = "") -> Literal:
 def _iri(value: str) -> IRI:
     """Make an IRI from an IRI term's escaped value, once the term's pattern has matched it.
 
-    Without escapes, only the scheme is checked, for speed: a load checks every IRI, though a store loaded under an
-    earlier, looser rule may hold invalid ones (DESIGN.md §2.4). An escape can stand for any character, so then the
-    unescaped value is checked.
+    Without escapes, only the scheme is checked, for speed, as a load checks every IRI in full (DESIGN.md §2.4, "IRIs").
+    An escape can stand for any character, so then the unescaped value is checked.
     """
     if "\\" not in value and IRI_SCHEME.match(value):
         return IRI.trusted(value)

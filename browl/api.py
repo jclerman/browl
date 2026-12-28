@@ -307,10 +307,9 @@ class ListParams(BaseModel):
 class EntitiesParams(ListParams):
     """The parameters of the list of entities of any type."""
 
-    type: Annotated[
-        list[OWLEntityType] | None,
-        Field(description="The entity types to list, e.g. `class` or `object-property`; all if none."),
-    ] = None
+    type: list[OWLEntityType] | None = Field(
+        default=None, description="The entity types to list, e.g. `class` or `object-property`; all if none."
+    )
 
 
 class SubjectUsageParams(BaseModel):
@@ -321,14 +320,12 @@ class SubjectUsageParams(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    iri: Annotated[IRI, Field(description="The IRI of the entity that's used.")]
-    subject: Annotated[
-        IRI | None,
-        Field(
-            description="The IRI of the subject whose usages to give, as `entity/usage` has it. Leave it out for the"
-            " usages with no single subject, whose `subject` is null there."
-        ),
-    ] = None
+    iri: IRI = Field(description="The IRI of the entity that's used.")
+    subject: IRI | None = Field(
+        default=None,
+        description="The IRI of the subject whose usages to give, as `entity/usage` has it. Leave it out for the"
+        " usages with no single subject, whose `subject` is null there.",
+    )
     page: PageParam = 1
     page_size: Annotated[int, Field(ge=1, le=MAX_SUBJECT_USAGE_PAGE, description="How many usages a page holds.")] = (
         PAGE_USAGES
@@ -824,21 +821,17 @@ class SearchablePropertiesParams(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    by_default: Annotated[
-        bool | None,
-        Field(
-            description="`true`: only the properties `search` searches when it's given no `property=`; `false`: only"
-            " the others. Both if left out."
-        ),
-    ] = None
-    include_empty: Annotated[
-        bool,
-        Field(
-            description="Whether to also list, last, the ontology's annotation properties that have no text on any"
-            " entity. `search` accepts them, but finds no values of them. They may still be used: their values may be"
-            " IRIs or dates, or be on axioms."
-        ),
-    ] = False
+    by_default: bool | None = Field(
+        default=None,
+        description="`true`: only the properties `search` searches when it's given no `property=`; `false`: only"
+        " the others. Both if left out.",
+    )
+    include_empty: bool = Field(
+        default=False,
+        description="Whether to also list, last, the ontology's annotation properties that have no text on any"
+        " entity. `search` accepts them, but finds no values of them. They may still be used: their values may be"
+        " IRIs or dates, or be on axioms.",
+    )
 
 
 async def _searchable(
@@ -861,29 +854,26 @@ class SearchParams(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    q: Annotated[str, Field(description="The text to find. To list entities without one, use `entities`.")]
-    match: Annotated[
-        Literal["exact", "all"],
-        Field(
-            description="`exact`: values that are the whole text, ignoring case and accents; `all` adds values, or"
-            " their later words, that start with it, as the web search shows.",
-        ),
-    ] = "exact"
-    type: Annotated[
-        list[EntityType] | None,
-        Field(description="The entity types to find, e.g. `class` or `object-property`; all if none."),
-    ] = None
+    q: str = Field(description="The text to find. To list entities without one, use `entities`.")
+    match: Literal["exact", "all"] = Field(
+        default="exact",
+        description="`exact`: values that are the whole text, ignoring case and accents; `all` adds values, or"
+        " their later words, that start with it, as the web search shows.",
+    )
+    type: list[EntityType] | None = Field(
+        default=None, description="The entity types to find, e.g. `class` or `object-property`; all if none."
+    )
     property: Annotated[
-        list[str] | None,
+        list[IRI] | None,
         Field(
             description="The properties to search, by IRI, from those that `search/properties` lists. If none is given,"
             " those it marks `by_default` are searched.",
             max_length=MAX_SEARCH_PROPERTIES,
         ),
     ] = None
-    values: Annotated[
-        Literal["all", "direct"], Field(description="`direct`: without values entailed by sub-properties.")
-    ] = "all"
+    values: Literal["all", "direct"] = Field(
+        default="all", description="`direct`: without values entailed by sub-properties."
+    )
     deprecated: DeprecatedParam = None
     page: PageParam = 1
     page_size: Annotated[int, Field(ge=1, le=MAX_LIMIT, description="How many results a page holds.")] = SEARCH_PAGE
