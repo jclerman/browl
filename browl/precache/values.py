@@ -63,8 +63,13 @@ PROSE_PROPERTIES = (
 """The built-in prose properties: definitions, comments and notes."""
 
 PROSE_WORDS = 8
-"""A property not otherwise classified is prose if its median value has at least this many words. On HPO, Uberon and
-NCBITaxon, name-like properties have medians of at most 5 and prose ones 8 to 46 (research/P-42)."""
+"""A property not otherwise classified is prose if its median value has at least this many words. On HPO, Uberon,
+NCBITaxon and RadLex, name-like properties have medians of at most 7 (research/P-88)."""
+
+LONG_WORDS = 12
+"""A property not otherwise classified is prose, too, if the 90th percentile of its values' words is over this: notes
+that are mostly short, but not all. On the same ontologies, name-like properties' is at most 11, and labels' and
+synonyms' 4 to 9."""
 
 NAME_REUSE = 2
 """A name-like property is searched by default if its values are on fewer than this many entities each, on average:
@@ -186,8 +191,8 @@ def classify(
 
     A property with values: a name property is name-like and searched by default; else a built-in prose property is
     prose; else a built-in label or synonym property (`LABEL_PROPERTIES`) is name-like and searched by default; else a
-    sub-property of a name or label property is name-like; else a property is prose if its median value has at least
-    `PROSE_WORDS` words, and name-like if not. A name-like property is searched by default if its values are on fewer
+    sub-property of a name or label property is name-like; else a property is prose if its values are long
+    (`_long`), and name-like if not. A name-like property is searched by default if its values are on fewer
     than `NAME_REUSE` entities each, on average: so names, IDs and synonyms are, whatever the ontology calls them.
 
     A property without values is classified too if it's a name, label or synonym property, so a default search reaches
@@ -204,9 +209,7 @@ def classify(
     for iri, found in stats.items():
         if iri in labels:
             kinds[iri] = (False, True)
-        elif iri in PROSE_PROPERTIES or (
-            not labels.intersection(supers.get(iri, ())) and median(found.words) >= PROSE_WORDS
-        ):
+        elif iri in PROSE_PROPERTIES or (not labels.intersection(supers.get(iri, ())) and _long(found.words)):
             kinds[iri] = (True, False)
         else:
             kinds[iri] = (False, found.uses < NAME_REUSE * found.unique)
@@ -220,6 +223,26 @@ def classify(
         prose = iri in PROSE_PROPERTIES or all(sub_prose for sub_prose, _ in below)
         kinds.setdefault(iri, (prose, not prose and all(default for _, default in below)))
     return kinds
+
+
+def _long(words: Counter[int]) -> bool:
+    """Return whether values with these word counts are prose, by their median or their 90th percentile."""
+    return median(words) >= PROSE_WORDS or percentile(words, 90) > LONG_WORDS
+
+
+def percentile(counts: Counter[int], percent: int) -> int:
+    """Return a percentile, by nearest rank, of the numbers a histogram counts: `percent` % of them are at most it.
+
+    Examples:
+        >>> percentile(Counter({1: 9, 20: 1}), 90), percentile(Counter({1: 8, 20: 2}), 90)
+        (1, 20)
+    """
+    total = counts.total()
+    if not total:
+        raise ValueError("no numbers")
+    rank = -(-total * percent // 100)
+    ordered = sorted(counts)
+    return ordered[bisect.bisect_left(list(itertools.accumulate(counts[number] for number in ordered)), rank)]
 
 
 def median(counts: Counter[int]) -> float:
