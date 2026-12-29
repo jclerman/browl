@@ -4738,9 +4738,9 @@ aren't usages: the Usage tab (U-26) lists only axioms.
   - **Bounds:** a name of more than 50 tokens (`MAX_NAME_TOKENS`), or 1,000 characters (`browl.trie.MAX_KEY_CHARS`), is
     left out, so a freak label can't break or bloat the build. So a walk reads at most that much from each token of the
     text, however long the text or its tokens, and the work grows with the text's length, not its square. All the names
-    and IDs together may have 750 MB (`KEY_BUDGET_BYTES`, 2.5 times NCBITaxon's), or the load fails: the trie is at
-    most about as large, so it fits in a SQLite value, of at most 1 GB. A name on very
-    many entities gives at most 100 names (`MAX_NAMES`), and an ID of very many at most 100 entities; the mention says
+    and IDs together may have 750 MB (`KEY_BUDGET_BYTES`, 2.5 times NCBITaxon's), or the load fails: the trie is at most
+    about as large, so it fits in a SQLite value, of at most 1 GB. A name on very many entities gives at most 100 names
+    (`MAX_NAMES`), exact ones before low-confidence ones, and an ID of very many at most 100 entities; the mention says
     there are more. No more than that are read for an ID, however many spellings of it the text has. The guards on case
     and language apply before that limit, so a name on more entities is still found in the text's language. For that,
     all of a name's values may be read, but once per text, in however many cases the text has it. The caller limits the

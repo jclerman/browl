@@ -3,6 +3,7 @@
 import asyncio
 import itertools
 import sqlite3
+from collections import Counter
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import closing
 from pathlib import Path
@@ -220,6 +221,39 @@ def test_confidence(data_dir: Path) -> None:
         assert rated(include_low_confidence=True)[1]
         chosen = {"LOW_CONFIDENCE_NAME_PROPERTIES": [LABEL]}
         assert rated(properties={LABEL, ACRONYM}, settings=chosen) == ({(LABEL, low), (ACRONYM, exact)}, False)
+
+
+@pytest.mark.parametrize("name", ["lung", "with"], ids=["any case", "its own case"])
+@pytest.mark.parametrize(
+    ("exact", "low", "given", "more"),
+    [
+        (2, MAX_NAMES, (2, MAX_NAMES - 2), True),
+        (2, MAX_NAMES - 2, (2, MAX_NAMES - 2), False),
+        (MAX_NAMES, 1, (MAX_NAMES, 0), True),
+        (MAX_NAMES, 0, (MAX_NAMES, 0), False),
+        (MAX_NAMES + 1, 1, (MAX_NAMES, 0), True),
+    ],
+)
+def test_exact_names_first(data_dir: Path, name: str, exact: int, low: int, given: tuple[int, int], more: bool) -> None:
+    """Check that low-confidence names only fill the places that exact ones leave, and that `more` counts both.
+
+    The exact names' property has the later number, so reading them in the table's order would give the low ones first.
+    """
+    settings = make_settings({"LOW_CONFIDENCE_NAME_PROPERTIES": [EXACT]})
+    values: list[Value] = [
+        *((f"{EX}low{n}", EXACT, name, None) for n in range(low)),
+        *((f"{EX}exact{n}", LABEL, name, None) for n in range(exact)),
+    ]
+    build(settings, values)
+    with closing(connect(settings, 1)) as connection:
+        index = MentionIndex.read(connection, settings)
+        assert index.properties[EXACT] < index.properties[LABEL]
+        chosen: list[dict[str, Any]] = [{"include_low_confidence": True}, {"properties": [EXACT, LABEL]}]
+        for options in chosen:
+            (mention,) = find_with_index(connection, name, index, **options)
+            counts = Counter(matched.confidence for matched in mention.names)
+            assert (counts[NameConfidence.EXACT], counts[NameConfidence.LOW]) == given
+            assert mention.more == more
 
 
 @pytest.mark.parametrize(

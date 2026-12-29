@@ -7,7 +7,8 @@ so that changing them needs no rebuild.
 import re
 import sqlite3
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Generator, Iterable, Mapping, Sequence
+from contextlib import closing
 from dataclasses import dataclass
 
 from browl.derived import DerivedReader, Entity, PerGeneration, entities_where
@@ -39,7 +40,8 @@ STOP_WORDS = frozenset(
 "US", for ultrasound, isn't "us"."""
 
 MAX_NAMES = 100
-"""The most names a mention gives, or entities by ID (`Mention.more`), as any number of entities can share either."""
+"""The most names a mention gives, or entities by ID (`Mention.more`), because any number of entities can share either.
+Exact names come before low-confidence ones, which only fill the places left."""
 
 _SURROGATE = re.compile("[\ud800-\udfff]")  # alone, as a string's pairs are one character
 _SIGNS = frozenset("+-")
@@ -82,7 +84,8 @@ class Mention:
         entities: The entities it names, by IRI, then type: a punned IRI has one for each of its types.
         names: The names that matched, in the entities' order; none unless `by` is `NAME`. A mention by ID has none:
             it's always certain.
-        more: Whether more than `MAX_NAMES` names matched, or entities by ID, so it doesn't give them all.
+        more: Whether more than `MAX_NAMES` names matched, or entities by ID, so it doesn't give them all. If it gives
+            any low-confidence name, it gives every exact one.
     """
 
     start: int
@@ -194,9 +197,9 @@ def find_mentions(
 
     The time it takes grows with the text's length, not its square: a token starts at most
     `browl.precache.mentions.MAX_NAME_TOKENS` matches, each found within `browl.trie.MAX_KEY_CHARS` characters and
-    giving at most `MAX_NAMES` names or entities. To find names, it may read past all of a name's values in other
-    languages, or cases if case matters, but only once per text, in however many cases the text has the name. The caller
-    limits the text's length.
+    giving at most `MAX_NAMES` names or entities, exact names before low-confidence ones. To find names, it may read
+    past all of a name's values in other languages, or cases if case matters, but only once per text, in however many
+    cases the text has the name. The caller limits the text's length.
 
     Args:
         connection: The derived database.
@@ -253,12 +256,16 @@ class _Lookup:
     ) -> None:
         self._connection = connection
         self._index = index
+        counted = index.properties.keys() & set(properties)
+        rated = {
+            NameConfidence.EXACT: counted - index.low_confidence,
+            NameConfidence.LOW: counted & index.low_confidence,
+        }
+        # Exact ones first, because `_rows` reads them in this order.
         self._properties = {
-            index.properties[iri]: (
-                IRI.trusted(iri),
-                NameConfidence.LOW if iri in index.low_confidence else NameConfidence.EXACT,
-            )
-            for iri in index.properties.keys() & set(properties)
+            confidence: {index.properties[iri]: IRI.trusted(iri) for iri in iris}
+            for confidence, iris in rated.items()
+            if iris
         }
         self._language = None if language is None else f"{language.partition('-')[0].lower()}-"
         self._types = tuple(types)
@@ -350,38 +357,46 @@ class _Lookup:
         return named
 
     def _values(self, name: int, cases: Collection[_Case]) -> dict[_Case, list[MatchedName]]:
-        """Return a name's values that count, by case, at most one more than `MAX_NAMES` for each.
+        """Return a name's values that count, by case, at most one more than `MAX_NAMES` for each, exact ones first.
 
         The rows are read once, and only until each case has enough, so values that don't count can't crowd out those
-        that do. The arguments are `_by_name`'s.
+        that do, nor low-confidence ones the exact. The arguments are `_by_name`'s.
         """
-        if not self._properties:
-            return {}
-        rows = self._connection.execute(
-            "SELECT v.entity, v.value, v.property, v.language FROM mention_name AS n"
-            " JOIN annotation_value AS v ON v.rowid = n.value"
-            " JOIN entity AS e ON e.id = v.entity"
-            f" WHERE n.name = ?2 AND n.property IN ({placeholders(self._properties)})"
-            f" AND e.type IN ({placeholders(self._types)})"
-            " AND (v.language IS NULL OR ?1 IS NULL OR substr(v.language || '-', 1, length(?1)) = ?1)",
-            (self._language, name, *self._properties, *self._types),
-        )
         any_case = None in cases
         stop_words = {case for case in cases if case is not None and _is_stop_word(case)}
         wanted = set(cases)
         values: defaultdict[_Case, list[MatchedName]] = defaultdict(list)
-        for entity, value, property_, language in rows:
-            case = None if any_case else tuple(cased_words(value))
-            if case not in wanted:
-                continue
-            iri, confidence = self._properties[property_]
-            values[case].append(MatchedName(entity, value, iri, language, confidence, case in stop_words))
-            if len(values[case]) > MAX_NAMES:
-                wanted.remove(case)
-                if not wanted:
-                    break
-        rows.close()
+        with closing(self._rows(name)) as rows:
+            for entity, value, property_, language, confidence in rows:
+                case = None if any_case else tuple(cased_words(value))
+                if case not in wanted:
+                    continue
+                values[case].append(MatchedName(entity, value, property_, language, confidence, case in stop_words))
+                if len(values[case]) > MAX_NAMES:
+                    wanted.remove(case)
+                    if not wanted:
+                        break
         return values
+
+    def _rows(self, name: int) -> Generator[tuple[int, str, IRI, str | None, NameConfidence]]:
+        """Yield a name's values with a property, type and language that count, exact ones first, as they're read.
+
+        Each is its entity, value, property, language and confidence. The low-confidence ones have a query of their own,
+        run only once the exact ones are used up.
+        """
+        for confidence, properties in self._properties.items():
+            rows = self._connection.execute(
+                "SELECT v.entity, v.value, v.property, v.language FROM mention_name AS n"
+                " JOIN annotation_value AS v ON v.rowid = n.value"
+                " JOIN entity AS e ON e.id = v.entity"
+                f" WHERE n.name = ?2 AND n.property IN ({placeholders(properties)})"
+                f" AND e.type IN ({placeholders(self._types)})"
+                " AND (v.language IS NULL OR ?1 IS NULL OR substr(v.language || '-', 1, length(?1)) = ?1)",
+                (self._language, name, *properties, *self._types),
+            )
+            with closing(rows):
+                for entity, value, property_, language in rows:
+                    yield entity, value, properties[property_], language, confidence
 
     def _entities(self, ids: Collection[int]) -> list[Entity]:
         """Return the entities with these ids, by IRI, then type."""
