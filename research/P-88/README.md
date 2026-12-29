@@ -165,7 +165,7 @@ RadLex's prose has one ID, of another ontology's. With `ID_PROPERTIES` set to `R
 ## Words joined into one token
 
 Words linked by `:` or `_`, or by a period between digits or, mostly, letters, are one token, so that nothing matches
-within them (DESIGN.md §3). Against one token for each word (commit `737b4068`):
+within them (DESIGN.md §3). Against one token for each word:
 
 | | RadLex | HPO | Uberon |
 | --- | --- | --- | --- |
@@ -234,7 +234,7 @@ So roughly four in five are right on RadLex and HPO, thanks to "CT", "MR" and "p
 
 At first, a name made only of words from a short list (`STOP_WORDS`) never matched, so RadLex's "US" (ultrasound) wasn't
 found. Now it matches in the same case, and is tagged as a stop word unless it's in capitals (DESIGN.md §3). Against
-commit `3ab92007`:
+never matching them:
 
 | | RadLex | HPO | Uberon |
 | --- | --- | --- | --- |
