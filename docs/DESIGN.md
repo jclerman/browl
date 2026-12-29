@@ -4595,12 +4595,13 @@ Usage tab (U-26) lists only axioms. Matching has two tiers:
   properties' values count (labels only, or exact synonyms too).
   - **One tokenizer** splits names and text alike, so they can't disagree. It normalizes as search does (2.6: accents
     removed, case folded), and a word is a run of letters and digits, as in search (`browl.names.word_starts`).
-    Typographic apostrophes and dashes, which that leaves as they are, become `'` and `-`, since names can hold them:
-    "Crohn’s disease" in a text finds a label written "Crohn's disease".
+    Typographic apostrophes, which that leaves as they are, become `'`, since names can hold them: "Crohn’s disease" in
+    a text finds a label written "Crohn's disease". Hyphens (U+2010, U+2011), the en dash (U+2013) and the minus sign
+    (U+2212) become `-`. The em dash doesn't, as it separates clauses: "the cell—death follows" isn't "cell death".
   - **Characters treated as whitespace:** at first `-` and `/`, so "T cell" finds "T-cell". They're listed in one
     constant, the only place to change them; it's part of the pre-caching hook's build key, as names are tokenized at
     pre-caching. Such a character separates words only directly between a non-space and a letter or digit; elsewhere
-    it's a token, so "CD4-" isn't "CD4", and "the cell - death" isn't "cell death".
+    it's a token, so the names "CD4-" and "CD4" stay distinct, and "the cell - death" isn't "cell death".
   - **Other punctuation is a token,** one per character, so "of the cell. Death occurs" is `of`, `the`, `cell`, `.`,
     `death`, `occurs`, and doesn't match "cell death".
   - **Each token keeps its span in the text as sent,** though normalizing can change its length ("Straße" becomes
@@ -4608,7 +4609,9 @@ Usage tab (U-26) lists only axioms. Matching has two tiers:
     between them as written, such as extra spaces, a line break or a hyphen.
   - **Finding matches: a word trie** of the names' tokens. From each token of the text, the walk extends the run one
     token at a time while some name starts with it, and records _each_ run that is a whole name, not only the longest;
-    a run no name starts with ends the walk from that token.
+    a run no name starts with ends the walk from that token. A run directly followed by a `-` or `+` token, with no
+    space between, isn't a match, as that sign can change the meaning: "CD4- cells" doesn't link to "CD4", but does to
+    "CD4-" if that's a name.
   - **Choosing among overlapping matches:** the longest wins, in tokens; then the leftmost. The matches found are
     sorted by length, longest first, then by start, and each is kept unless it overlaps one already kept. With the
     names "a", "a b c" and "b c d e", the text "a b c d e" gives "a" and "b c d e". A single pass from the left, taking

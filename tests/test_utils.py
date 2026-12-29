@@ -1,6 +1,8 @@
 """Unit tests for utils.py."""
 
-from collections.abc import Sequence
+import copy
+import pickle
+from collections.abc import Callable, Hashable, Sequence
 
 import pytest
 
@@ -24,6 +26,43 @@ def test_trie_insert_and_contains(sequence: Sequence) -> None:
     if len(sequence) > 1:
         assert not trie.contains(sequence[:-1])  # Check that the prefix is not considered a complete sequence
         assert trie.contains(sequence[:-1], require_complete=False)
+
+
+@pytest.mark.parametrize("require_complete", [True, False])
+@pytest.mark.parametrize("sequence", [("lung",), ("left", "kidney"), ("left", "lung", "upper")])
+def test_trie_contains_absent(sequence: Sequence, require_complete: bool) -> None:
+    """Confirm that a sequence that's neither stored nor a prefix of a stored one isn't found."""
+    assert not Trie([("left", "lung")]).contains(sequence, require_complete=require_complete)
+
+
+@pytest.mark.parametrize("element", [None, "leaf", "", 0, 1, True])
+def test_trie_marker_is_no_element(element: Hashable) -> None:
+    """Confirm that no ordinary element is taken for the end of a sequence."""
+    trie = Trie([("a", element, "b")])
+
+    assert not trie.contains(("a",))
+    assert trie.contains(("a", element, "b"))
+    assert list(trie.match_ends(("a", element, "b"))) == [3]
+
+
+@pytest.mark.parametrize(
+    "duplicate",
+    [copy.copy, copy.deepcopy, lambda trie: pickle.loads(pickle.dumps(trie))],
+    ids=["copy", "deepcopy", "pickle"],
+)
+def test_trie_duplicates(duplicate: Callable[[Trie], Trie]) -> None:
+    """Confirm that a copied or pickled trie still finds its sequences."""
+    trie = duplicate(Trie([("left", "lung")]))
+
+    assert trie.contains(("left", "lung"))
+    assert trie.longest_match(("left", "lung")) == 2
+
+
+def test_trie_long_sequence() -> None:
+    """Confirm that a sequence longer than Python's recursion limit can be stored and found."""
+    sequence = ["word"] * 5000
+
+    assert Trie([sequence]).contains(sequence)
 
 
 def test_trie_from_sequences() -> None:
