@@ -2,11 +2,12 @@
 
 import copy
 import pickle
+import random
 from collections.abc import Callable, Hashable, Sequence
 
 import pytest
 
-from browl.trie import Trie
+from browl.trie import MAX_KEY_CHARS, TokenTrie, Trie
 
 
 @pytest.mark.parametrize("sequence", [("a",), ("a", "b", "c")])
@@ -137,3 +138,63 @@ def test_trie_lookups_add_nothing() -> None:
     list(trie.match_ends(["right", "lung"]))
 
     assert trie == before
+
+
+def token_trie(sequences: Sequence[Sequence[str]]) -> TokenTrie:
+    """Return a `TokenTrie` of the sequences, stored and loaded again."""
+    return TokenTrie.from_bytes(TokenTrie(map(TokenTrie.key, sequences)).to_bytes())
+
+
+def test_token_trie_matches_as_trie() -> None:
+    """Confirm that a `TokenTrie` finds what a `Trie` does, at every start, for the same sequences and texts.
+
+    The tokens share prefixes, and include punctuation, non-ASCII characters and a NUL, so that a match by characters
+    rather than whole tokens would show.
+    """
+    rng = random.Random(88)
+    tokens = ["a", "ab", "abc", "b", "-", "é", "\U0001d400", "\x00", "a\x00", "cell", "cells"]
+    sequences = [rng.choices(tokens, k=rng.randint(0, 6)) for _ in range(3000)]
+    reference, trie = Trie(sequences), token_trie(sequences)
+    found = 0
+    for _ in range(300):
+        text = rng.choices([*tokens, "unknown"], k=rng.randint(0, 30))
+        expected = [list(reference.match_ends(text, start)) for start in range(len(text) + 1)]
+        assert [list(trie.match_ends(text, start)) for start in range(len(text) + 1)] == expected
+        matches = [(start, end) for start, ends in enumerate(expected) for end in ends]
+        assert [(match.start, match.end) for match in trie.matches(text)] == matches
+        assert all(match.id == trie.id(TokenTrie.key(text[match.start : match.end])) for match in trie.matches(text))
+        found += len(matches)
+    assert found > 1000
+
+
+def test_token_trie_ids() -> None:
+    """Confirm that sequences are numbered from 0, a repeated one once, and an absent one has no number."""
+    trie = token_trie([["left", "lung"], ["left"], ["left", "lung"]])
+
+    assert sorted(trie.id(key) for key in ("left ", "left lung ")) == [0, 1]
+    assert len(trie) == 2
+    with pytest.raises(KeyError):
+        trie.id("lung ")
+
+
+def test_token_trie_long_keys() -> None:
+    """Confirm that the longest key is found, also beside tokens longer than any key, and a longer one refused."""
+    longest = ["a" * (MAX_KEY_CHARS - 3), "b"]
+    trie = token_trie([longest])
+
+    assert list(trie.match_ends(["x" * 5000, *longest, "b"], start=1)) == [3]
+    assert list(trie.match_ends(["a" * 5000, "b"])) == []
+    with pytest.raises(ValueError, match="longer than"):
+        token_trie([[*longest, ""]])
+
+
+def test_token_trie_refuses() -> None:
+    """Confirm that a token with a space is refused, stored or looked for, and so is a negative start."""
+    trie = token_trie([["left", "lung"]])
+
+    with pytest.raises(ValueError, match="contains a space"):
+        TokenTrie.key(["left lung"])
+    with pytest.raises(ValueError, match="contains a space"):
+        list(trie.matches(["left lung"]))
+    with pytest.raises(ValueError, match="start is negative"):
+        list(trie.match_ends(["left", "lung"], start=-1))
