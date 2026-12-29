@@ -4622,25 +4622,24 @@ Usage tab (U-26) lists only axioms. Matching has two tiers:
     "T cell".
   - **Long names:** a name of more than 50 tokens is left out, so a freak label can't break or bloat the build.
   - **Plurals** ("T cells" for "T cell") aren't matched at first; the measurements below count what that misses.
-  - **In memory or in SQLite** is to be decided by measuring. In SQLite, each step of the walk is a prefix seek in a
-    table of the names' keys, built by the search pre-caching hook (P-19); most walks end after a word or two, so a
-    value of _w_ words costs about _w_ to 2_w_ seeks. In memory, three tries were compared (2026-12-28, Apple M3 Pro),
-    without the mapping to values. They found the same matches:
+  - **The lookup: marisa-trie,** a compact trie that can't be changed once built, as the derived data isn't either. Its
+    file is built at pre-caching and memory-mapped, so that processes share it. It holds strings, so its keys are the
+    tokens joined by spaces, with one at the end so that only whole tokens match. A wrapper in `browl/trie.py` hides
+    that; `Trie` there is a reference implementation for it to follow. Three tries were compared (2026-12-28, Apple M3
+    Pro), without the mapping to values. They found the same matches:
 
     | Trie | RadLex, 91 K names | NCBITaxon, 3.6 M names |
     | --- | --- | --- |
-    | `browl.utils.Trie` | 58 MB, 0.31 µs a token | 1,331 MB, 0.42 µs a token |
+    | `browl.trie.Trie` | 58 MB, 0.31 µs a token | 1,331 MB, 0.42 µs a token |
     | pygtrie 2.6.2 | 33 MB, 0.85 µs | 744 MB, 0.96 µs |
     | marisa-trie 1.4.2 | 0.6 MB, 0.44 µs | 18 MB, 0.50 µs |
 
-    So `Trie` is the fastest, but too large for NCBITaxon. marisa-trie is nearly as fast, and its file can be built at
-    pre-caching and memory-mapped, so that processes share it. It holds strings, so its keys are the tokens joined by
-    spaces, with one at the end so that only whole tokens match. It can't be changed once built, as the derived data
-    isn't either.
+    The first plan, a prefix seek in a SQLite table for each step of the walk, was to save memory, which marisa-trie
+    does too. It wasn't measured.
   - **Not spaCy** (3.8.21, tried 2026-12-28): its tokenizer would still need browl's rules to agree with search, its
     `PhraseMatcher` does what a trie does, and it adds about 130 MB of installed packages. Reconsider it if matching
     needs more of what it offers, such as lemmas for plurals.
-  - **Measured first:** the time of each option on HPO's and Uberon's prose (about 35 K values each, P-46) against
+  - **Measured first:** the time of matching on HPO's and Uberon's prose (about 35 K values each, P-46) against
     N-3's page budget, its memory, the guards' false links on a sample, and the plurals missed.
 - **The route:** `POST api/v1/mentions`, access as for the other entity routes (2.13). It's read-only, but takes the
   text in the body, as text to annotate can be long; 2.13's API description says so when it's built. It takes the

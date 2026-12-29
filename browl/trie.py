@@ -1,4 +1,4 @@
-"""Text utilities."""
+"""A trie, to find multi-word terms in text (DESIGN.md §3, Entity mentions in prose)."""
 
 from collections.abc import Iterator, Sequence
 from enum import Enum
@@ -14,6 +14,20 @@ class Trie(dict):
     """A trie (prefix tree) of nested dicts, keyed by the sequences' next elements, which may be any hashable objects.
 
     `Trie.LEAF`, with value None, marks where a sequence ends. Other keys beside it continue longer sequences.
+
+    It's a reference implementation, for a wrapper of marisa-trie to follow. Compared with marisa-trie 1.4.2:
+
+    - Pros: it's simple, needs no dependency, can be added to at any time, holds any hashable elements (marisa-trie:
+      only strings), and is a little faster to search.
+    - Cons: it takes far more memory, is slower to build when large, and each process must build its own. marisa-trie's
+      is a file, which processes can share by memory-mapping it.
+
+    Measured on an Apple M3 Pro (memory; time to build; time to search, per word of text):
+
+    | Names | `Trie` | marisa-trie |
+    | --- | --- | --- |
+    | RadLex, 91 K | 58 MB; 0.17 s; 0.31 µs | 0.6 MB; 0.19 s; 0.44 µs |
+    | NCBITaxon, 3.6 M | 1,331 MB; 5.6 s; 0.42 µs | 18 MB; 1.8 s; 0.50 µs |
     """
 
     # An enum member can't equal any ordinary element of a sequence, and stays the same object when a trie is copied or

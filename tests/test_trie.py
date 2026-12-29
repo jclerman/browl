@@ -1,4 +1,4 @@
-"""Unit tests for utils.py."""
+"""Unit tests for trie.py."""
 
 import copy
 import pickle
@@ -6,7 +6,7 @@ from collections.abc import Callable, Hashable, Sequence
 
 import pytest
 
-from browl.utils import Trie
+from browl.trie import Trie
 
 
 @pytest.mark.parametrize("sequence", [("a",), ("a", "b", "c")])
