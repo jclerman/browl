@@ -113,11 +113,7 @@ def normalize(text: str) -> str:
 
 
 def fold(text: str) -> str:
-    """Return a text in NFKD, without accents, and case folded.
-
-    Folding a text gives the same as folding each of its characters and joining the results, so `browl.tokenizer` can
-    tell which character of the text each folded one came from.
-    """
+    """Return a text in NFKD, without accents, and case folded."""
     if text.isascii():
         # The same, as NFKD leaves ASCII as it is and folds its case as lower() does, but 20 times faster: it saves
         # 2.4 s of NCBITaxon's 3.0 M CURIEs' local parts (research/P-52).

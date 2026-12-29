@@ -1202,7 +1202,7 @@ are documented in [`SCHEMA.md`](SCHEMA.md):
 | `annotation_value`, `search_property`, `sub_property` | Every string value of each annotation property, under the property it's asserted with; each property, name-like or prose, searched by default or not, with its value count; and each property's sub-properties, transitively ([2.6](#26-search), P-42) | The annotation values query and a sub-property path query: on NCBITaxon, 9.77 M values, about 2 minutes for the query ([P-42 findings](../research/P-42/README.md)), and 295 MiB, with a 114 MiB index by entity |
 | `search_value`, `search_lane`, `common_value` | The search index (P-19): each name-like value that isn't empty once normalized, keyed in the order search ranks values within a _lane_ (the values of one entity type, property, language, and whole value or word), and each lane with its longest value; and the values too common to list, counted by type ([2.6](#26-search)) | `annotation_value` and `entity`, in SQLite: on NCBITaxon, 107 s and 957 MiB for its 3.7 M values that aren't common (P-42), where its 3.03 M labels took 46 s and 828 MiB ([P-41 findings](../research/P-41/README.md)) |
 | `search_local_part` | The local parts of the entities' CURIEs, normalized, by type, so a query matches a CURIE's local part as a word ([2.6](#26-search), CURIEs and IRIs) | `entity.curie`, in SQLite, by the search hook: on NCBITaxon, 4.5 s and 104 MiB for 3.03 M CURIEs, 72 MiB as `NCBITaxon:…` ([P-52 findings](../research/P-52/README.md)) |
-| `mention_trie`, `mention_id`, `mention_name` _(P-88)_ | What finds the entities mentioned in a text ([3](#later), Entity mentions in prose): a marisa-trie, in one row, of the tokens of every name a search reads by default, of the ID properties' values (`ID_PROPERTIES`) and of the entities' IRIs, CURIEs and IDs; from each ID in it, by type, to the entities whose own it is; and from each name, by property, to its `annotation_value` rows | `annotation_value` and `entity`, in SQLite, by the mentions hook, after the search hook: on NCBITaxon, 56 s for 3.67 M names and 3.03 M entities' identifiers, 36 MiB for the trie, 119 MiB for `mention_id` and 58 MiB for `mention_name`; about 1 s and 5–6 MiB in all on HPO, Uberon and RadLex ([P-88 findings](../research/P-88/README.md)) |
+| `mention_trie`, `mention_id`, `mention_name` _(P-88)_ | What finds the entities mentioned in a text ([3](#later), Entity mentions in prose): a marisa-trie, in one row, of the tokens of every name a search reads by default, of the ID properties' values (`ID_PROPERTIES`) and of the entities' IRIs, CURIEs and IDs; from each ID in it, by type, to the entities whose own it is; and from each name, by property, to its `annotation_value` rows | `annotation_value` and `entity`, in SQLite, by the mentions hook, after the search hook: on NCBITaxon, 53 s for 3.67 M names and 3.03 M entities' identifiers, 36 MiB for the trie, 119 MiB for `mention_id` and 58 MiB for `mention_name`; about 1 s and 5–6 MiB in all on HPO, Uberon and RadLex ([P-88 findings](../research/P-88/README.md)) |
 | `equiv_group` | Entity → group representative, for groups of more than one | Union-find over `owl:equivalentClass` between named classes, and over cycles of edges (below) |
 | `counts` | Per node: immediate children, distinct descendants | `edge`, in Python (below) |
 | `root` | Each hierarchy's roots, which the tree pages start from (P-18) | `edge`, in Python: found on demand, they'd take a scan of `counts` and a lookup in `edge` per node, 1–2 s on NCBITaxon |
@@ -4608,7 +4608,7 @@ aren't usages: the Usage tab (U-26) lists only axioms.
     `APOLLO_SV_00000001`, but not `part_of`. It needs no prefix;
   - its values of the ID properties, `oboInOwl:id` by default (`ID_PROPERTIES`), for ontologies whose IRIs don't hold
     them, or not as they're written, e.g. RadLex's `RadLexID`. Any value is an ID, digits or not: OBO's relations have
-    IDs such as `part_of`, but also `contains`, so that word in a text is an ID (1,956 of the 2,697 mentions by ID in
+    IDs such as `part_of`, but also `contains`, so that word in a text is an ID (1,954 of the 2,678 mentions by ID in
     Uberon's prose are such words).
 - **Matching an ID.** As for a name, its tokens are what match, so `HP_0001250`, `HP:0001250` and `hp:0001250` are the
   same ID, whichever the ontology has: in HPO, Uberon and RadLex, no two IDs differ only in such ways. Where several
@@ -4652,23 +4652,39 @@ aren't usages: the Usage tab (U-26) lists only axioms.
     fish's plate, are taken as a consequence of the ontology's choice of names. Some false matches are to be expected of
     a lookup of words alone. Doing much better takes the context into account (word-sense disambiguation), which would
     be a project of its own.
-  - **One tokenizer** splits names and text alike, so they can't disagree. It normalizes as search does (2.6: accents
-    removed, case folded), and a word is a run of letters and digits, as in search (`browl.names.word_starts`).
-    Typographic apostrophes, which that leaves as they are, become `'`, since names can hold them: "Crohn’s disease" in
-    a text finds a label written "Crohn's disease". Hyphens (U+2010, U+2011), the en dash (U+2013) and the minus sign
-    (U+2212) become `-`, and `_` becomes `:`, as IDs are written with either. The em dash stays, as it
-    separates clauses: "the cell—death follows" isn't "cell death".
+  - **One tokenizer** (`browl.tokenizer`) splits names and text alike, so they can't disagree, in three steps:
+    1. **Split** the text as written into tokens, each with its span there. All the rules for that are in one pattern
+       (`_RULES`), so that they're easy to refine.
+    2. **Normalize** each token by itself, which never changes where one starts or ends: as search does (2.6: accents
+       removed, case folded), and with one character for those that are used alike. Typographic apostrophes become
+       `'`, so "Crohn’s disease" in a text finds a label written "Crohn's disease"; hyphens (U+2010, U+2011), the en
+       dash (U+2013) and the minus sign (U+2212) become `-`; and `_` becomes `:`, as IDs are written with either. The
+       em dash stays, as it separates clauses: "the cell—death follows" isn't "cell death". A token that this leaves
+       empty, such as a lone accent, is dropped.
+    3. **Match** the normalized tokens. A match's span runs from its first token's start to its last token's end, so it
+       covers what lies between them as written, such as extra spaces, a line break or a hyphen.
+  - **What's one token:** a match can't start or end within one, so whatever should only be found whole is one token.
+    Otherwise the CURIE `:0001250`, whose prefix is empty, would be found in `MP:0001250`, and `part_of` in
+    `proper_part_of`.
+    - A word: a run of letters and digits, with any combining marks after them, such as the vowel signs of Hindi.
+    - Words linked directly by one or more `:` or `_`: `MP:0001250`, `MP::1`, `in_the_left_side_of`. At the edge of
+      such a run they're tokens of their own: "Note: heart", `_heart_`, `http://`.
+    - Words linked by a period between two digits (`EC:1.1.1.2`, `0.5`), or between two letters unless an uppercase and
+      then a lowercase one follow it: `google.com` and `kegg.compound:C01780` are one token, but "cervicitis.Then" is
+      three. Between a letter and a digit, a period splits.
+    - Any other character but whitespace, so "of the cell. Death occurs" is `of`, `the`, `cell`, `.`, `Death`, `occurs`,
+      and doesn't match "cell death".
   - **Characters treated as whitespace:** at first `-` and `/`, so "T cell" finds "T-cell". They're listed in one
     constant (`browl.tokenizer.SPACE_LIKE`), the only place to change them; it's part of the pre-caching hook's build
     key, as names are tokenized at pre-caching. Such a character separates words only directly between a non-space and a
     letter or digit; elsewhere it's a token, so the names "CD4-" and "CD4" stay distinct, and "the cell - death" isn't
     "cell death".
-  - **Other punctuation is a token,** one per character, so "of the cell. Death occurs" is `of`, `the`, `cell`, `.`,
-    `death`, `occurs`, and doesn't match "cell death".
-  - **Each token keeps its span in the text as sent,** though normalizing can change its length ("Straße" becomes
-    "strasse"). A match's span runs from its first token's start to its last token's end, so it covers what lies
-    between them as written, such as extra spaces, a line break or a hyphen. A match can't start or end within a
-    character that gives several tokens, such as "½".
+  - **Known limits** of these rules:
+    - Without a space after a colon, or after a period before a lowercase word, what's on either side isn't found:
+      `MRI:confluent`, "gyrus.the". Nor is a whole IRI right after a word and a colon: `url:http://x/A`.
+    - A sentence that starts with a single capital, without a space before it, is joined: "nerve.A small".
+    - "E.coli" isn't "E. coli", nor `HP: 0001250` `HP:0001250`.
+    - `EC:1.1.1` is still found in `EC:1.1.1.n1`, as a period between a digit and a letter splits.
   - **Finding matches: a word trie** of the names' tokens. From each token of the text, the walk extends the run one
     token at a time while some name starts with it, and records _each_ run that is a whole name. A run directly followed
     by a `-` or `+` token, with no space between, isn't a match, as that sign can change the meaning: "CD4- cells"
@@ -4724,7 +4740,7 @@ aren't usages: the Usage tab (U-26) lists only axioms.
     needs more of what it offers, such as lemmas for plurals.
   - **Measured** ([P-88 findings](../research/P-88/README.md)): all of an entity's prose takes 0.3 ms at the median and
     1.2 ms at p95 on HPO and Uberon (under 20 ms at most), against N-3's 300 ms; a million characters of hostile text
-    take 5 s at most, when it's all different CURIEs.
+    take 4 s at most, when it's all different names.
 - **The route:** `POST api/v1/mentions`, access as for the other entity routes (2.13). It's read-only, but takes the
   text in the body, as text to annotate can be long; 2.13's API description says so when it's built. It takes the
   text, capped in size by a setting of its own (much larger than search's `MAX_QUERY_CHARS`, 1,000 characters), and

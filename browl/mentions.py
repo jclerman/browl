@@ -16,7 +16,7 @@ from browl.names import properties_by_iri
 from browl.precache.mentions import default_properties, placeholders, with_sub_properties
 from browl.rdf import IRI
 from browl.settings import Settings
-from browl.tokenizer import Token, cased_words, tokenize, words
+from browl.tokenizer import Token, cased_words, normalized, tokenize, words
 from browl.trie import Match, TokenTrie
 
 ANY_CASE_CHARS = 3
@@ -42,6 +42,7 @@ MAX_NAMES = 100
 
 _SURROGATE = re.compile("[\ud800-\udfff]")  # alone, as a string's pairs are one character
 _SIGNS = frozenset("+-")
+_WORD = re.compile(r"[^\W_]+")  # of a name's tokens, as several can be one token: "of:the"
 
 type _Names = tuple[tuple[Entity, ...], tuple[MatchedName, ...], bool]  # as `Mention` has them
 
@@ -160,9 +161,12 @@ def find_mentions(
 ) -> list[Mention]:
     """Return the mentions of entities in a text, in order; no two overlap.
 
+    A match covers whole tokens (`browl.tokenizer`), so an ID or name isn't found within a longer one that joins words:
+    `:0001250` isn't in `MP:0001250`, nor `part_of` in `proper_part_of`.
+
     An entity is mentioned by one of its own IDs, or by a name. Its IDs are its IRI, its CURIE, the end of its IRI
-    (`browl.precache.mentions.iri_id`) and its values of the ID properties. IDs and names match if their tokens do
-    (`browl.tokenizer`), so in any case, and with `_` for `:`; a name only if the guards allow it too (`_may_name`,
+    (`browl.precache.mentions.iri_id`) and its values of the ID properties. IDs and names match if their normalized
+    tokens do, so in any case, and with `_` for `:`; a name only if the guards allow it too (`_may_name`,
     `ANY_CASE_CHARS`, the language). A run of tokens that's an ID mentions only the entities whose own it is, not those
     that have it as a name, such as a former ID. If it's the ID of several, and exactly the IRI or CURIE of some, it
     mentions only those: `ex:Disease` isn't `ex:disease`.
@@ -190,26 +194,20 @@ def find_mentions(
     """
     lookup = _Lookup(connection, index, index.linked if properties is None else properties, language, types)
     text = _SURROGATE.sub("\ufffd", text)
-    tokens = tokenize(text)
+    tokens = normalized(tokenize(text))
     found: list[tuple[Match, Mention]] = []
     for match in index.trie.matches([token.text for token in tokens]):
-        if _is_whole(tokens, match) and (mention := lookup.mention(text, tokens[match.start : match.end], match.id)):
+        if not _signed(tokens, match) and (mention := lookup.mention(text, tokens[match.start : match.end], match.id)):
             found.append((match, mention))
     return [mention for _, mention in _without_overlaps(found, len(tokens))]
 
 
-def _is_whole(tokens: Sequence[Token], match: Match) -> bool:
-    """Return whether a match is whole: not cut from a character that has several tokens, nor from a sign after it.
-
-    A `-` or `+` directly after a name can change its meaning, as in "CD4-".
-    """
-    first, last = tokens[match.start], tokens[match.end - 1]
-    if match.start and tokens[match.start - 1].end > first.start:
-        return False
+def _signed(tokens: Sequence[Token], match: Match) -> bool:
+    """Return whether a `-` or `+` is directly after a match, which can change its meaning, as in "CD4-"."""
     if match.end == len(tokens):
-        return True
+        return False
     following = tokens[match.end]
-    return following.start > last.end or (following.start == last.end and following.text not in _SIGNS)
+    return following.start == tokens[match.end - 1].end and following.text in _SIGNS
 
 
 def _without_overlaps(found: Iterable[tuple[Match, Mention]], length: int) -> list[tuple[Match, Mention]]:
@@ -373,10 +371,9 @@ def _matched_by(written: str, entities: Iterable[Entity]) -> MentionMatchedBy:
 
 def _may_name(tokens: Sequence[str]) -> bool:
     """Return whether tokens may be a name: not without a letter, nor only function words."""
-    return any(char.isalpha() for token in tokens for char in token) and not FUNCTION_WORDS.issuperset(
-        token for token in tokens if token.isalnum()
-    )
+    name = " ".join(tokens)
+    return any(map(str.isalpha, name)) and not FUNCTION_WORDS.issuperset(_WORD.findall(name))
 
 
 def _letters_and_digits(tokens: Sequence[str]) -> int:
-    return sum(len(token) for token in tokens if token.isalnum())
+    return sum(char.isalnum() for token in tokens for char in token)

@@ -29,7 +29,8 @@ EXACT = f"{OBO_IN_OWL}hasExactSynonym"
 RELATED = f"{OBO_IN_OWL}hasRelatedSynonym"
 ALTERNATIVE = f"{OBO_IN_OWL}hasAlternativeId"
 ACRONYM = f"{EX}acronym"  # under the related synonyms
-PREFIXES = {"ex": EX, "HP": f"{OBO}HP_"}
+DEFAULT = "http://example.net/"
+PREFIXES = {"ex": EX, "HP": f"{OBO}HP_", "": f"{DEFAULT}default#"}
 CLASS, INDIVIDUAL = EntityType.CLASS, EntityType.NAMED_INDIVIDUAL
 RELATION = EntityType.OBJECT_PROPERTY
 RELATIONS = {f"{OBO}RO_0001019", *(f"{EX}relation{n}" for n in range(MAX_NAMES + 1))}
@@ -56,6 +57,9 @@ VALUES: Sequence[Value] = [
     (f"{EX}Aluminum", LABEL, "Al", None),
     (f"{EX}Number", LABEL, "1234", None),
     (f"{EX}With", LABEL, "with the", None),
+    (f"{EX}With", LABEL, "of_the", None),
+    (f"{EX}Joined", LABEL, "x_Y", None),
+    (f"{EX}Lotus", LABEL, "\u0915\u092e\u0932", "hi"),
     (f"{EX}Definition", f"{RDFS}comment", "prose words", None),
     (f"{OBO}HP_0001250", LABEL, "Seizure", "en"),
 ]
@@ -121,6 +125,11 @@ def found(text: str, mentions: Sequence[Mention]) -> list[tuple[str, list[str]]]
         ("1234 with the prose words", []),
         ("pH, PH, ph, a CT, Ct", [("pH", ["Short"]), ("CT", ["Tomography"])]),
         ("et al. AL Al", [("Al", ["Aluminum"])]),
+        ("of the of_the", []),
+        ("x_Y x:Y X_Y x_y", [("x_Y", ["Joined"]), ("x:Y", ["Joined"])]),
+        ("left_heart heart_lung lung:heart lung.heart", []),
+        ("The lung.Heart: _heart_", [("lung", ["Lung"]), ("Heart", ["Heart"]), ("heart", ["Heart"])]),
+        ("\u0915\u092e\u0932 \u0915\u092e\u0932\u093e", [("\u0915\u092e\u0932", ["Lotus"])]),
         ("http://example.com/heart", [("heart", ["Heart"])]),
         ("", []),
     ],
@@ -387,12 +396,35 @@ def test_longest_then_leftmost(data_dir: Path) -> None:
 
 
 def test_part_of_a_character(data_dir: Path) -> None:
-    """Check that a match doesn't start or end within a character that folds to several tokens."""
+    """Check that a match doesn't start or end within a character that folds to several."""
     settings = make_settings()
-    build(settings, [(f"{EX}Dose", LABEL, "dose 1", None), (f"{EX}Half", LABEL, "dose 1\u20442", None)])
+    build(settings, [(f"{EX}Dose", LABEL, "dose 1", None), (f"{EX}Half", LABEL, "dose ½", None)])
     with closing(connect(settings, 1)) as connection:
-        assert found("dose ½", find_mentions(connection, "dose ½", language="en")) == [("dose ½", ["Half"])]
+        assert found("dose ½", find_mentions(connection, "dose ½")) == [("dose ½", ["Half"])]
         assert find_mentions(connection, "dose ¼") == []
+
+
+def test_parts_of_identifiers(data_dir: Path) -> None:
+    """Check that an ID isn't found within a longer one: with an empty prefix, a CURIE is the end of others."""
+    settings = make_settings()
+    seizure, part_of = f"{DEFAULT}default#0001250", f"{EX}part_of"
+    values: list[Value] = [
+        (seizure, LABEL, "seizure", None),
+        (part_of, f"{OBO_IN_OWL}id", "part_of", None),
+        (f"{EX}Merged", ALTERNATIVE, "EC:1.1", None),
+        (f"{EX}Merged", ALTERNATIVE, "HP:0000123", None),
+    ]
+    build(settings, values)
+    with closing(connect(settings, 1)) as connection:
+        assert find_mentions(connection, "MP:0001250 MP::0001250 proper_part_of part_of_x EC:1.1.2 x:HP:0000123") == []
+        text = ":0001250 (:0001250), part_of. EC:1.1. HP_0000123"
+        assert [(*each, m.by) for m in find_mentions(connection, text) for each in found(text, [m])] == [
+            (":0001250", [seizure], MentionMatchedBy.CURIE),
+            (":0001250", [seizure], MentionMatchedBy.CURIE),
+            ("part_of", ["part_of"], MentionMatchedBy.ID),
+            ("EC:1.1", ["Merged"], MentionMatchedBy.NAME),
+            ("HP_0000123", ["Merged"], MentionMatchedBy.NAME),
+        ]
 
 
 def test_bounds(data_dir: Path) -> None:

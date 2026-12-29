@@ -34,7 +34,7 @@ from browl import derived
 from browl.enums import MentionMatchedBy
 from browl.mentions import ANY_CASE_CHARS, Mention, MentionIndex, find_mentions
 from browl.settings import Settings
-from browl.tokenizer import tokenize
+from browl.tokenizer import normalized, tokenize
 
 DATA = Path(__file__).resolve().parent / "data"
 SEED = 401
@@ -76,7 +76,7 @@ def timed(connection, index: MentionIndex) -> None:
         pages[entity] += times[-1]
         by.update(mention.by for mention in mentions)
         ambiguous += sum(len({entity.iri for entity in mention.entities}) > 1 for mention in mentions)
-        tokens += len(tokenize(text))
+        tokens += len(list(tokenize(text)))
         characters += len(text)
     print(f"{len(texts):,} prose values, {characters:,} characters, {tokens:,} tokens")
     print(f"all: {sum(times):.2f} s, {sum(times) / tokens * 1e6:.2f} µs a token")
@@ -219,7 +219,7 @@ def plurals(connection, index: MentionIndex, count: int) -> None:
     for _, _, text, language in prose(connection):
         mentions = find_mentions(connection, text, index, language=language)
         total += len(mentions)
-        for token in tokenize(text):
+        for token in normalized(tokenize(text)):
             if len(token.text) < 4 or not token.text.endswith("s") or token.text.endswith("ss"):
                 continue
             singular = f"{text[: token.end - 1]} "
@@ -249,6 +249,11 @@ def hostile(connection, index: MentionIndex) -> None:
         f"1 M characters of the name on most values, {name!r}": f"{name}, " * (10**6 // (len(name) + 2)),
         "1 M accented characters": "é" * 10**6,
         "1 M colons": ":" * 10**6,
+        "1 M periods and letters": "a." * (5 * 10**5),
+        "1 M periods and capitalized words": ".Ab" * 333_333,
+        "1 M combining marks after a letter, then a period": "a" + "\u0301" * 10**6 + ".b",
+        "1 M combining marks, alone": "\u0301" * 10**6,
+        "a letter, 1 M colons, then an accent": "a" + ":" * 10**6 + " é",
         "1 M slashes and letters": "a/" * (5 * 10**5),
         "1 M characters of the start of entities' IRIs": OBO * (10**6 // len(OBO)),
         "1 M characters of IRIs that differ from an entity's in case": joined(connection, "upper(iri)"),

@@ -47,16 +47,18 @@ have 1, and stay names.
 | | RadLex | HPO | Uberon | NCBITaxon |
 | --- | --- | --- | --- | --- |
 | Entities | 48,030 | 33,134 | 27,362 | 3,025,065 |
-| Rows of `mention_name` | 205,714 | 152,532 | 175,699 | 3,666,477 |
+| Rows of `mention_name` | 205,714 | 152,535 | 175,702 | 3,666,480 |
 | Rows of `mention_id` | 96,062 | 99,291 | 81,957 | 6,050,132 |
-| `fill_mentions` | 1.3 s | 1.2 s | 1.2 s | 56 s |
+| `fill_mentions` | 1.3 s | 1.1 s | 1.1 s | 53 s |
 | Trie | 1.06 MiB | 0.92 MiB | 0.85 MiB | 36.3 MiB |
 | `mention_name` | 3.1 MiB | 2.3 MiB | 2.6 MiB | 58.0 MiB |
 | `mention_id` | 1.8 MiB | 1.9 MiB | 1.6 MiB | 118.8 MiB |
-| Names left out, over 50 tokens | 0 | 23 | 13 | 4 |
+| Names left out, over 50 tokens | 0 | 20 | 10 | 1 |
 | Load the trie | 1.8 ms | 1.3 ms | 1.7 ms | 33 ms |
 
-- `fill_mentions` is the fastest of three runs, but for NCBITaxon's one. Without `mention_id`, when an ID's entity was
+- `fill_mentions` is the fastest of three runs, but for NCBITaxon's, the mean of two. Before a token could have several
+  words (below), it took the same (53 s on NCBITaxon). With the `regex` package's pattern for ASCII text too, it takes
+  96 s there. A cache of normalized tokens saved nothing. Without `mention_id`, when an ID's entity was
   looked up in `entity` by its spelling, it took 1.1, 0.9, 0.9 and 41 s.
 - No two entities have the same ID, in any case or with `_` for `:`, in any of the four.
 - No IRI is left out as too long. The IRIs take little room, as they share their starts, and as a CURIE or ID with `_`
@@ -69,38 +71,39 @@ have 1, and stay names.
 | | RadLex | HPO | Uberon |
 | --- | --- | --- | --- |
 | Prose values | 5,285 | 34,854 | 32,939 |
-| Tokens | 145,436 | 964,128 | 989,784 |
-| All of them | 1.6 s | 9.9 s | 10.6 s |
-| A token | 11.2 µs | 10.3 µs | 10.7 µs |
-| An entity's values, median | 0.27 ms | 0.27 ms | 0.31 ms |
-| p95 | 0.92 ms | 0.85 ms | 1.2 ms |
-| Largest | 9.2 ms | 18.7 ms | 14.3 ms |
-| Mentions by name | 24,531 | 128,315 | 127,767 |
-| By IRI, CURIE or ID | 1 | 393 | 2,697 |
-| Of more than one IRI | 1,167 | 6,334 | 4,883 |
+| Tokens | 143,937 | 957,388 | 974,380 |
+| All of them | 1.5 s | 9.4 s | 10.0 s |
+| A token | 10.7 µs | 9.8 µs | 10.3 µs |
+| An entity's values, median | 0.27 ms | 0.25 ms | 0.30 ms |
+| p95 | 0.86 ms | 0.79 ms | 1.2 ms |
+| Largest | 5.3 ms | 18.5 ms | 4.8 ms |
+| Mentions by name | 24,523 | 128,229 | 127,449 |
+| By IRI, CURIE or ID | 1 | 382 | 2,678 |
+| Of more than one IRI | 1,166 | 6,329 | 4,788 |
 
-The times are the lowest of three runs, and the largest varied most between them (up to 56 ms). That's well within N-3
-(p95 under 300 ms for a page), of which this is only the lookup, not the links' rendering. Without `mention_id`, all of
+The times are the lowest of three runs, and the largest varied most between them (up to 65 ms). That's well within N-3
+(p95 under 300 ms for a page), of which this is only the lookup, not the links' rendering. Run beside
+these, the tokenizer before a token could have several words took 1.5, 9.2 and 10.0 s. Without `mention_id`, all of
 the prose took 1.2, 8.7 and 9.4 s: looking each match up by its number and the entities' types costs a little more. IDs
 cost less: see below.
 
 **Hostile text** (`bench.py hostile`), a million characters each:
 
-- One token, one-letter tokens, punctuation, underscores, colons, slashes, `://` repeated, an IRI ending in a million
-  brackets, short IRIs, the start of entities' IRIs repeated, accents, and the name on the most values repeated: 2.4 s
-  at most.
+- One token, one-letter tokens, punctuation, underscores, colons, slashes, periods, `://` repeated, an IRI ending
+  in a million brackets, short IRIs, the start of entities' IRIs repeated, accents, combining marks, and the name on the
+  most values repeated: 1.9 s at most.
 - Different names, or entities' IRIs, their IRIs in another case, their CURIEs with `_`, or the ends of their IRIs, all
-  different: 1.1 to 4.6 s, for 22,000 to 48,000 mentions, each of which is looked up in SQLite. Without `mention_id`,
+  different: 0.8 to 3.8 s, for 22,000 to 48,000 mentions, each of which is looked up in SQLite. Without `mention_id`,
   2.3 to 5.3 s.
-- The peak was about 370 MB.
+- The peak was about 450 MB: a list of a million tokens takes most of it.
 
 ## By ID
 
 | | RadLex | HPO | Uberon |
 | --- | --- | --- | --- |
-| IRIs, CURIEs and IDs with a digit | 1 | 169 | 328 |
-| Other IDs with `_` or `:`, such as `part_of` | 0 | 56 | 413 |
-| Ordinary words | 0 | 168 | 1,956 |
+| IRIs, CURIEs and IDs with a digit | 1 | 163 | 322 |
+| Other IDs with `_` or `:`, such as `part_of` | 0 | 51 | 402 |
+| Ordinary words | 0 | 168 | 1,954 |
 
 IDs match in any case. That adds 61 mentions on Uberon, which were by name: "EDITOR_NOTE" (26), and words that start a
 sentence, such as "Contains" (20).
@@ -112,7 +115,31 @@ they count as IDs, which are always on.
 RadLex's prose has one ID, of another ontology's. With `ID_PROPERTIES` set to `RadLexID`, 24 more, such as
 "RID9802", are by ID; without, they're by name, as search reads that property by default.
 
+## Words joined into one token
+
+Words linked by `:` or `_`, or by a period between digits or, mostly, letters, are one token, so that nothing matches
+within them (DESIGN.md §3). Against one token for each word (commit `737b4068`):
+
+| | RadLex | HPO | Uberon |
+| --- | --- | --- | --- |
+| Mentions lost by `:` and `_` | 7 | 92 | 316 |
+| Lost by periods | 3 | 6 | 22 |
+| Gained, within a longer one lost | 2 | 1 | 1 |
+
+- **Rightly lost,** nearly all: parts of identifiers ("left" in `in_the_left_side_of`, `part_of` in
+  `proper_continuant_part_of`, "eye" in `MA:eye`), of titles with underscores (83 of Uberon's are "skeletal" in
+  "vertebrate_skeletal_anatomy"), and of web addresses.
+- **Wrongly lost,** by colons: 2 on RadLex (`MRI:confluent`), about 25 on HPO (ratios such as "lactate:pyruvate" and
+  "nucleus:cytoplasm", and 5 like `DC_CL:0000021`) and 5 on Uberon (the same IDs).
+- **By periods:** 1, 2 and 10, of which 7 lack a space after a sentence ("gyrus.the") and 3 are muscles, such as
+  "m.cucullaris".
+- Every entity's own IRI, CURIE and ID is still found, alone in a text, on all three.
+
 ## False links
+
+The samples and the examples here were judged before words were joined into one token, which stops a few of the false ones.
+The counts of texts, guards and plurals below are also from before; they changed by at most 3%, except where a few
+mentions are counted.
 
 100 mentions by name from each ontology's prose, drawn at random (`bench.py sample`, seed 401), were read with about 100
 characters of context by the agent (Claude) that wrote this, not by a domain expert, and each judged right, right but a
