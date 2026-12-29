@@ -79,8 +79,9 @@ class Settings(BaseSettings):
         name_properties: Annotation properties for display names and search, best first; CURIEs or IRIs (O-4).
         id_properties: Annotation properties, sub-properties included, whose values are an entity's own IDs, by which a
             text can mention it (`browl.mentions`), besides its IRI, CURIE and the end of its IRI; CURIEs or IRIs.
-        unlinked_name_properties: Annotation properties, sub-properties included, whose values aren't names a text's
-            mentions are linked by; CURIEs or IRIs.
+        low_confidence_name_properties: Annotation properties, sub-properties included, whose values often name
+            something else than their entity, so by default a text's mentions aren't found by them (`browl.mentions`);
+            CURIEs or IRIs.
         language_ranking: Language tags, best first, lowercased; `UNTAGGED` is appended when not listed (O-5).
         extra_prefixes: CURIE prefix → namespace, overriding the ontology's own and the built-in ones (O-11).
         page_cache_size: Rendered pages kept in memory; 0 turns the cache off (O-10).
@@ -131,7 +132,7 @@ class Settings(BaseSettings):
     reserved_prefix: str = DEFAULT_RESERVED_PREFIX
     name_properties: list[CurieOrIRI] = Field(default=["rdfs:label"], min_length=1)
     id_properties: list[CurieOrIRI] = ["oboInOwl:id"]
-    unlinked_name_properties: list[CurieOrIRI] = [
+    low_confidence_name_properties: list[CurieOrIRI] = [
         "oboInOwl:hasBroadSynonym",
         "oboInOwl:hasNarrowSynonym",
         "oboInOwl:hasRelatedSynonym",
@@ -258,7 +259,7 @@ class Settings(BaseSettings):
     @field_validator(
         "name_properties",
         "id_properties",
-        "unlinked_name_properties",
+        "low_confidence_name_properties",
         "materialize_properties",
         "language_ranking",
         "seed_admins",

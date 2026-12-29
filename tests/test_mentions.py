@@ -6,11 +6,12 @@ import sqlite3
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from browl.derived import PROPERTY_TYPES, DerivedReader, NotCurrentError
-from browl.enums import EntityType, MentionMatchedBy
+from browl.enums import EntityType, MentionMatchedBy, NameConfidence
 from browl.mentions import MAX_NAMES, Mention, MentionFinder, MentionIndex
 from browl.mentions import find_mentions as find_with_index
 from browl.precache.keys import build_keys
@@ -96,10 +97,13 @@ def find_mentions(
     language: str | None = None,
     settings: Mapping[str, object] = {},
     types: Collection[EntityType] = tuple(EntityType),
+    include_low_confidence: bool = False,
 ) -> list[Mention]:
     """Return the mentions in a text, reading the index with `make_settings(settings)`."""
     index = MentionIndex.read(connection, make_settings(settings))
-    return find_with_index(connection, text, index, properties, language, types)
+    return find_with_index(
+        connection, text, index, properties, language, types, include_low_confidence=include_low_confidence
+    )
 
 
 def found(text: str, mentions: Sequence[Mention]) -> list[tuple[str, list[str]]]:
@@ -122,10 +126,10 @@ def found(text: str, mentions: Sequence[Mention]) -> list[tuple[str, list[str]]]
         ("CD4 - or CD4 + heart", [("CD4", ["CD4"]), ("CD4", ["CD4"]), ("heart", ["Heart"])]),
         ("anti-CD4", [("CD4", ["CD4"])]),
         ("Crohn\u2019s disease", [("Crohn\u2019s disease", ["Crohn"])]),
-        ("1234 with the prose words", []),
+        ("1234 with the prose words", [("with the", ["With"])]),
         ("pH, PH, ph, a CT, Ct", [("pH", ["Short"]), ("CT", ["Tomography"])]),
         ("et al. AL Al", [("Al", ["Aluminum"])]),
-        ("of the of_the", []),
+        ("of the of_the", [("of_the", ["With"])]),
         ("x_Y x:Y X_Y x_y", [("x_Y", ["Joined"]), ("x:Y", ["Joined"])]),
         ("left_heart heart_lung lung:heart lung.heart", []),
         ("The lung.Heart: _heart_", [("lung", ["Lung"]), ("Heart", ["Heart"]), ("heart", ["Heart"])]),
@@ -174,7 +178,7 @@ def test_every_entity_and_name(built: sqlite3.Connection) -> None:
 def test_properties(built: sqlite3.Connection) -> None:
     """Check that a longer name through a property that doesn't count doesn't hide a shorter one that does.
 
-    By default, related synonyms don't count, nor do their sub-properties.
+    By default, related synonyms don't count, nor do their sub-properties, unless asked for by the option, or by name.
     """
     text = "the heart of the left lung heart"
     shorter = [("heart", ["Heart"]), ("left lung", ["LeftLung"]), ("heart", ["Heart"])]
@@ -184,10 +188,64 @@ def test_properties(built: sqlite3.Connection) -> None:
     assert {RELATED, ACRONYM} <= every.keys()
     longer = [("heart of the left lung", ["Failure"]), ("heart", ["Heart"])]
     assert found(text, find_mentions(built, text, every)) == longer
-    assert found(text, find_mentions(built, text, settings={"UNLINKED_NAME_PROPERTIES": []})) == longer
-    assert find_mentions(built, text, settings={"UNLINKED_NAME_PROPERTIES": [LABEL, RELATED]}) == []
+    assert found(text, find_mentions(built, text, include_low_confidence=True)) == longer
+    assert found(text, find_mentions(built, text, {LABEL}, include_low_confidence=True)) == shorter
+    assert found("lung heart", find_mentions(built, "lung heart", {ACRONYM})) == [("lung heart", ["Failure"])]
+    assert found(text, find_mentions(built, text, settings={"LOW_CONFIDENCE_NAME_PROPERTIES": []})) == longer
+    assert find_mentions(built, text, settings={"LOW_CONFIDENCE_NAME_PROPERTIES": [LABEL, RELATED]}) == []
     assert find_mentions(built, text, set()) == []
     assert find_mentions(built, "prose words", {f"{RDFS}comment"}) == []
+
+
+def test_confidence(data_dir: Path) -> None:
+    """Check that each name has its own property's confidence, and that the low ones left out don't fill the limit."""
+    settings = make_settings()
+    values: list[Value] = [
+        (f"{EX}Lung", LABEL, "lung", None),
+        (f"{EX}Lung", RELATED, "Lung", None),
+        (f"{EX}Lobe", ACRONYM, "LUNG", None),
+        *((f"{EX}{n}", RELATED, "lung", None) for n in range(MAX_NAMES)),
+    ]
+    build(settings, values)
+    exact, low = NameConfidence.EXACT, NameConfidence.LOW
+
+    def rated(**options: Any) -> tuple[set[tuple[str, NameConfidence]], bool]:
+        (mention,) = find_mentions(connection, "lung", **options)
+        return {(name.property, name.confidence) for name in mention.names}, mention.more
+
+    with closing(connect(settings, 1)) as connection:
+        assert rated() == ({(LABEL, exact)}, False)
+        assert rated(properties={LABEL, ACRONYM}) == ({(LABEL, exact), (ACRONYM, low)}, False)
+        assert rated(properties={RELATED}) == ({(RELATED, low)}, True)
+        assert rated(include_low_confidence=True)[1]
+        chosen = {"LOW_CONFIDENCE_NAME_PROPERTIES": [LABEL]}
+        assert rated(properties={LABEL, ACRONYM}, settings=chosen) == ({(LABEL, low), (ACRONYM, exact)}, False)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("US, us, Us", [("US", False)]),
+        ("CT with contrast", [("with", True)]),
+        ("With contrast; WITH", []),
+        ("It can. Can it? CAN", [("CAN", False)]),
+        ("In an in vitro IN", [("In", True)]),
+        ("may be, May be, may  be", [("may be", True), ("may  be", True)]),
+        ("AS WELL as", []),
+        ("A a", [("A", True)]),
+        ("and/or And/Or", [("and/or", True)]),
+        ("Loss Of The Lung, loss of the lung", [("Loss Of The Lung", False), ("loss of the lung", False)]),
+    ],
+)
+def test_stop_words(data_dir: Path, text: str, expected: list[tuple[str, bool]]) -> None:
+    """Check that a name of only stop words matches only as it's written, and is tagged unless it's in capitals."""
+    settings = make_settings()
+    names = ["US", "with", "CAN", "In", "may be", "A", "and/or", "loss of the lung"]
+    build(settings, [(f"{EX}{n}", LABEL, name, None) for n, name in enumerate(names)])
+    with closing(connect(settings, 1)) as connection:
+        mentions = find_mentions(connection, text)
+    assert [(text[m.start : m.end], name.stop_word) for m in mentions for name in m.names] == expected
+    assert {name.confidence for m in mentions for name in m.names} <= {NameConfidence.EXACT}
 
 
 def test_languages(built: sqlite3.Connection) -> None:
@@ -381,6 +439,20 @@ def test_shared_id_work(data_dir: Path) -> None:
     assert steps[1] < steps[0] * 1.1
 
 
+def test_shared_stop_word_work(data_dir: Path) -> None:
+    """Check that the values of a name whose case matters are read once, in however many cases a text has it."""
+    settings = make_settings()
+    build(settings, [(f"{EX}{n}", LABEL, "with the", None) for n in range(20 * MAX_NAMES)])
+    cases = list(map("".join, itertools.product("wW", "iI", "tT", "hH", " ", "tT", "hH", "eE")))
+    with closing(connect(settings, 1)) as connection:
+        index = MentionIndex.read(connection, settings)
+        none, once = find_counting_steps(connection, "With the", index)
+        mentions, often = find_counting_steps(connection, ", ".join(cases), index)
+    assert none == []
+    assert [(m.start, len(m.names), m.more) for m in mentions] == [(0, MAX_NAMES, True)]
+    assert often < once * 1.5
+
+
 def test_longest_then_leftmost(data_dir: Path) -> None:
     """Check the choice among overlapping matches: the longest, then the leftmost, and any shorter one that fits."""
     settings = make_settings()
@@ -497,5 +569,8 @@ async def test_finder(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         assert len(reads) == 2
         with pytest.raises(NotCurrentError):
             await finder.find(3, "heart")
+        assert await finder.find(1, "lung heart", {RELATED}) == []
+        (longer,) = await finder.find(1, "lung heart", include_low_confidence=True)
+        assert [name.confidence for name in longer.names] == [NameConfidence.LOW]
     finally:
         reader.close()

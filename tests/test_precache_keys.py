@@ -330,7 +330,7 @@ def test_build_keys_independent_of_process(data_dir: Path, tmp_path: Path) -> No
         ({"EXTRA_PREFIXES": {"ex": EX}}, {"meta", "names", "annotation_values", "mentions"}),
         ({"ID_PROPERTIES": []}, {"mentions"}),
         ({"OIDC_CLIENT_SECRET": "rotated", "FUSEKI_URL": "http://other:3030"}, set()),
-        ({"UNLINKED_NAME_PROPERTIES": []}, set()),  # it's applied at lookup
+        ({"LOW_CONFIDENCE_NAME_PROPERTIES": []}, set()),  # it's applied at lookup
     ],
     ids=[
         "base url",
@@ -340,7 +340,7 @@ def test_build_keys_independent_of_process(data_dir: Path, tmp_path: Path) -> No
         "extra prefixes",
         "ID properties",
         "undeclared",
-        "unlinked",
+        "low confidence",
     ],
 )
 def test_keys_follow_settings(settings: Settings, overrides: dict[str, object], changed: set[str]) -> None:

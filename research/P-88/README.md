@@ -5,6 +5,9 @@ build and keep, how long matching takes, and how often a match by name is false,
 are in [DESIGN.md §3](../../docs/DESIGN.md#later) (Entity mentions in prose); this records how they were measured.
 Measured 2026-12-29.
 
+Names of only stop words, such as RadLex's "with", matched only from later on ([below](#names-of-only-stop-words)). The
+other sections' counts, samples and times are from before that, but for the guards' row on stop words.
+
 ## Setup
 
 - Apple M3 Pro (12 cores, 36 GB RAM), Python 3.12.8, marisa-trie 1.4.2, on the Mac, with other work running, so times
@@ -205,6 +208,29 @@ to 4 mentions each (`bench.py short`):
 
 So roughly four in five are right on RadLex and HPO, thanks to "CT", "MR" and "pH", and about half on Uberon.
 
+### Names of only stop words
+
+At first, a name made only of words from a short list (`STOP_WORDS`) never matched, so RadLex's "US" (ultrasound) wasn't
+found. Now it matches in the same case, and is tagged as a stop word unless it's in capitals (DESIGN.md §3). Against
+commit `3ab92007`:
+
+| | RadLex | HPO | Uberon |
+| --- | --- | --- | --- |
+| Mentions before | 24,524 | 128,611 | 130,127 |
+| Gained | 1,934 | 32 | 2 |
+| Of these, tagged | 1,865 | 25 | 1 |
+| Lost, or with other names | 0 | 0 | 0 |
+| All the prose, before | 2.08 s | 13.2 s | 13.2 s |
+| After | 2.09 s | 13.0 s | 13.6 s |
+
+- **Gained on RadLex:** "with" (1,098), "all" (200), "may be" (194), "In" (77, indium), "after" and "no" (74 each), "US"
+  (68), "both" and "without" (55 each), "As" (13, arsenic), "before" (13), "At" and "Am" (5 each), "He", "Be" and "CAN"
+  (1 each). Of the 102 that are elements' symbols, 85 are words that start a sentence. One more "US" is in
+  "US:Macrocalcifcations", which is one token.
+- **On HPO:** "All" (25, the root's label) and "IF" (7). **On Uberon:** "am" and "ALL".
+- These counts include mentions of the prose's own entity. The times are the lowest of six runs, with other work
+  running, so they compare only with each other.
+
 ### What the guards stop
 
 Mentions found only without each guard:
@@ -212,7 +238,7 @@ Mentions found only without each guard:
 | Guard | RadLex | HPO | Uberon | Commonest |
 | --- | --- | --- | --- | --- |
 | Under 3 letters and digits, in another case | 750 | 10 | 615 | "bi" (of "BI-RADS"), "al" (of "et al."), "s" (of "'s"), "li" (of "LI-RADS"), "cm" |
-| Only function words | 2,109 | 534 | 691 | "with", "may be", "can" (RadLex's own terms); "all" (the leukemia ALL) |
+| Only stop words, in another case | 180 | 501 | 689 | "can" (RadLex's "CAN"); "all" (HPO's root, "All"; the leukemia ALL) |
 | Directly before `-` or `+` | 14 | 205 | 38 | "CD4", "CD27", "Ca2" |
 | Another language | 0 | 0 | 0 | |
 

@@ -215,6 +215,18 @@ class MentionMatchedBy(StrEnum):
     IRI = "iri"
 
 
+class NameConfidence(StrEnum):
+    """How far a name that a text has can be taken to mean the entity it's on (§3, Entity mentions in prose).
+
+    Attributes:
+        EXACT: Its property gives names of the entity itself.
+        LOW: Its property is one of `LOW_CONFIDENCE_NAME_PROPERTIES`, or under one: it often names something else.
+    """
+
+    EXACT = "exact"
+    LOW = "low"
+
+
 class FileSyntax(StrEnum):
     """What `sniff_syntax` can find a file to be; the first three are the syntaxes accepted (A-2)."""
 

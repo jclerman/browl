@@ -6,12 +6,12 @@ so that changing them needs no rebuild.
 
 import re
 import sqlite3
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections import defaultdict
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from itertools import islice
 
 from browl.derived import DerivedReader, Entity, PerGeneration, entities_where
-from browl.enums import EntityType, MentionMatchedBy
+from browl.enums import EntityType, MentionMatchedBy, NameConfidence
 from browl.names import properties_by_iri
 from browl.precache.mentions import default_properties, placeholders, with_sub_properties
 from browl.rdf import IRI
@@ -23,7 +23,7 @@ ANY_CASE_CHARS = 3
 """The fewest letters and digits of a name that matches in any case. A shorter one matches only as it's written, but for
 accents and such (`browl.tokenizer.cased_words`): "CT" does, but the "al" of "et al." isn't aluminum, "Al"."""
 
-FUNCTION_WORDS = frozenset(
+STOP_WORDS = frozenset(
     words(
         """
         a about above after against all also am among an and any are as at be because been before being below between
@@ -35,7 +35,8 @@ FUNCTION_WORDS = frozenset(
         """
     )
 )
-"""English words that say how others relate. A name made only of them doesn't match."""
+"""English words that say how others relate. A name made only of them matches only as it's written too, however long:
+"US", for ultrasound, isn't "us"."""
 
 MAX_NAMES = 100
 """The most names a mention gives, or entities by ID (`Mention.more`), as any number of entities can share either."""
@@ -44,6 +45,7 @@ _SURROGATE = re.compile("[\ud800-\udfff]")  # alone, as a string's pairs are one
 _SIGNS = frozenset("+-")
 _WORD = re.compile(r"[^\W_]+")  # of a name's tokens, as several can be one token: "of:the"
 
+type _Case = tuple[str, ...] | None  # a name's words, case kept, if it matches only as it's written; else None
 type _Names = tuple[tuple[Entity, ...], tuple[MatchedName, ...], bool]  # as `Mention` has them
 
 
@@ -56,12 +58,17 @@ class MatchedName:
         value: It, as the ontology has it.
         property: The IRI of the property it's asserted with.
         language: Its language tag, lowercased; None if it has none.
+        confidence: Its property's: `LOW` for those of `LOW_CONFIDENCE_NAME_PROPERTIES` and their sub-properties.
+        stop_word: Whether it's made only of `STOP_WORDS`, and isn't all in capitals with at least 2 letters: "with"
+            and "In" (indium), but not "US". The text may then well not mean the entity. It doesn't lower `confidence`.
     """
 
     entity: int
     value: str
     property: IRI
     language: str | None
+    confidence: NameConfidence
+    stop_word: bool
 
 
 @dataclass(frozen=True)
@@ -73,7 +80,8 @@ class Mention:
         end: Where it ends.
         by: How it matched.
         entities: The entities it names, by IRI, then type: a punned IRI has one for each of its types.
-        names: The names that matched, in the entities' order; none unless `by` is `NAME`.
+        names: The names that matched, in the entities' order; none unless `by` is `NAME`. A mention by ID has none:
+            it's always certain.
         more: Whether more than `MAX_NAMES` names matched, or entities by ID, so it doesn't give them all.
     """
 
@@ -92,28 +100,26 @@ class MentionIndex:
     Attributes:
         trie: The names and identifiers (`mention_trie`).
         properties: The properties whose values are names in it, by IRI, with their ids.
-        linked: The IRIs of those whose names count by default: those a search reads by default, but for
-            `UNLINKED_NAME_PROPERTIES` and their sub-properties.
+        low_confidence: The IRIs of those that are in `LOW_CONFIDENCE_NAME_PROPERTIES`, or sub-properties of one.
     """
 
     trie: TokenTrie
     properties: Mapping[str, int]
-    linked: frozenset[str]
+    low_confidence: frozenset[str]
 
     @classmethod
     def read(cls, connection: sqlite3.Connection, settings: Settings) -> "MentionIndex":
         """Read it from the database, which must have been built with the same `EXTRA_PREFIXES`."""
         (data,) = connection.execute("SELECT trie FROM mention_trie").fetchone()
         names = default_properties(connection)
-        unlinked = properties_by_iri(settings.unlinked_name_properties, settings)
-        linked = names - with_sub_properties(connection, unlinked)
+        low = with_sub_properties(connection, properties_by_iri(settings.low_confidence_name_properties, settings))
         properties = {
             iri: id_ for iri, id_ in connection.execute("SELECT iri, id FROM search_property") if id_ in names
         }
         return cls(
             TokenTrie.from_bytes(data),
             properties,
-            frozenset(iri for iri, id_ in properties.items() if id_ in linked),
+            frozenset(iri for iri, id_ in properties.items() if id_ in low),
         )
 
 
@@ -137,6 +143,8 @@ class MentionFinder:
         properties: Collection[str] | None = None,
         language: str | None = None,
         types: Collection[EntityType] = tuple(EntityType),
+        *,
+        include_low_confidence: bool = False,
     ) -> list[Mention]:
         """Return the mentions in a text of a generation's entities (`find_mentions`).
 
@@ -146,7 +154,13 @@ class MentionFinder:
         return await self.reader.read(
             generation,
             lambda connection: find_mentions(
-                connection, text, self._index.get(generation, connection), properties, language, types
+                connection,
+                text,
+                self._index.get(generation, connection),
+                properties,
+                language,
+                types,
+                include_low_confidence=include_low_confidence,
             ),
         )
 
@@ -158,6 +172,8 @@ def find_mentions(
     properties: Collection[str] | None = None,
     language: str | None = None,
     types: Collection[EntityType] = tuple(EntityType),
+    *,
+    include_low_confidence: bool = False,
 ) -> list[Mention]:
     """Return the mentions of entities in a text, in order; no two overlap.
 
@@ -166,10 +182,10 @@ def find_mentions(
 
     An entity is mentioned by one of its own IDs, or by a name. Its IDs are its IRI, its CURIE, the end of its IRI
     (`browl.precache.mentions.iri_id`) and its values of the ID properties. IDs and names match if their normalized
-    tokens do, so in any case, and with `_` for `:`; a name only if the guards allow it too (`_may_name`,
-    `ANY_CASE_CHARS`, the language). A run of tokens that's an ID mentions only the entities whose own it is, not those
-    that have it as a name, such as a former ID. If it's the ID of several, and exactly the IRI or CURIE of some, it
-    mentions only those: `ex:Disease` isn't `ex:disease`.
+    tokens do, so in any case, and with `_` for `:`; a name only if the guards allow it too (a letter in it,
+    `ANY_CASE_CHARS`, `STOP_WORDS`, the language). A run of tokens that's an ID mentions only the entities whose own it
+    is, not those that have it as a name, such as a former ID. If it's the ID of several, and exactly the IRI or CURIE
+    of some, it mentions only those: `ex:Disease` isn't `ex:disease`.
 
     Of overlapping matches, the longest is taken, in tokens, then the leftmost, once those that name nothing that counts
     are dropped. So to leave out an entity, such as the page's own, drop it from the result: a mention within one of its
@@ -179,27 +195,29 @@ def find_mentions(
     The time it takes grows with the text's length, not its square: a token starts at most
     `browl.precache.mentions.MAX_NAME_TOKENS` matches, each found within `browl.trie.MAX_KEY_CHARS` characters and
     giving at most `MAX_NAMES` names or entities. To find names, it may read past all of a name's values in other
-    languages or, if it's short, cases, but only once per text, or per case it's written in. The caller limits the
-    text's length.
+    languages, or cases if case matters, but only once per text, in however many cases the text has the name. The caller
+    limits the text's length.
 
     Args:
         connection: The derived database.
         text: The text. A lone surrogate, which no name has, matches nothing.
         index: What every lookup of the database reads alike.
-        properties: The IRIs of the properties whose names count, without their sub-properties unless listed too; None
-            for `MentionIndex.linked`. Only those in `MentionIndex.properties` have names to find.
+        properties: The IRIs of the properties whose names count, whatever their confidence, without their
+            sub-properties unless listed too. Only those in `MentionIndex.properties` have names to find. None for all
+            of these, but for the low-confidence ones, unless `include_low_confidence`.
         language: The text's language tag, if known: names tagged with another language don't count.
         types: The types of entity to find; the others are as if the ontology didn't have them. So a caller can leave
             out relations, such as "contains", with all but `browl.derived.PROPERTY_TYPES`.
+        include_low_confidence: Whether low-confidence names count too, if `properties` is None; it changes nothing
+            otherwise. Names that don't count are as if the ontology didn't have them: they can't hide others.
     """
-    lookup = _Lookup(connection, index, index.linked if properties is None else properties, language, types)
+    if properties is None:
+        properties = index.properties.keys() - (frozenset() if include_low_confidence else index.low_confidence)
+    lookup = _Lookup(connection, index, properties, language, types)
     text = _SURROGATE.sub("\ufffd", text)
     tokens = normalized(tokenize(text))
-    found: list[tuple[Match, Mention]] = []
-    for match in index.trie.matches([token.text for token in tokens]):
-        if not _signed(tokens, match) and (mention := lookup.mention(text, tokens[match.start : match.end], match.id)):
-            found.append((match, mention))
-    return [mention for _, mention in _without_overlaps(found, len(tokens))]
+    matches = (match for match in index.trie.matches([token.text for token in tokens]) if not _signed(tokens, match))
+    return [mention for _, mention in _without_overlaps(lookup.mentions(text, tokens, matches), len(tokens))]
 
 
 def _signed(tokens: Sequence[Token], match: Match) -> bool:
@@ -235,36 +253,48 @@ class _Lookup:
     ) -> None:
         self._connection = connection
         self._index = index
-        self._properties = {id_ for iri in properties if (id_ := index.properties.get(iri))}
-        self._iris = {id_: IRI.trusted(iri) for iri, id_ in index.properties.items()}
+        self._properties = {
+            index.properties[iri]: (
+                IRI.trusted(iri),
+                NameConfidence.LOW if iri in index.low_confidence else NameConfidence.EXACT,
+            )
+            for iri in index.properties.keys() & set(properties)
+        }
         self._language = None if language is None else f"{language.partition('-')[0].lower()}-"
         self._types = tuple(types)
         self._identified: dict[int, tuple[Sequence[Entity], bool]] = {}
         self._exact: dict[str, Sequence[Entity]] = {}
-        self._named: dict[tuple[int, tuple[str, ...] | None], _Names | None] = {}
 
-    def mention(self, text: str, tokens: Sequence[Token], name: int) -> Mention | None:
-        """Return the mention that a match is; None if it names nothing that counts.
+    def mentions(self, text: str, tokens: Sequence[Token], matches: Iterable[Match]) -> list[tuple[Match, Mention]]:
+        """Return the matches that name something that counts, each with the mention it is, in no particular order.
 
         Args:
             text: The whole text.
-            tokens: The match's tokens.
-            name: Its number in the trie.
+            tokens: Its tokens.
+            matches: The matches, which can overlap.
         """
-        start, end = tokens[0].start, tokens[-1].end
-        written = text[start:end]
-        entities, more = self._by_id(written, name)
-        if entities:
-            return Mention(start, end, _matched_by(written, entities), tuple(entities), more=more)
-        folded = [token.text for token in tokens]
-        if not _may_name(folded):
-            return None
-        cased = tuple(cased_words(written)) if _letters_and_digits(folded) < ANY_CASE_CHARS else None
-        if (name, cased) not in self._named:
-            self._named[name, cased] = self._by_name(name, cased)
-        if (named := self._named[name, cased]) is None:
-            return None
-        return Mention(start, end, MentionMatchedBy.NAME, *named)
+        found = []
+        names: list[tuple[Match, int, int, _Case]] = []
+        cases: defaultdict[int, set[_Case]] = defaultdict(set)
+        for match in matches:
+            matched = tokens[match.start : match.end]
+            start, end = matched[0].start, matched[-1].end
+            written = text[start:end]
+            entities, more = self._by_id(written, match.id)
+            if entities:
+                found.append((match, Mention(start, end, _matched_by(written, entities), tuple(entities), more=more)))
+                continue
+            name = " ".join(token.text for token in matched)
+            if any(map(str.isalpha, name)):
+                case = tuple(cased_words(written)) if _case_matters(name) else None
+                cases[match.id].add(case)
+                names.append((match, start, end, case))
+        # Only now that every case of a name in the text is known, so that its values are read once.
+        named = {name: self._by_name(name, written_in) for name, written_in in cases.items()}
+        for match, start, end, case in names:
+            if case in named[match.id]:
+                found.append((match, Mention(start, end, MentionMatchedBy.NAME, *named[match.id][case])))
+        return found
 
     def _by_id(self, written: str, name: int) -> tuple[Sequence[Entity], bool]:
         """Return the entities whose own ID a text is, at most `MAX_NAMES`, and if there are more.
@@ -301,59 +331,57 @@ class _Lookup:
         ids = [id_ for (id_,) in rows]
         return self._entities(ids[:MAX_NAMES]), len(ids) > MAX_NAMES
 
-    def _by_name(self, name: int, cased: tuple[str, ...] | None) -> _Names | None:
-        """Return what a name in the trie names; None if nothing that counts.
+    def _by_name(self, name: int, cases: Collection[_Case]) -> dict[_Case, _Names]:
+        """Return what a name in the trie names in each of the cases a text has it in, if anything that counts.
 
         Args:
             name: Its number.
-            cased: The words, case kept, that a value must have to count; None if any case counts.
+            cases: The cases: only None if any counts, else none of them None.
         """
-        names, more = self._values(
-            name,
-            self._properties,
-            lambda value: cased is None or tuple(cased_words(value)) == cased,
-            "v.language IS NULL OR ?1 IS NULL OR substr(v.language || '-', 1, length(?1)) = ?1",
-        )
-        if not names:
-            return None
-        entities = self._entities({matched.entity for matched in names})
-        order = {entity.id: place for place, entity in enumerate(entities)}
-        names.sort(key=lambda matched: (order[matched.entity], matched.property, matched.value, matched.language or ""))
-        return tuple(entities), tuple(names), more
+        named = {}
+        for case, names in self._values(name, cases).items():
+            entities = self._entities({matched.entity for matched in names[:MAX_NAMES]})
+            order = {entity.id: place for place, entity in enumerate(entities)}
+            ordered = sorted(
+                names[:MAX_NAMES],
+                key=lambda matched: (order[matched.entity], matched.property, matched.value, matched.language or ""),
+            )
+            named[case] = tuple(entities), tuple(ordered), len(names) > MAX_NAMES
+        return named
 
-    def _values(
-        self, name: int, properties: Collection[int], counts: Callable[[str], bool], condition: str = "TRUE"
-    ) -> tuple[list[MatchedName], bool]:
-        """Return the first `MAX_NAMES` values that a name in the trie came from and that count, and if there are more.
+    def _values(self, name: int, cases: Collection[_Case]) -> dict[_Case, list[MatchedName]]:
+        """Return a name's values that count, by case, at most one more than `MAX_NAMES` for each.
 
-        Only those on entities of the types to find count.
-
-        The rows are read only until there are enough, so values that don't count can't crowd out those that do.
-
-        Args:
-            name: The name's number.
-            properties: The ids of the properties whose values count.
-            counts: Tells whether a value counts.
-            condition: An SQL condition on the values' rows, `v`; `?1` is the text's language (`_language`).
+        The rows are read once, and only until each case has enough, so values that don't count can't crowd out those
+        that do. The arguments are `_by_name`'s.
         """
-        if not properties:
-            return [], False
+        if not self._properties:
+            return {}
         rows = self._connection.execute(
             "SELECT v.entity, v.value, v.property, v.language FROM mention_name AS n"
             " JOIN annotation_value AS v ON v.rowid = n.value"
             " JOIN entity AS e ON e.id = v.entity"
-            f" WHERE n.name = ?2 AND n.property IN ({placeholders(properties)})"
-            f" AND e.type IN ({placeholders(self._types)}) AND ({condition})",
-            (self._language, name, *properties, *self._types),
+            f" WHERE n.name = ?2 AND n.property IN ({placeholders(self._properties)})"
+            f" AND e.type IN ({placeholders(self._types)})"
+            " AND (v.language IS NULL OR ?1 IS NULL OR substr(v.language || '-', 1, length(?1)) = ?1)",
+            (self._language, name, *self._properties, *self._types),
         )
-        counted = (
-            MatchedName(entity, value, self._iris[property_], language)
-            for entity, value, property_, language in rows
-            if counts(value)
-        )
-        values = list(islice(counted, MAX_NAMES + 1))
+        any_case = None in cases
+        stop_words = {case for case in cases if case is not None and _is_stop_word(case)}
+        wanted = set(cases)
+        values: defaultdict[_Case, list[MatchedName]] = defaultdict(list)
+        for entity, value, property_, language in rows:
+            case = None if any_case else tuple(cased_words(value))
+            if case not in wanted:
+                continue
+            iri, confidence = self._properties[property_]
+            values[case].append(MatchedName(entity, value, iri, language, confidence, case in stop_words))
+            if len(values[case]) > MAX_NAMES:
+                wanted.remove(case)
+                if not wanted:
+                    break
         rows.close()
-        return values[:MAX_NAMES], len(values) > MAX_NAMES
+        return values
 
     def _entities(self, ids: Collection[int]) -> list[Entity]:
         """Return the entities with these ids, by IRI, then type."""
@@ -369,11 +397,16 @@ def _matched_by(written: str, entities: Iterable[Entity]) -> MentionMatchedBy:
     return MentionMatchedBy.ID
 
 
-def _may_name(tokens: Sequence[str]) -> bool:
-    """Return whether tokens may be a name: not without a letter, nor only function words."""
-    name = " ".join(tokens)
-    return any(map(str.isalpha, name)) and not FUNCTION_WORDS.issuperset(_WORD.findall(name))
+def _case_matters(name: str) -> bool:
+    """Return whether a name, normalized, matches only as it's written: if it's short, or only stop words."""
+    return sum(map(str.isalnum, name)) < ANY_CASE_CHARS or _only_stop_words(name)
 
 
-def _letters_and_digits(tokens: Sequence[str]) -> int:
-    return sum(char.isalnum() for token in tokens for char in token)
+def _only_stop_words(name: str) -> bool:
+    return STOP_WORDS.issuperset(_WORD.findall(name))
+
+
+def _is_stop_word(case: Sequence[str]) -> bool:
+    """Return whether a name, given its words with their case, is to be tagged so (`MatchedName.stop_word`)."""
+    name = " ".join(case)
+    return _only_stop_words(name.casefold()) and not (name.isupper() and sum(map(str.isalpha, name)) > 1)

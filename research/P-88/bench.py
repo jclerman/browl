@@ -180,7 +180,7 @@ def guards(connection, index: MentionIndex, count: int) -> None:
         }
 
     base = all_mentions()
-    everything = {"ANY_CASE_CHARS": 0, "FUNCTION_WORDS": frozenset(), "_SIGNS": frozenset()}
+    everything = {"ANY_CASE_CHARS": 0, "STOP_WORDS": frozenset(), "_SIGNS": frozenset()}
     for name, off in everything.items():
         kept = getattr(browl.mentions, name)
         setattr(browl.mentions, name, off)
