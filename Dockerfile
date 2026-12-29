@@ -2,7 +2,7 @@
 
 # The base image of every stage below, pinned by digest too, so a release's base is reproducible. Dependabot updates
 # both (.github/dependabot.yml); it reads only a literal FROM, so not an ARG.
-FROM python:3.12.16-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS base
+FROM python:3.12.16-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS base
 
 # Pinned downloads, checked against checksums recorded here when the pins were chosen. Jena's SHA-512 is the one Apache
 # publishes beside the release (archive.apache.org/dist/jena/binaries), checked then against the tarball and its

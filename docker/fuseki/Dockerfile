@@ -1,7 +1,7 @@
 # Fuseki for browl: the admin protocol on, the web UI off (DESIGN.md §2.4).
 
 # The base image of both stages below, pinned by digest too, as the app's (../../Dockerfile).
-FROM debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS base
+FROM debian:trixie-20261218-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS base
 
 FROM base AS downloads
 # Jena's release, as the app's (../../Dockerfile, which says where the SHA-512 comes from).
