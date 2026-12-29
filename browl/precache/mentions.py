@@ -26,10 +26,15 @@ MAX_NAME_TOKENS = 50
 left out."""
 
 KEY_BUDGET_BYTES = 750_000_000
-"""The most bytes the trie's keys may have in all, in UTF-8.
+"""The most the trie's keys may cost in all: their bytes, in UTF-8, and `KEY_OVERHEAD_BYTES` more for each.
 
-NCBITaxon's have 304 million. The trie is at most about as large as its keys, however random, so it stays under SQLite's
-limit for a value, a billion bytes. Building it takes several times the keys' size in memory (DESIGN.md §2.14)."""
+It bounds the memory that building the trie takes, to about 8 times the cost, so 6 GB at most. It also keeps the trie
+under SQLite's limit for a value, a billion bytes, because a trie is at most 1.1 times the size of its keys, however
+random. NCBITaxon's keys cost 421 million (research/P-88)."""
+
+KEY_OVERHEAD_BYTES = 12
+"""What a key costs beside its bytes, because the build takes memory for each key, however short: about 100 bytes, and
+at most 8 for each byte of the key. With 12, random keys of 5 to 1,000 bytes all take about 6 to 8 times their cost."""
 
 TRIE_TIMEOUT_S = 600.0
 """How long building the trie may take: NCBITaxon's takes about 6 s."""
@@ -133,11 +138,13 @@ def _stage_keys(id_properties: Collection[str], connection: sqlite3.Connection) 
         "INSERT INTO name_key VALUES (?, ?, ?)",
         ((key, property_, value) for property_, value, text in values if (key := _key(text))),
     )
-    (size,) = connection.execute(f"SELECT coalesce(sum(length(CAST(key AS BLOB))), 0) FROM ({_STAGED})").fetchone()
-    if size > KEY_BUDGET_BYTES:
+    count, size = connection.execute(
+        f"SELECT count(*), coalesce(sum(length(CAST(key AS BLOB))), 0) FROM ({_STAGED})"
+    ).fetchone()
+    if (cost := size + KEY_OVERHEAD_BYTES * count) > KEY_BUDGET_BYTES:
         raise StageError(
-            f"the names and IDs to find in texts are too long in all: {size:,} bytes, over the limit of"
-            f" {KEY_BUDGET_BYTES:,}"
+            f"the names and IDs to find in texts are too many or too long: {count:,}, of {size:,} bytes in all, cost"
+            f" {cost:,} bytes, with {KEY_OVERHEAD_BYTES} more for each, over the limit of {KEY_BUDGET_BYTES:,}"
         )
 
 

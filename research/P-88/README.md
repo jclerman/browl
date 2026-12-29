@@ -87,9 +87,31 @@ sleeps 2 ms at a time:
   and loading and storing the trie stall nothing for longer than 0.03 s.
 - **The keys** have 304 MB on NCBITaxon (9,716,612, of which 5,629 repeat) and 6 MB on HPO. Leaving out the repeats
   would take 6 s more on NCBITaxon, so they stay.
-- **Random keys** make a trie as large as they are, and no larger: 191 MiB of keys of 20, 200 or 1,000 characters give 187
-  to 192 MiB. Building it takes 1.2 to 2.0 GB of memory and 9 to 24 s, more for short keys: 86 MiB of keys of 9 characters
-  take 1.4 GB. A trie of 192 MiB loads in 0.07 s.
+- A trie of 192 MiB loads in 0.07 s.
+
+### Memory to build it
+
+The builder's peak memory (`python -m browl.trie_builder`), for distinct random keys, each with its trailing space. The
+cost is the keys' bytes and 12 for each key, which `KEY_BUDGET_BYTES` limits:
+
+| Bytes a key | Keys | Trie, by the keys' bytes | Peak, a key | By the keys' bytes | By their cost |
+| --- | --- | --- | --- | --- | --- |
+| 5 | 1, 2, 4 and 8 M | 0.3–0.5 | 97–105 B | 19–21 | 5.7–6.2 |
+| 7 | 1, 2, 3, 4 and 8 M | 0.5 | 129–151 B | 18–22 | 6.8–7.9 |
+| 9 | 2, 4 and 8 M | 0.6–0.7 | 137–160 B | 15–18 | 6.5–7.6 |
+| 13 | 2 and 4 M | 0.8 | 183–188 B | 14 | 7.3–7.5 |
+| 21 | 1, 2, 3, 4 and 8 M | 1.1 | 181–233 B | 9–11 | 5.5–7.1 |
+| 51 | 1, 2 and 4 M | 1.0 | 457–481 B | 9 | 7.3–7.6 |
+| 201 | 0.5 and 1 M | 1.0 | 1.5 KB | 7–8 | 6.9–7.2 |
+| 1,000 | 0.2 M | 1.0 | 5.8 KB | 6 | 5.7 |
+
+- **The worst case** is so about 8 times the cost, 6 GB at the limit of 750 MB: 39 million keys of 7 bytes, 12 million
+  of 51, or 0.74 million of 1,000 (4.3 GB). That's extrapolated from at most 2 GB. Without the 12 bytes a key, 750 MB
+  could be 107 million keys of 7 bytes, whose build would take 14 to 16 GB.
+- Keys of Chinese characters, of 7 to 1,000 bytes, take 5.7 to 7.1 times their cost, and make a trie of 0.4 to 1.0 times
+  their bytes. One key, repeated 2 to 8 million times, takes 2.1 to 3.6 times its cost.
+- NCBITaxon's keys, which share their starts, take 1,356 MiB, 3.3 times their cost of 421 MB.
+- The figures leave out 40 MB, about twice what the process takes with a single key.
 
 ## Time
 

@@ -172,7 +172,7 @@ async def test_cancelled_writing_keys(settings: Settings, before: Hook, monkeypa
 
 
 async def test_key_budget(settings: Settings, before: Hook, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that keys of more bytes in all than the budget fail the load, before any are written."""
+    """Check that keys that cost more than the budget, by their bytes and number, fail the load before being written."""
     keys: list[str] = []
     write = trie_builder.write_keys
 
@@ -182,14 +182,15 @@ async def test_key_budget(settings: Settings, before: Hook, monkeypatch: pytest.
 
     monkeypatch.setattr(trie_builder, "write_keys", recorded)
     await run(settings, before)
-    total = sum(len(key.encode()) for key in keys)
-    assert total > sum(map(len, keys))  # so bytes are counted, not characters
+    count, size = len(keys), sum(len(key.encode()) for key in keys)
+    assert size > sum(map(len, keys))  # so bytes are counted, not characters
+    total = size + module.KEY_OVERHEAD_BYTES * count
     monkeypatch.setattr(module, "KEY_BUDGET_BYTES", total)
     keys.clear()
     await run(settings, before)
     monkeypatch.setattr(module, "KEY_BUDGET_BYTES", total - 1)
     keys.clear()
-    reason = f"^the names and IDs to find in texts are too long in all: {total} bytes, over the limit of {total - 1}$"
+    reason = rf": {count}, of {size:,} bytes in all, cost {total:,} bytes, .* over the limit of {total - 1:,}$"
     with pytest.raises(StageError, match=reason):
         await run(settings, before)
     assert keys == []

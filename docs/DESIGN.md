@@ -1301,7 +1301,11 @@ then 0.03 s, for 3 s more in all ([P-88 findings](../research/P-88/README.md#sta
   fails the load, and says why.
 - **Scratch files** (`browl.derived.scratch_path`) are beside the database being built, whose build deletes them at its
   end, once the child has stopped and the database's thread is done. On NCBITaxon, the keys take 299 MiB.
-- **The keys are limited** to 750 MB in all (`KEY_BUDGET_BYTES`); over that, the load fails. NCBITaxon's have 304 MB.
+- **The keys are limited** to a cost of 750 MB in all (`KEY_BUDGET_BYTES`); over that, the load fails. A key costs its
+  bytes and 12 more (`KEY_OVERHEAD_BYTES`), because the build takes about 100 bytes of memory for each key, however
+  short, and up to 8 for each of its bytes. Building then takes at most about 8 times the cost, 6 GB, whether the keys
+  are many or long ([P-88 findings](../research/P-88/README.md#memory-to-build-it)). NCBITaxon's 9.7 million keys have
+  304 MB, and cost 421 MB.
 - Every ontology takes this path: for a small one, the child costs about 0.15 s.
 
 **Deprecation** _(P-39, U-46)_. The deprecation hook (`browl.precache.deprecated`), right after the entities hook,
@@ -4377,7 +4381,7 @@ Settled in P-33:
 | Memory limit can't be reported reliably | Resolved by S-2: with `-XX:+ExitOnOutOfMemoryError`, a heap breach in any thread exits with status 3 and a fixed message; each other failure kind has its own ROBOT log line (2.4). |
 | Descendant counts too slow or memory-hungry at millions of classes | Resolved by S-3 for trees: roaring bitmaps, 4.2 s for NCBITaxon ([S-3 findings](../research/S-3/README.md)). |
 | A dense or adversarial hierarchy makes descendant counting hold too much memory | Found in P-12's review: merging a node's children only once it had them all held memory quadratic in a chain whose members all share one more parent, which a few MB of upload (or a host serving an import) can supply; the build runs in the app process, with no memory limit. P-12 merges each set into its parents as soon as it's complete, which makes that shape linear, and fails the stage once the sets hold more than `DESCENDANT_BUDGET` members (2.5, Distinct descendant counts). |
-| Building the trie of names and IDs freezes the site, or takes too much memory | Found in P-88's review: marisa-trie holds the GIL as it builds, and takes 5 to 14 times the keys' size in memory (on NCBITaxon, 1.4 GB). It's built in a child process, stopped by a cancel or a limit, and the keys may have at most `KEY_BUDGET_BYTES` in all (2.5, The mentions' trie). Within that, a crafted ontology's build could still take up to about 10 GB: the child has no memory limit of its own, so the container's or the host's stops it, and the load fails. |
+| Building the trie of names and IDs freezes the site, or takes too much memory | Found in P-88's review: marisa-trie holds the GIL as it builds, and takes 5 to 20 times the keys' size in memory, the most for short keys (on NCBITaxon, 1.4 GB). It's built in a child process, stopped by a cancel or a limit, and the keys may cost at most `KEY_BUDGET_BYTES` in all, by their number and their bytes (2.5, The mentions' trie). Within that, a crafted ontology's build could still take up to about 6 GB: the child has no memory limit of its own, so the container's or the host's stops it, and the load fails. |
 | An ontology's anonymous individuals form a graph the owner map walks many times | Resolved by P-47: OWL's blank class expressions and lists are trees, but anonymous individuals can link each other freely, and each root's walk keeps its own visited set under one `WALK_BUDGET`, so 10 K referrers of a shared 1 K-node component would have failed the load. A walk stops at an anonymous individual, whose assertions are roots of their own, so each is walked once; a test with that shape passes with no budget to spare (2.5). |
 | Deep or cyclic nested axiom annotations | Resolved by P-49: each annotation node keeps one source, on the shallowest path to it, at most `MAX_ANNOTATION_DEPTH` deep, in the Overview's query and in every fragment before the OWLAPI parses it, whose parser overflows its stack on a cycle (2.8, Axiom annotations). |
 | An individual with very many types | An individual's hierarchy column reads at most one type past `MAX_ANCESTORS`, unsorted, as they count toward it, and says if it leaves any out (P-47). A member line shows at most `MAX_MEMBER_TYPES` other types, read from `member`'s index by individual and type index with a limit, and counts the rest from its stored count (P-48; 2.8, 2.9). |
@@ -4738,13 +4742,13 @@ aren't usages: the Usage tab (U-26) lists only axioms.
   - **Bounds:** a name of more than 50 tokens (`MAX_NAME_TOKENS`), or 1,000 characters (`browl.trie.MAX_KEY_CHARS`), is
     left out, so a freak label can't break or bloat the build. So a walk reads at most that much from each token of the
     text, however long the text or its tokens, and the work grows with the text's length, not its square. All the names
-    and IDs together may have 750 MB (`KEY_BUDGET_BYTES`, 2.5 times NCBITaxon's), or the load fails: the trie is at most
-    about as large, so it fits in a SQLite value, of at most 1 GB. A name on very many entities gives at most 100 names
-    (`MAX_NAMES`), exact ones before low-confidence ones, and an ID of very many at most 100 entities; the mention says
-    there are more. No more than that are read for an ID, however many spellings of it the text has. The guards on case
-    and language apply before that limit, so a name on more entities is still found in the text's language. For that,
-    all of a name's values may be read, but once per text, in however many cases the text has it. The caller limits the
-    text's length.
+    and IDs together may cost 750 MB (`KEY_BUDGET_BYTES`, 1.8 times NCBITaxon's; 2.5, The mentions' trie), or the load
+    fails. So the trie, at most 1.1 times as large as they are, fits in a SQLite value, of at most 1 GB. A name on very
+    many entities gives at most 100 names (`MAX_NAMES`), exact ones before low-confidence ones, and an ID of very many
+    at most 100 entities; the mention says there are more. No more than that are read for an ID, however many spellings
+    of it the text has. The guards on case and language apply before that limit, so a name on more entities is still
+    found in the text's language. For that, all of a name's values may be read, but once per text, in however many cases
+    the text has it. The caller limits the text's length.
   - **Plurals** ("T cells" for "T cell") aren't matched at first. That misses about one mention in ten (9–12% on
     RadLex, HPO and Uberon), "cells" above all; plurals that are synonyms are found.
   - **The lookup: marisa-trie,** a compact trie that can't be changed once built, as the derived data isn't either. It
