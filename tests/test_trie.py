@@ -168,7 +168,7 @@ def test_token_trie_matches_as_trie() -> None:
 
 
 def test_token_trie_ids() -> None:
-    """Confirm that sequences are numbered from 0, a repeated one once, and an absent one has no number."""
+    """Confirm that terms' IDs count from 0, a repeated one's once, and an absent one has none."""
     trie = token_trie([["left", "lung"], ["left"], ["left", "lung"]])
 
     assert sorted(trie.id(key) for key in ("left ", "left lung ")) == [0, 1]
