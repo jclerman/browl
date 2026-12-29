@@ -94,6 +94,7 @@
 | browl/tasks.py                  |       38 |        0 |    100.00% |           |
 | browl/token\_labels.py          |       29 |        0 |    100.00% |           |
 | browl/trees.py                  |      473 |        1 |     99.79% |       604 |
+| browl/trie.py                   |       34 |        0 |    100.00% |           |
 | browl/upload.py                 |      403 |        0 |    100.00% |           |
 | browl/urls.py                   |       84 |        0 |    100.00% |           |
 | browl/usage\_axioms.py          |       61 |        0 |    100.00% |           |
@@ -101,7 +102,7 @@
 | browl/usage\_tables.py          |      332 |        2 |     99.40% |   175-176 |
 | browl/usages.py                 |      275 |        2 |     99.27% |  294, 394 |
 | browl/users\_page.py            |      137 |        0 |    100.00% |           |
-| **TOTAL**                       | **15385** |   **91** | **99.41%** |           |
+| **TOTAL**                       | **15419** |   **91** | **99.41%** |           |
 
 
 ## Setup coverage badge
