@@ -61,19 +61,25 @@ VALUES: Sequence[Value] = [
     (f"{EX}With", LABEL, "with the", None),
     (f"{EX}With", LABEL, "of_the", None),
     (f"{EX}Joined", LABEL, "x_Y", None),
+    (f"{EX}Hyphen", LABEL, "C-T", None),
     (f"{EX}Lotus", LABEL, "\u0915\u092e\u0932", "hi"),
     (f"{EX}Definition", f"{RDFS}comment", "prose words", None),
     (f"{OBO}HP_0001250", LABEL, "Seizure", "en"),
 ]
 
 
-async def build_async(settings: Settings, values: Sequence[Value], generation: int = 1) -> None:
+async def build_async(
+    settings: Settings,
+    values: Sequence[Value],
+    generation: int = 1,
+    sub_properties: Sequence[tuple[str, str]] = ((ACRONYM, RELATED),),
+) -> None:
     """Build a derived database of the values, on classes but for `RELATIONS`; the seizure is also an individual."""
     entities = [(iri, RELATION if iri in RELATIONS else CLASS) for iri in dict.fromkeys(iri for iri, *_ in values)]
     entities += [(iri, INDIVIDUAL) for iri, _ in entities if iri.endswith("HP_0001250")]
     context = job(settings, generation)
     context.prefixes = PREFIXES
-    stage = derived_stage(entities, annotation_values=values, sub_properties=[(ACRONYM, RELATED)], curies=True)
+    stage = derived_stage(entities, annotation_values=values, sub_properties=sub_properties, curies=True)
     await stage(context)
 
 
@@ -133,6 +139,7 @@ def found(text: str, mentions: Sequence[Mention]) -> list[tuple[str, list[str]]]
         ("of the of_the", [("of_the", ["With"])]),
         ("x_Y x:Y X_Y x_y", [("x_Y", ["Joined"]), ("x:Y", ["Joined"])]),
         ("left_heart heart_lung lung:heart lung.heart", []),
+        ("C-T c-t c/t", [("C-T", ["Hyphen"])]),
         ("The lung.Heart: _heart_", [("lung", ["Lung"]), ("Heart", ["Heart"]), ("heart", ["Heart"])]),
         ("\u0915\u092e\u0932 \u0915\u092e\u0932\u093e", [("\u0915\u092e\u0932", ["Lotus"])]),
         ("http://example.com/heart", [("heart", ["Heart"])]),
@@ -288,6 +295,22 @@ def test_languages(built: sqlite3.Connection) -> None:
     assert found(text, find_mentions(built, text)) == [("main", ["Hand"]), ("T cell", ["TCell", "TLymphocyte"])]
     assert found(text, find_mentions(built, text, language="en-GB")) == [("T cell", ["TCell", "TLymphocyte"])]
     assert found(text, find_mentions(built, text, language="fr")) == [("main", ["Hand"]), ("T cell", ["TCell"])]
+    # Only a tag's first part counts, whole, and in any case.
+    assert found(text, find_mentions(built, text, language="FR-ca")) == [("main", ["Hand"]), ("T cell", ["TCell"])]
+    assert found(text, find_mentions(built, text, language="frm")) == [("T cell", ["TCell"])]
+    assert found(text, find_mentions(built, text, language="f")) == [("T cell", ["TCell"])]
+
+
+def test_ids_ignore_language(data_dir: Path) -> None:
+    """Check that an ID is found whatever the text's language, and its value's."""
+    settings = make_settings()
+    build(settings, [(f"{OBO}HP_0001250", f"{OBO_IN_OWL}id", "Seizure:1", "en")])
+    text = "Seizure:1 HP:0001250"
+    with closing(connect(settings, 1)) as connection:
+        assert [m.by for m in find_mentions(connection, text, language="fr")] == [
+            MentionMatchedBy.ID,
+            MentionMatchedBy.CURIE,
+        ]
 
 
 @pytest.mark.parametrize(
@@ -297,7 +320,7 @@ def test_languages(built: sqlite3.Connection) -> None:
         ("HP_0001250, ex:Heart", [("HP_0001250", MentionMatchedBy.ID), ("ex:Heart", MentionMatchedBy.CURIE)]),
         ("hp:0001250 Hp_0001250", [("hp:0001250", MentionMatchedBy.ID), ("Hp_0001250", MentionMatchedBy.ID)]),
         ("HP:000125 HP:00012500 HP0001250", []),
-        ("ex:heart", [("ex:heart", MentionMatchedBy.ID)]),
+        ("ex:heart ex_Heart", [("ex:heart", MentionMatchedBy.ID), ("ex_Heart", MentionMatchedBy.ID)]),
         (f"<{OBO}HP_0001250>", [(f"{OBO}HP_0001250", MentionMatchedBy.IRI)]),
         (f"{OBO}HP:0001250", [(f"{OBO}HP:0001250", MentionMatchedBy.ID)]),
         ("https://example.net/HP_0001250?a", [("HP_0001250", MentionMatchedBy.ID)]),
@@ -373,7 +396,7 @@ def test_types(data_dir: Path) -> None:
             ("lung", ["Lung"]),
             ("contains", ["Contents"]),
         ]
-        for id_ in ("RO:0001019", relation):
+        for id_ in ("RO:0001019", "obo:RO_0001019", relation):
             assert found(id_, find_mentions(connection, id_)) == [(id_, [relation])]
             assert find_mentions(connection, id_, types=others) == []
         assert found("shared", find_mentions(connection, "shared", types=others)) == [("shared", ["Shared"])]
@@ -411,14 +434,44 @@ def test_id_properties(data_dir: Path) -> None:
         assert {(m.by, m.names) for m in mentions} == {(MentionMatchedBy.ID, ())}
 
 
-def test_id_sub_properties(data_dir: Path) -> None:
-    """Check that a value of an ID property's sub-property is an ID."""
-    chosen = {"ID_PROPERTIES": [RELATED]}
+def repeated(property_: str, value: str) -> list[Value]:
+    """Return a value of a property on two entities, so that a search doesn't read the property by default."""
+    return [(f"{EX}{value}{n}", property_, value, None) for n in range(2)]
+
+
+def test_name_properties(data_dir: Path) -> None:
+    """Check whose values are names: those a search reads by default, and their sub-properties, but not others.
+
+    So an ID property's aren't either, unless a search reads it by default.
+    """
+    category, id_ = f"{EX}category", f"{EX}code"
+    chosen = {"ID_PROPERTIES": [id_], "LOW_CONFIDENCE_NAME_PROPERTIES": []}
     settings = make_settings(chosen)
-    build(settings, VALUES)
+    build(settings, [*repeated(category, "organ"), *repeated(id_, "ID7"), *repeated(ACRONYM, "lung heart")])
+    text = "organ ID7 lung heart"
     with closing(connect(settings, 1)) as connection:
-        (mention,) = find_mentions(connection, "lung heart", settings=chosen)
-    assert mention.by == MentionMatchedBy.ID
+        defaults = {iri for (iri,) in connection.execute("SELECT iri FROM search_property WHERE by_default")}
+        assert defaults.isdisjoint({category, id_, ACRONYM})
+        index = MentionIndex.read(connection, settings)
+        assert index.properties.keys() & {category, id_, ACRONYM, RELATED} == {ACRONYM, RELATED}
+        for properties in (None, {category, id_, ACRONYM}):
+            mentions = find_with_index(connection, text, index, properties)
+            assert [(text[m.start : m.end], m.by) for m in mentions] == [
+                ("ID7", MentionMatchedBy.ID),
+                ("lung heart", MentionMatchedBy.NAME),
+            ]
+        assert connection.execute("SELECT count(*) FROM mention_name").fetchone() == (2,)
+
+
+def test_id_sub_properties(data_dir: Path) -> None:
+    """Check that a value of an ID property's sub-property is an ID, though its values are no names."""
+    chosen = {"ID_PROPERTIES": [f"{EX}id"]}
+    settings = make_settings(chosen)
+    asyncio.run(build_async(settings, repeated(f"{EX}code", "ID7"), sub_properties=[(f"{EX}code", f"{EX}id")]))
+    with closing(connect(settings, 1)) as connection:
+        (mention,) = find_mentions(connection, "ID7", settings=chosen)
+        assert f"{EX}code" not in MentionIndex.read(connection, settings).properties
+    assert (mention.by, len(mention.entities)) == (MentionMatchedBy.ID, 2)
 
 
 def test_tied_ids(data_dir: Path) -> None:
@@ -473,6 +526,16 @@ def test_shared_id_work(data_dir: Path) -> None:
     assert steps[1] < steps[0] * 1.1
 
 
+@pytest.mark.parametrize("count", [MAX_NAMES, MAX_NAMES + 1])
+def test_shared_id_limit(data_dir: Path, count: int) -> None:
+    """Check that an ID gives at most `MAX_NAMES` entities, and says if there are more."""
+    settings = make_settings()
+    build(settings, [(f"{EX}{n}", f"{OBO_IN_OWL}id", "ZZ:1", None) for n in range(count)])
+    with closing(connect(settings, 1)) as connection:
+        (mention,) = find_mentions(connection, "ZZ:1")
+    assert (len(mention.entities), mention.more) == (MAX_NAMES, count > MAX_NAMES)
+
+
 def test_shared_stop_word_work(data_dir: Path) -> None:
     """Check that the values of a name whose case matters are read once, in however many cases a text has it."""
     settings = make_settings()
@@ -490,24 +553,26 @@ def test_shared_stop_word_work(data_dir: Path) -> None:
 def test_longest_then_leftmost(data_dir: Path) -> None:
     """Check the choice among overlapping matches: the longest, then the leftmost, and any shorter one that fits."""
     settings = make_settings()
-    names = ["aaa", "aaa bbb ccc", "bbb ccc ddd eee", "fff ggg", "ggg hhh"]
+    names = ["aaa", "aaa bbb ccc", "bbb ccc ddd eee", "fff ggg", "ggg hhh", "i i j", "j kkkkkkkkkk"]
     build(settings, [(f"{EX}{n}", LABEL, name, None) for n, name in enumerate(names)])
-    text = "aaa bbb ccc ddd eee; fff ggg hhh"
+    text = "aaa bbb ccc ddd eee; fff ggg hhh; i i j kkkkkkkkkk"
     with closing(connect(settings, 1)) as connection:
         assert found(text, find_mentions(connection, text)) == [
             ("aaa", ["0"]),
             ("bbb ccc ddd eee", ["2"]),
             ("fff ggg", ["3"]),
+            ("i i j", ["5"]),  # the longest in tokens, not characters
         ]
 
 
 def test_part_of_a_character(data_dir: Path) -> None:
     """Check that a match doesn't start or end within a character that folds to several."""
     settings = make_settings()
-    build(settings, [(f"{EX}Dose", LABEL, "dose 1", None), (f"{EX}Half", LABEL, "dose ½", None)])
+    names = {"Dose": "dose 1", "Half": "dose ½", "Cups": "2 cups"}
+    build(settings, [(f"{EX}{entity}", LABEL, name, None) for entity, name in names.items()])
     with closing(connect(settings, 1)) as connection:
         assert found("dose ½", find_mentions(connection, "dose ½")) == [("dose ½", ["Half"])]
-        assert find_mentions(connection, "dose ¼") == []
+        assert find_mentions(connection, "dose ¼, ½ cups") == []
 
 
 def test_parts_of_identifiers(data_dir: Path) -> None:
@@ -606,5 +671,10 @@ async def test_finder(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         assert await finder.find(1, "lung heart", {RELATED}) == []
         (longer,) = await finder.find(1, "lung heart", include_low_confidence=True)
         assert [name.confidence for name in longer.names] == [NameConfidence.LOW]
+        text = "main CT"
+        assert found(text, await finder.find(1, text)) == [("main", ["Hand"]), ("CT", ["Tomography"])]
+        assert found(text, await finder.find(1, text, {EXACT})) == [("CT", ["Tomography"])]
+        assert found(text, await finder.find(1, text, language="en")) == [("CT", ["Tomography"])]
+        assert await finder.find(1, text, types={INDIVIDUAL}) == []
     finally:
         reader.close()

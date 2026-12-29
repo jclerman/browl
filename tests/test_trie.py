@@ -188,6 +188,25 @@ def test_token_trie_long_keys() -> None:
         token_trie([[*longest, ""]])
 
 
+def test_token_trie_search_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Confirm that each token's search is given at most the longest key's characters, however long the text."""
+    trie = token_trie([["left", "lung"]])
+    searched: list[int] = []
+
+    class Recorder:
+        def iter_prefixes_with_ids(self, text: str) -> list[tuple[str, int]]:
+            searched.append(len(text))
+            return []
+
+    monkeypatch.setattr(trie, "_trie", Recorder())
+    text = ["a" * (3 * MAX_KEY_CHARS), *["b"] * MAX_KEY_CHARS]
+    assert list(trie.matches(text)) == []
+    assert (len(searched), max(searched)) == (len(text), MAX_KEY_CHARS)
+    searched.clear()
+    assert list(trie.match_ends(text)) == []
+    assert searched == [MAX_KEY_CHARS]
+
+
 def test_token_trie_refuses() -> None:
     """Confirm that a token with a space is refused, stored or looked for, and so is a negative start."""
     trie = token_trie([["left", "lung"]])

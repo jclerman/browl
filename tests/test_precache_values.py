@@ -69,6 +69,7 @@ def stats(*words: int, values: int = 1, unique: int = 1, uses: int | None = None
         (f"{EX}even", stats(PROSE_WORDS - 1, PROSE_WORDS + 1), {}, (True, False)),  # median 8
         (f"{EX}half", stats(PROSE_WORDS - 1, PROSE_WORDS), {}, (False, True)),  # median 7.5
         (f"{EX}notes", stats(*[1] * 8, *[LONG_WORDS + 1] * 2), {}, (True, False)),  # a fifth long
+        (f"{EX}several", stats(*[1] * 17, *[LONG_WORDS + 1] * 3), {}, (True, False)),  # just over a tenth long
         (f"{EX}few", stats(*[1] * 9, 100), {}, (False, True)),  # a tenth long
         (f"{EX}tail", stats(*[1] * 8, *[LONG_WORDS] * 2), {}, (False, True)),
         (DEFINITION, stats(1), {DEFINITION: {LABEL}}, (True, False)),  # the prose list, though under a label
@@ -89,6 +90,7 @@ def stats(*words: int, values: int = 1, unique: int = 1, uses: int | None = None
         "median of two",
         "median of 7.5",
         "long 90th percentile",
+        "several long",
         "few long",
         "90th percentile of 12",
         "prose list under a label",
