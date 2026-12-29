@@ -85,7 +85,7 @@ User's. Each one is marked **v1** or **Later**.
 | **U-51** · A view of the individuals organized by their direct types, beside U-18's flat list. | Later |
 | **U-52** · Declared datatypes have pages, with their annotations and definitions (`DatatypeDefinition`), and are listed from the navigation bar, so no declared entity lacks a page. _(Q17 skipped them for v1)_ | Later |
 | **U-53** · Prose annotation values (definitions, comments, notes: U-50's prose properties) link the entities they mention: by ID, CURIE or IRI (e.g. `HP:0001250`, `UBERON_0000948`), and, where an admin turns it on, by label or synonym. They're found when the page is requested. A mention that names several entities offers a choice among them, and an entity's own names aren't linked on its page. | Later |
-| **U-54** · The API (U-42) finds the entity mentions in text a client sends, with the same matching as U-53's links, the label and synonym tier only where it's turned on: each mention's span as an offset and length in the text as sent, so a client can mark it up without searching the text again, how it matched (ID, CURIE, IRI, label or synonym) and the entities it names, with their IRIs, CURIEs, display names and page URLs. | Later |
+| **U-54** · The API (U-42) finds the entity mentions in text a client sends, with the same matching as U-53's links, the label and synonym tier only where it's turned on: each mention's span as an offset and length in the text as sent, so a client can mark it up without searching the text again, how it matched (ID, CURIE, IRI or name) and the entities it names, with their IRIs, CURIEs, display names and page URLs, and for a match by name, each entity's names that matched, as the ontology has them, with their properties (e.g. label or synonym) and languages. | Later |
 | **U-20** · Autocomplete tolerates typos. _(Q8)_ | Later |
 | **U-22** · Imported entities can link out to their real IRI where it is hosted. _(Q3)_ | Later |
 | **U-24** · Optionally hide results in less-preferred languages entirely. _(Q10)_ | Later |
@@ -4588,26 +4588,65 @@ Usage tab (U-26) lists only axioms. Matching has two tiers:
 - **IDs, CURIEs and IRIs.** Tokens shaped like a CURIE (`HP:0001250`) or an IRI, looked up against the entity table's
   IRIs and CURIEs (P-10, P-11), and OBO-style IDs (`UBERON_0000948`), rewritten as CURIEs (`UBERON:0000948`) first.
   Such matches are unambiguous and cheap, so this tier is always on. It can be built first.
-- **Labels and synonyms.** Runs of whole words in the text that equal an entity's name-like value, both normalized as
-  search normalizes them (2.6: accents removed, case folded) and split into words where search splits them
-  (`browl.search.word_starts`). The longest match wins; then the leftmost. Each word keeps its offsets in the text as
-  sent, so a match maps back to its span there. Common words that are also names (e.g. "cell", "left", "part", or
-  NCBITaxon's genus _Cancer_) would make false links, so this tier needs guards, such as a minimum length and leaving
-  out names that are common words; case doesn't help, as a sentence's first word is capitalized. It's turned on by a
-  setting (A-11's settings), with a choice of which properties' values count (labels only, or exact synonyms too).
-  - **Lookup: a word trie.** From each word of the text, the walk extends the run one word at a time while some name
-    starts with it, and records each run that is a whole name; a run no name starts with ends the walk from that word.
-    Each step is a prefix seek in a table of the chosen properties' normalized values, built by the search
-    pre-caching hook (P-19), so nothing is held in memory: an in-memory automaton (e.g. Aho–Corasick) over NCBITaxon's
-    millions of names may cost gigabytes in each process. Most walks end after a word or two, so a value of _w_ words
-    costs about _w_ to 2_w_ seeks.
-  - **Measured first:** the walk's time on HPO's and Uberon's prose (about 35 K values each, P-46) against N-3's page
-    budget, and the guards' false links on a sample.
+- **Labels and synonyms.** Runs of whole tokens in the text that equal the tokens of an entity's name-like value.
+  Common words that are also names (e.g. "cell", "left", "part", or NCBITaxon's genus _Cancer_) would make false links,
+  so this tier needs guards, such as a minimum length and leaving out names that are common words; case doesn't help,
+  as a sentence's first word is capitalized. It's turned on by a setting (A-11's settings), with a choice of which
+  properties' values count (labels only, or exact synonyms too).
+  - **One tokenizer** splits names and text alike, so they can't disagree. It normalizes as search does (2.6: accents
+    removed, case folded), and a word is a run of letters and digits, as in search (`browl.names.word_starts`).
+    Typographic apostrophes, which that leaves as they are, become `'`, since names can hold them: "Crohn’s disease" in
+    a text finds a label written "Crohn's disease". Hyphens (U+2010, U+2011), the en dash (U+2013) and the minus sign
+    (U+2212) become `-`. The em dash doesn't, as it separates clauses: "the cell—death follows" isn't "cell death".
+  - **Characters treated as whitespace:** at first `-` and `/`, so "T cell" finds "T-cell". They're listed in one
+    constant, the only place to change them; it's part of the pre-caching hook's build key, as names are tokenized at
+    pre-caching. Such a character separates words only directly between a non-space and a letter or digit; elsewhere
+    it's a token, so the names "CD4-" and "CD4" stay distinct, and "the cell - death" isn't "cell death".
+  - **Other punctuation is a token,** one per character, so "of the cell. Death occurs" is `of`, `the`, `cell`, `.`,
+    `death`, `occurs`, and doesn't match "cell death".
+  - **Each token keeps its span in the text as sent,** though normalizing can change its length ("Straße" becomes
+    "strasse"). A match's span runs from its first token's start to its last token's end, so it covers what lies
+    between them as written, such as extra spaces, a line break or a hyphen.
+  - **Finding matches: a word trie** of the names' tokens. From each token of the text, the walk extends the run one
+    token at a time while some name starts with it, and records _each_ run that is a whole name. A run directly followed
+    by a `-` or `+` token, with no space between, isn't a match, as that sign can change the meaning: "CD4- cells"
+    doesn't link to "CD4", but does to "CD4-" if that's a name.
+  - **Choosing among overlapping matches:** the longest wins, in tokens; then the leftmost. The matches are sorted by
+    length, longest first, then by start, and each is kept unless it overlaps one already kept. With the names "a",
+    "a b c" and "b c d e", the text "a b c d e" gives "a" and "b c d e"; a single pass from the left, taking the longest
+    match at each token, would give only "a b c".
+  - **Names to values:** a separate mapping, as the trie holds only tokens. Its key is a name's tokens joined by
+    spaces, so "T-cell" and "T cell" share one, and it gives the row id in `annotation_value` (2.5) of every value with
+    that key. A row holds the value as written, its property, its language and its entity, so a match leads to the exact
+    annotations behind it, as well as to the entities. An entity can have several, e.g. a label "T-cell" and a synonym
+    "T cell".
+  - **Long names:** a name of more than 50 tokens is left out, so a freak label can't break or bloat the build.
+  - **Plurals** ("T cells" for "T cell") aren't matched at first; the measurements below count what that misses.
+  - **The lookup: marisa-trie,** a compact trie that can't be changed once built, as the derived data isn't either. Its
+    file is built at pre-caching and memory-mapped, so that processes share it. It holds strings, so its keys are the
+    tokens joined by spaces, with one at the end so that only whole tokens match. A wrapper in `browl/trie.py` hides
+    that; `Trie` there is a reference implementation for it to follow. Three tries were compared (2026-12-28, Apple M3
+    Pro), without the mapping to values. They found the same matches:
+
+    | Trie | RadLex, 91 K names | NCBITaxon, 3.6 M names |
+    | --- | --- | --- |
+    | `browl.trie.Trie` | 58 MB, 0.31 µs a token | 1,331 MB, 0.42 µs a token |
+    | pygtrie 2.6.2 | 33 MB, 0.85 µs | 744 MB, 0.96 µs |
+    | marisa-trie 1.4.2 | 0.6 MB, 0.44 µs | 18 MB, 0.50 µs |
+
+    The first plan, a prefix seek in a SQLite table for each step of the walk, was to save memory, which marisa-trie
+    does too. It wasn't measured.
+  - **Not spaCy** (3.8.21, tried 2026-12-28): its tokenizer would still need browl's rules to agree with search, its
+    `PhraseMatcher` does what a trie does, and it adds about 130 MB of installed packages. Reconsider it if matching
+    needs more of what it offers, such as lemmas for plurals.
+  - **Measured first:** the time of matching on HPO's and Uberon's prose (about 35 K values each, P-46) against
+    N-3's page budget, its memory, the guards' false links on a sample, and the plurals missed.
 - **The route:** `POST api/v1/mentions`, access as for the other entity routes (2.13). It's read-only, but takes the
   text in the body, as text to annotate can be long; 2.13's API description says so when it's built. It takes the
   text, capped in size by a setting of its own (much larger than search's `MAX_QUERY_CHARS`, 1,000 characters), and
   which tiers to use, the label tier only where it's turned on, and returns the mentions in text order, with each
-  entity's IRI, CURIE, display name and page URL (U-54).
+  entity's IRI, CURIE, display name and page URL, and the names that matched (U-54): each one's value as written,
+  property and language.
   - **Spans:** each mention gives an `offset` and `length` into the text as sent, not its normalized form (which can
     differ in length), so a client can wrap each span in a link without searching the text again. A name mentioned
     twice is two mentions. Mentions don't overlap (the longest match wins), so a client can apply them in order.
