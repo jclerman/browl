@@ -145,7 +145,12 @@ class MentionFinder:
         self._index = PerGeneration(lambda connection: MentionIndex.read(connection, settings))
 
     async def find(
-        self, generation: int, text: str, properties: Collection[str] | None = None, language: str | None = None
+        self,
+        generation: int,
+        text: str,
+        properties: Collection[str] | None = None,
+        language: str | None = None,
+        types: Collection[EntityType] = tuple(EntityType),
     ) -> list[Mention]:
         """Return the mentions in a text of a generation's entities (`find_mentions`).
 
@@ -155,7 +160,7 @@ class MentionFinder:
         return await self.reader.read(
             generation,
             lambda connection: find_mentions(
-                connection, text, self._index.get(generation, connection), properties, language
+                connection, text, self._index.get(generation, connection), properties, language, types
             ),
         )
 
@@ -166,6 +171,7 @@ def find_mentions(
     index: MentionIndex,
     properties: Collection[str] | None = None,
     language: str | None = None,
+    types: Collection[EntityType] = tuple(EntityType),
 ) -> list[Mention]:
     """Return the mentions of entities in a text, in order; no two overlap.
 
@@ -192,8 +198,10 @@ def find_mentions(
         properties: The IRIs of the properties whose names count, without their sub-properties unless listed too; None
             for `MentionIndex.linked`. Only those in `MentionIndex.properties` have names to find.
         language: The text's language tag, if known: names tagged with another language don't count.
+        types: The types of entity to find; the others are as if the ontology didn't have them. So a caller can leave
+            out relations, such as "contains", with all but `browl.derived.PROPERTY_TYPES`.
     """
-    lookup = _Lookup(connection, index, index.linked if properties is None else properties, language)
+    lookup = _Lookup(connection, index, index.linked if properties is None else properties, language, types)
     text = _SURROGATE.sub("\ufffd", text)
     tokens = tokenize(text)
     found: list[tuple[Match, Mention]] = []
@@ -233,13 +241,19 @@ class _Lookup:
     """Looks up what the matches in a text mention, each once however often the text repeats it."""
 
     def __init__(
-        self, connection: sqlite3.Connection, index: MentionIndex, properties: Iterable[str], language: str | None
+        self,
+        connection: sqlite3.Connection,
+        index: MentionIndex,
+        properties: Iterable[str],
+        language: str | None,
+        types: Collection[EntityType],
     ) -> None:
         self._connection = connection
         self._index = index
         self._properties = {id_ for iri in properties if (id_ := index.properties.get(iri))}
         self._iris = {id_: IRI.trusted(iri) for iri, id_ in index.properties.items()}
         self._language = None if language is None else f"{language.partition('-')[0].lower()}-"
+        self._types = tuple(types)
         self._identified: dict[str, tuple[MentionMatchedBy, _Names] | None] = {}
         self._named: dict[tuple[int, tuple[str, ...] | None], _Names | None] = {}
 
@@ -283,12 +297,11 @@ class _Lookup:
             underscored = spellings[0]
             iris = {text, *(f"{namespace}{underscored}" for namespace in self._index.namespaces)}
             iris = {iri for iri in iris if iri == text or iri_id(iri) == underscored}
-            entities += entities_where(self._connection, f"iri IN ({placeholders(iris)})", iris)
-            # By the index on types and CURIEs.
-            condition = f"type IN ({placeholders(EntityType)}) AND curie IN ({placeholders(spellings)})"
-            entities += entities_where(self._connection, condition, [*EntityType, *spellings])
-        values, more = self._values(name, self._index.id_properties, lambda value: value in spellings)
-        entities += self._entities(values)
+            for column, values in (("iri", iris), ("curie", spellings)):  # each by its index with the type
+                condition = f"type IN ({placeholders(self._types)}) AND {column} IN ({placeholders(values)})"
+                entities += entities_where(self._connection, condition, [*self._types, *values])
+        named, more = self._values(name, self._index.id_properties, lambda value: value in spellings)
+        entities += self._entities(named)
         if not entities:
             return None
         by = MentionMatchedBy.ID
@@ -324,6 +337,8 @@ class _Lookup:
     ) -> tuple[list[MatchedName], bool]:
         """Return the first `MAX_NAMES` values that a name in the trie came from and that count, and if there are more.
 
+        Only those on entities of the types to find count.
+
         The rows are read only until there are enough, so values that don't count can't crowd out those that do.
 
         Args:
@@ -337,8 +352,10 @@ class _Lookup:
         rows = self._connection.execute(
             "SELECT v.entity, v.value, v.property, v.language FROM mention_name AS n"
             " JOIN annotation_value AS v ON v.rowid = n.value"
-            f" WHERE n.name = ?2 AND n.property IN ({placeholders(properties)}) AND ({condition})",
-            (self._language, name, *properties),
+            " JOIN entity AS e ON e.id = v.entity"
+            f" WHERE n.name = ?2 AND n.property IN ({placeholders(properties)})"
+            f" AND e.type IN ({placeholders(self._types)}) AND ({condition})",
+            (self._language, name, *properties, *self._types),
         )
         counted = (
             MatchedName(entity, value, self._iris[property_], language)

@@ -4632,6 +4632,11 @@ aren't usages: the Usage tab (U-26) lists only axioms.
     sub-properties: broad, narrow and related synonyms, which often name something else. So the set can change without a
     rebuild, and pages and the API can differ. A choice of part of the ontology, or a mark by superclass, could be added
     the same way later.
+  - **Which types of entity:** a caller says that too, by default all. Relations' names are often plain verbs
+    ("contains", "connects"), so links to them may be clutter in one ontology and wanted in another: P-89 makes that a
+    setting, and P-90 a parameter. Entities of other types are as if the ontology didn't have them, so they can't hide
+    others. Such a verb can be an ID, as a value of `oboInOwl:id`; it's still treated as one, as no rule on how an ID
+    looks fits every ontology.
   - **Guards:** common words that are also names (e.g. "left", "part", or NCBITaxon's genus _Cancer_) would make false
     links. These don't match, whatever their properties:
     - a name without a letter, or of only function words, from a short English list (`FUNCTION_WORDS`);
@@ -4647,7 +4652,9 @@ aren't usages: the Usage tab (U-26) lists only axioms.
     ontology defines, such as "process", "part of" or "present". No list of such words was added, as which are worth a
     link depends on the ontology. Of names under 3 characters, about four in five are right on RadLex and HPO, and half
     on Uberon. The false ones, such as single letters for RadLex's symbols of the elements, or "IL" (in "IL-10") for a
-    fish's plate, are taken as a consequence of the ontology's choice of names.
+    fish's plate, are taken as a consequence of the ontology's choice of names. Some false matches are to be expected of
+    a lookup of words alone. Doing much better takes the context into account (word-sense disambiguation), which would
+    be a project of its own.
   - **One tokenizer** splits names and text alike, so they can't disagree. It normalizes as search does (2.6: accents
     removed, case folded), and a word is a run of letters and digits, as in search (`browl.names.word_starts`).
     Typographic apostrophes, which that leaves as they are, become `'`, since names can hold them: "Crohn’s disease" in

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from browl.derived import DerivedReader, NotCurrentError
+from browl.derived import PROPERTY_TYPES, DerivedReader, NotCurrentError
 from browl.enums import EntityType, MentionMatchedBy
 from browl.mentions import MAX_NAMES, Mention, MentionFinder, MentionIndex
 from browl.mentions import find_mentions as find_with_index
@@ -31,6 +31,8 @@ ALTERNATIVE = f"{OBO_IN_OWL}hasAlternativeId"
 ACRONYM = f"{EX}acronym"  # under the related synonyms
 PREFIXES = {"ex": EX, "HP": f"{OBO}HP_"}
 CLASS, INDIVIDUAL = EntityType.CLASS, EntityType.NAMED_INDIVIDUAL
+RELATION = EntityType.OBJECT_PROPERTY
+RELATIONS = {f"{OBO}RO_0001019", *(f"{EX}relation{n}" for n in range(MAX_NAMES + 1))}
 
 type Value = tuple[str, str, str, str | None]  # entity's IRI, property, value, language
 
@@ -60,8 +62,8 @@ VALUES: Sequence[Value] = [
 
 
 async def build_async(settings: Settings, values: Sequence[Value], generation: int = 1) -> None:
-    """Build a derived database of the values, on classes; the seizure is also an individual."""
-    entities = [(iri, CLASS) for iri in dict.fromkeys(iri for iri, *_ in values)]
+    """Build a derived database of the values, on classes but for `RELATIONS`; the seizure is also an individual."""
+    entities = [(iri, RELATION if iri in RELATIONS else CLASS) for iri in dict.fromkeys(iri for iri, *_ in values)]
     entities += [(iri, INDIVIDUAL) for iri, _ in entities if iri.endswith("HP_0001250")]
     context = job(settings, generation)
     context.prefixes = PREFIXES
@@ -89,10 +91,11 @@ def find_mentions(
     properties: Collection[str] | None = None,
     language: str | None = None,
     settings: Mapping[str, object] = {},
+    types: Collection[EntityType] = tuple(EntityType),
 ) -> list[Mention]:
     """Return the mentions in a text, reading the index with `make_settings(settings)`."""
     index = MentionIndex.read(connection, make_settings(settings))
-    return find_with_index(connection, text, index, properties, language)
+    return find_with_index(connection, text, index, properties, language, types)
 
 
 def found(text: str, mentions: Sequence[Mention]) -> list[tuple[str, list[str]]]:
@@ -241,6 +244,38 @@ def test_own_id_wins(data_dir: Path) -> None:
         ("MP:2", merged, MentionMatchedBy.NAME),
         ("obo:part_of", [f"{OBO}part_of"], MentionMatchedBy.CURIE),
     ]
+
+
+def test_types(data_dir: Path) -> None:
+    """Entities of other types are as if the ontology didn't have them: nor can they hide others, or fill the limit."""
+    relation = f"{OBO}RO_0001019"
+    values: list[Value] = [
+        (relation, LABEL, "contains the lung", None),
+        (relation, f"{OBO_IN_OWL}id", "contains", None),
+        (f"{EX}Lung", LABEL, "lung", None),
+        (f"{EX}Contents", LABEL, "contains", None),
+        *((iri, LABEL, "shared", None) for iri in sorted(RELATIONS - {relation})),
+        (f"{EX}Shared", LABEL, "shared", None),
+    ]
+    others = set(EntityType) - PROPERTY_TYPES
+    settings = make_settings()
+    build(settings, values)
+    with closing(connect(settings, 1)) as connection:
+        text = "contains the lung, contains"
+        assert found(text, find_mentions(connection, text)) == [
+            ("contains the lung", [relation]),
+            ("contains", [relation]),
+        ]
+        assert found(text, find_mentions(connection, text, types=others)) == [
+            ("contains", ["Contents"]),
+            ("lung", ["Lung"]),
+            ("contains", ["Contents"]),
+        ]
+        for id_ in ("RO:0001019", relation):
+            assert found(id_, find_mentions(connection, id_)) == [(id_, [relation])]
+            assert find_mentions(connection, id_, types=others) == []
+        assert found("shared", find_mentions(connection, "shared", types=others)) == [("shared", ["Shared"])]
+        assert find_mentions(connection, text, types=()) == []
 
 
 def test_id_without_curie(data_dir: Path) -> None:
