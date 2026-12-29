@@ -95,18 +95,27 @@ def name_property_iris(settings: Settings) -> list[str]:
 
 
 def normalize(text: str) -> str:
-    """Return a name value as search compares it (§2.6): NFKD, without accents or leading whitespace, case folded.
+    """Return a name value as search compares it (§2.6): folded (`fold`), without leading whitespace.
 
     Search's queries are normalized with it too, so a query matches a value whatever its accents and case.
+    """
+    return fold(text).lstrip()
+
+
+def fold(text: str) -> str:
+    """Return a text in NFKD, without accents, and case folded.
+
+    Folding a text gives the same as folding each of its characters and joining the results, so `browl.tokenizer` can
+    tell which character of the text each folded one came from.
     """
     if text.isascii():
         # The same, as NFKD leaves ASCII as it is and folds its case as lower() does, but 20 times faster: it saves
         # 2.4 s of NCBITaxon's 3.0 M CURIEs' local parts (research/P-52).
-        return text.lower().lstrip()
+        return text.lower()
     # Unicode's compatibility caseless matching (D146) normalizes again after folding, as folding can leave a string
     # unnormalized (U+0345, a combining mark, folds to a letter that may need reordering against the marks around it).
     folded = unicodedata.normalize("NFKD", unicodedata.normalize("NFKD", text).casefold())
-    return "".join(char for char in folded if not unicodedata.combining(char)).lstrip()
+    return "".join(char for char in folded if not unicodedata.combining(char))
 
 
 def word_starts(normalized: str) -> list[int]:
