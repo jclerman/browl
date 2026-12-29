@@ -40,18 +40,18 @@ _RULES = r"""
     )*+
     | (?! (?<= [^{space}] ) {space_like} (?= {start} ) ) [^{space}]         # any other character but a space
 """
-"""The rules that split a text, as a verbose pattern of a token, with names for its sets of characters.
+"""The rules that split a text, as a verbose pattern of a token, with names for its character classes.
 
 A match can't start or end within a token, so what the first part joins is found only whole. Quantifiers are possessive,
 so that the time stays linear."""
 
 
 def _any_of(chars: str) -> str:
-    """Return a set of these characters and those that are the same (`_SAME_AS`)."""
+    """Return a regex character class of these characters and those that are the same (`_SAME_AS`)."""
     return f"[{re.escape(''.join(char + _SAME_AS[char] for char in chars))}]"
 
 
-_SETS = {
+_CLASSES = {
     "start": rf"[[\p{{L}}\p{{N}}]--{_any_of("'")}]",  # of a word; U+02BC is a letter in Unicode, but an apostrophe here
     "letter": r"\p{L}",
     "digit": r"\p{Nd}",
@@ -64,21 +64,42 @@ _SETS = {
 _SPACE = r"\s\x1c-\x1f"  # `str.isspace`
 
 _TOKEN = regex.compile(
-    _RULES.format(**_SETS, space=_SPACE, marks=r"\p{M}*+", word=rf"(?:{_SETS['start']}\p{{M}}*+)++"),
+    _RULES.format(**_CLASSES, space=_SPACE, marks=r"\p{M}*+", word=rf"(?:{_CLASSES['start']}\p{{M}}*+)++"),
     regex.VERBOSE | regex.VERSION1,
 )
 
 
-def _in_ascii(characters: str) -> str:
-    """Return a set of the ASCII characters that are in a set."""
-    return f"[{re.escape(''.join(filter(regex.compile(characters, regex.VERSION1).fullmatch, map(chr, range(128)))))}]"
+def _in_ascii(char_class: str) -> str:
+    r"""Return a regex character class of the ASCII characters that another one matches.
+
+    It's needed because ASCII text is split with `re`, which is several times as fast as `regex` at these rules, but
+    doesn't understand all of `regex`'s classes, such as `\p{L}`. Deriving `re`'s classes from those, not writing them
+    out by hand, keeps the two patterns' rules the same.
+
+    Args:
+        char_class: The character class, as a pattern for `regex`, e.g. `[abc]` or `\p{L}`.
+
+    Returns:
+        A character class that lists those characters, escaped, once each.
+
+    Examples:
+        >>> _in_ascii("[abcABC]")
+        '[ABCabc]'
+        >>> _in_ascii("[aA\u00e9]")
+        '[Aa]'
+        >>> _in_ascii(r"\p{Nd}")
+        '[0123456789]'
+    """
+    pattern = regex.compile(char_class, regex.VERSION1)
+    matched = "".join(char for char in map(chr, range(128)) if pattern.fullmatch(char))
+    return f"[{re.escape(matched)}]"
 
 
-_ASCII_SETS = {name: _in_ascii(characters) for name, characters in _SETS.items()}
+_ASCII_CLASSES = {name: _in_ascii(char_class) for name, char_class in _CLASSES.items()}
 # The same rules for ASCII text, which has no marks. `re` is several times as fast at them, which nearly halves the
 # hook's time on NCBITaxon (research/P-88).
 _ASCII_TOKEN = re.compile(
-    _RULES.format(**_ASCII_SETS, space=_SPACE, marks="", word=f"{_ASCII_SETS['start']}++"), re.VERBOSE | re.ASCII
+    _RULES.format(**_ASCII_CLASSES, space=_SPACE, marks="", word=f"{_ASCII_CLASSES['start']}++"), re.VERBOSE | re.ASCII
 )
 
 _VARIANTS = str.maketrans({variant: char for char, variants in _SAME_AS.items() for variant in variants})
