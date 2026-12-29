@@ -4526,8 +4526,8 @@ go into this document.
 | P-85 | Every route in `admin/docs`, the website's in sections of their own, but for a short list of exceptions that a test checks; each Swagger page says what it covers (2.13) | U-42 | P-33 | To do | [#379](https://github.com/jclerman/browl/issues/379) |
 | P-87 | Make the search index smaller: store each distinct value once, numbered in the values' sort order, and the entity types as numbers, with the same results and about the same speed; first measure size, build time and query time on RadLex and NCBITaxon, and change nothing if it isn't worth it (2.5, 2.6) | | P-41, P-42 | To do | [#388](https://github.com/jclerman/browl/issues/388) |
 | P-88 | An internal function that finds the entities mentioned in a text, by name, CURIE, ID or IRI: one tokenizer for names and text, a marisa-trie of the names, IDs, CURIEs and IRIs, and a table from each name to the annotation values it came from, both built at pre-caching; an entity's own ID before another's value; the longest of overlapping matches; guards against false ones, chosen by measuring; settings for the ID properties and for those whose names have a low confidence; a tag for names of only stop words; prose by a property's longer values too (2.6; 3, Entity mentions in prose) | U-53, U-54 | P-42, P-52 | Done | [#401](https://github.com/jclerman/browl/issues/401) |
-| P-89 | Links to the entities mentioned in prose values, on entity pages and the home page, with a choice where a mention names several, a setting to turn off links by name, and one to leave out names of only stop words, linked by default; low-confidence names aren't linked (3, Entity mentions in prose) | U-53 | P-88 | To do | [#402](https://github.com/jclerman/browl/issues/402) |
-| P-90 | An API route that finds the entity mentions in a text a client sends, by low-confidence names too if asked, with each name's confidence and whether it's only stop words (3, Entity mentions in prose) | U-54 | P-88, P-33 | To do | [#403](https://github.com/jclerman/browl/issues/403) |
+| P-89 | Links to the entities mentioned in prose values, on entity pages and the home page, with a choice where a mention names several, a setting to turn off links by name, one for the types of entity to link, so that properties can be left out, and one to leave out names of only stop words, linked by default; low-confidence names aren't linked (3, Entity mentions in prose) | U-53 | P-88 | To do | [#402](https://github.com/jclerman/browl/issues/402) |
+| P-90 | An API route that finds the entity mentions in a text a client sends, of the types of entity it chooses, by low-confidence names too if asked, with each name's confidence and whether it's only stop words (3, Entity mentions in prose) | U-54 | P-88, P-33 | To do | [#403](https://github.com/jclerman/browl/issues/403) |
 | P-21 | Page cache keyed by generation | O-10, N-3 | P-16 | Done | [#40](https://github.com/jclerman/browl/issues/40) |
 | P-22 | Google sign-in, admin-route protection, dev no-auth mode (cancelling a job: P-36) | A-1, O-6, O-7 | P-6 | Done | [#17](https://github.com/jclerman/browl/issues/17) |
 | P-23 | Admin list management page and persistence | A-7 | P-22 | Done | [#19](https://github.com/jclerman/browl/issues/19) |
@@ -4659,7 +4659,8 @@ aren't usages: the Usage tab (U-26) lists only axioms.
     (`STOP_WORDS`), isn't blocked: it matches in the same case (below), and is tagged as a stop word, unless it's all in
     capitals with at least 2 letters. RadLex's "with" and "In" (indium) are tagged; "US" (ultrasound) and "CAN" aren't.
     The tag doesn't lower the confidence. With both, a caller can decide whether to use a match, or look at the text
-    around it. A mention by ID has neither, as it's always certain.
+    around it: pages link such names by default, and a setting leaves them out (P-89), and the API gives both (P-90). A
+    mention by ID has neither, as it's always certain.
   - **Which types of entity:** a caller says that too, by default all. Relations' names are often plain verbs
     ("contains", "connects"), so links to them may be clutter in one ontology and wanted in another: P-89 makes that a
     setting, and P-90 a parameter. Entities of other types are as if the ontology didn't have them, so they can't hide
@@ -4717,6 +4718,7 @@ aren't usages: the Usage tab (U-26) lists only axioms.
       `MRI:confluent`, "gyrus.the". Nor is a whole IRI right after a word and a colon: `url:http://x/A`.
     - A sentence that starts with a single capital, without a space before it, is joined: "nerve.A small".
     - "E.coli" isn't "E. coli", nor `HP: 0001250` `HP:0001250`.
+    - "½" is one token, `1⁄2` with the fraction slash (U+2044), so it matches neither "1/2" nor "1⁄2" written out.
     - `EC:1.1.1` is still found in `EC:1.1.1.n1`, as a period between a digit and a letter splits.
   - **Finding matches: a word trie** of the names' tokens. From each token of the text, the walk extends the run one
     token at a time while some name starts with it, and records _each_ run that is a whole name. A run directly followed
@@ -4740,26 +4742,27 @@ aren't usages: the Usage tab (U-26) lists only axioms.
       written, its property, its language and its entity, so a match leads to the exact annotations behind it, as well
       as to the entities. An entity can have several, e.g. a label "T-cell" and a synonym "T cell".
   - **Bounds:** a name of more than 50 tokens (`MAX_NAME_TOKENS`), or 1,000 characters (`browl.trie.MAX_KEY_CHARS`), is
-    left out, so a freak label can't break or bloat the build. So a walk reads at most that much from each token of the
-    text, however long the text or its tokens, and the work grows with the text's length, not its square. All the names
-    and IDs together may cost 750 MB (`KEY_BUDGET_BYTES`, 1.8 times NCBITaxon's; 2.5, The mentions' trie), or the load
-    fails. So the trie, at most 1.1 times as large as they are, fits in a SQLite value, of at most 1 GB. A name on very
-    many entities gives at most 100 names (`MAX_NAMES`), exact ones before low-confidence ones, and an ID of very many
-    at most 100 entities; the mention says there are more. No more than that are read for an ID, however many spellings
-    of it the text has. The guards on case and language apply before that limit, so a name on more entities is still
-    found in the text's language. For that, all of a name's values may be read, but once per text, in however many cases
-    the text has it. The caller limits the text's length.
+    left out, so a freak label can't break or bloat the build. A value of over 10,000 characters (`MAX_VALUE_CHARS`)
+    isn't even split into tokens. So a walk reads at most that much from each token of the text, however long the text
+    or its tokens, and the work grows with the text's length, not its square. All the names and IDs together may cost
+    750 MB (`KEY_BUDGET_BYTES`, 1.8 times NCBITaxon's; 2.5, The mentions' trie), or the load fails. So the trie, at most
+    1.1 times as large as they are, fits in a SQLite value, of at most 1 GB. A name on very many entities gives at most
+    100 names (`MAX_NAMES`), exact ones before low-confidence ones, and an ID of very many at most 100 entities; the
+    mention says there are more. No more than that are read for an ID, however many spellings of it the text has. The
+    guards on case and language apply before that limit, so a name on more entities is still found in the text's
+    language. For that, all of a name's values may be read, but once per text, in however many cases the text has it.
+    The caller limits the text's length.
   - **Plurals** ("T cells" for "T cell") aren't matched at first. That misses about one mention in ten (9–12% on
     RadLex, HPO and Uberon), "cells" above all; plurals that are synonyms are found.
   - **The lookup: marisa-trie,** a compact trie that can't be changed once built, as the derived data isn't either. It
     holds strings, so its keys are the tokens joined by spaces, with one at the end so that only whole tokens match. A
     wrapper in `browl/trie.py`, `TokenTrie`, hides that; `Trie` there is the reference implementation it's tested
     against.
-  - **Stored in the derived database,** as the one row of `mention_trie`, and loaded once per generation. The first plan
-    was a file of its own, memory-mapped so that processes share it. In the database it's swapped in, checked by the
-    build keys and deleted with everything else, with no second file to keep in step, and it's small enough for each
-    process to have a copy: 36 MiB on NCBITaxon, loaded in 33 ms, and about 1 MiB on HPO, Uberon and RadLex.
-    If browl runs many processes on an ontology of NCBITaxon's size, reconsider the file.
+  - **Stored in the derived database,** as the one row of `mention_trie`, and loaded once per generation. There it's
+    swapped in, checked by the build keys and deleted with everything else. Processes could share a memory-mapped file,
+    but that would be a second file to keep in step, and the trie is small enough for each process to have a copy: 36
+    MiB on NCBITaxon, loaded in 33 ms, and about 1 MiB on HPO, Uberon and RadLex. If browl runs many processes on an
+    ontology of NCBITaxon's size, reconsider the file.
   - **Why marisa-trie:** three tries were compared (2026-12-28, Apple M3 Pro), without the mapping to values. They found
     the same matches:
 
@@ -4769,8 +4772,6 @@ aren't usages: the Usage tab (U-26) lists only axioms.
     | pygtrie 2.6.2 | 33 MB, 0.85 µs | 744 MB, 0.96 µs |
     | marisa-trie 1.4.2 | 0.6 MB, 0.44 µs | 18 MB, 0.50 µs |
 
-    The first plan, a prefix seek in a SQLite table for each step of the walk, was to save memory, which marisa-trie
-    does too. It wasn't measured.
   - **Not spaCy** (3.8.21, tried 2026-12-28): its tokenizer would still need browl's rules to agree with search, its
     `PhraseMatcher` does what a trie does, and it adds about 130 MB of installed packages. Reconsider it if matching
     needs more of what it offers, such as lemmas for plurals.
@@ -4778,11 +4779,12 @@ aren't usages: the Usage tab (U-26) lists only axioms.
     1.2 ms at p95 on HPO and Uberon (under 20 ms at most), against N-3's 300 ms; a million characters of hostile text
     take 4 s at most, when it's all different names.
 - **The route:** `POST api/v1/mentions`, access as for the other entity routes (2.13). It's read-only, but takes the
-  text in the body, as text to annotate can be long; 2.13's API description says so when it's built. It takes the
-  text, capped in size by a setting of its own (much larger than search's `MAX_QUERY_CHARS`, 1,000 characters), and
-  whether names count, which properties' (by default, those the links use), and whether low-confidence ones do, and
-  returns the mentions in text order, with each entity's IRI, CURIE, display name and page URL, and the names that
-  matched (U-54): each one's value as written, property, language and confidence, and whether it's only stop words.
+  text in the body, as text to annotate can be long; 2.13's API description says so when it's built. It takes the text,
+  capped in size by a setting of its own (much larger than search's `MAX_QUERY_CHARS`, 1,000 characters), its language
+  if known, which types of entity to find (by default, all), whether names count, which properties' (by default, those
+  the links use), and whether low-confidence ones do, and returns the mentions in text order, with each entity's IRI,
+  CURIE, display name and page URL, and the names that matched (U-54): each one's value as written, property, language
+  and confidence, and whether it's only stop words.
   - **Spans:** each mention gives an `offset` and `length` into the text as sent, not its normalized form (which can
     differ in length), so a client can wrap each span in a link without searching the text again. A name mentioned
     twice is two mentions. Mentions don't overlap (the longest match wins), so a client can apply them in order.

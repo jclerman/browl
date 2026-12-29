@@ -13,6 +13,7 @@ from collections.abc import Collection, Iterator
 from pathlib import Path
 
 from browl import derived, trie_builder
+from browl.derived import placeholders
 from browl.jobtypes import StageError
 from browl.names import properties_by_iri
 from browl.precache.core import PreCacheContext, hook
@@ -20,6 +21,10 @@ from browl.process import run_process
 from browl.settings import Settings
 from browl.tokenizer import words
 from browl.trie import MAX_KEY_CHARS, TokenTrie
+
+MAX_VALUE_CHARS = 10 * MAX_KEY_CHARS
+"""The longest value whose tokens are read: a longer one, which can have millions, is left out as too long. A key is
+shorter than its value only by what the tokenizer leaves out, mostly repeated spaces."""
 
 MAX_NAME_TOKENS = 50
 """The most tokens of a name or identifier; a longer one, or one whose key is longer than `browl.trie.MAX_KEY_CHARS`, is
@@ -202,11 +207,6 @@ def iri_id(iri: str) -> str | None:
     return last if prefix and any(char.isdecimal() for char in number) else None
 
 
-def placeholders(values: Collection[object]) -> str:
-    """Return a placeholder for each value, for an SQL list."""
-    return ", ".join("?" * len(values))
-
-
 def _id_keys(connection: sqlite3.Connection, id_properties: Collection[str]) -> Iterator[tuple[str, str, int]]:
     """Yield the key of each of the entities' own IDs, with the entity's type and id; some repeatedly."""
     for entity, type_, iri, curie in connection.execute("SELECT id, type, iri, curie FROM entity"):
@@ -223,6 +223,8 @@ def _id_keys(connection: sqlite3.Connection, id_properties: Collection[str]) -> 
 
 def _key(text: str) -> str | None:
     """Return the trie's key of a name or identifier; None if it has no tokens, or is too long."""
+    if len(text) > MAX_VALUE_CHARS:
+        return None
     tokens = words(text)
     if not 0 < len(tokens) <= MAX_NAME_TOKENS:
         return None

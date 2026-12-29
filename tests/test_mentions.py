@@ -16,7 +16,7 @@ from browl.enums import EntityType, MentionMatchedBy, NameConfidence
 from browl.mentions import MAX_NAMES, Mention, MentionFinder, MentionIndex
 from browl.mentions import find_mentions as find_with_index
 from browl.precache.keys import build_keys
-from browl.precache.mentions import MAX_NAME_TOKENS
+from browl.precache.mentions import MAX_NAME_TOKENS, MAX_VALUE_CHARS
 from browl.precache.stage import HOOKS
 from browl.precache.values import OBO_IN_OWL
 from browl.rdf import RDFS
@@ -299,6 +299,8 @@ def test_languages(built: sqlite3.Connection) -> None:
     assert found(text, find_mentions(built, text, language="FR-ca")) == [("main", ["Hand"]), ("T cell", ["TCell"])]
     assert found(text, find_mentions(built, text, language="frm")) == [("T cell", ["TCell"])]
     assert found(text, find_mentions(built, text, language="f")) == [("T cell", ["TCell"])]
+    for none in ("", "\0", "\ud800", "fr\udfff"):
+        assert found(text, find_mentions(built, text, language=none)) == [("T cell", ["TCell"])]
 
 
 def test_ids_ignore_language(data_dir: Path) -> None:
@@ -606,6 +608,8 @@ def test_bounds(data_dir: Path) -> None:
         (f"{EX}Longest", LABEL, longest, None),
         (f"{EX}Longer", LABEL, f"longer {longest}", None),
         (f"{EX}Wide", LABEL, "w" * MAX_KEY_CHARS, None),
+        (f"{EX}Spaced", LABEL, "spaced out".center(MAX_VALUE_CHARS), None),
+        (f"{EX}Sparse", LABEL, "too spaced out".center(MAX_VALUE_CHARS + 1), None),
         *((f"{EX}{n}", LABEL, "common", None) for n in range(MAX_NAMES + 1)),
         *((f"{EX}{n}", LABEL, "shared", None) for n in range(MAX_NAMES)),
     ]
@@ -615,6 +619,7 @@ def test_bounds(data_dir: Path) -> None:
         (after,) = find_mentions(connection, f"longer {longest}")
         assert after.start == len("longer ")
         assert find_mentions(connection, "w" * MAX_KEY_CHARS) == []
+        assert found("too spaced out", find_mentions(connection, "too spaced out")) == [("spaced out", ["Spaced"])]
         (common, shared) = find_mentions(connection, "common, shared")
         assert (len(common.entities), len(common.names), common.more) == (MAX_NAMES, MAX_NAMES, True)
         assert (len(shared.entities), shared.more) == (MAX_NAMES, False)

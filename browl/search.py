@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Annotated, Any, NamedTuple
 from pydantic import AfterValidator, Field
 from pydantic.dataclasses import dataclass as validated_dataclass
 
-from browl.derived import DerivedReader, PerGeneration
+from browl.derived import DerivedReader, PerGeneration, placeholders
 from browl.enums import EntityType, SearchMatchedBy
 from browl.names import LAST_CHAR, language_ranks, normalize, word_starts
 from browl.rdf import IRI
@@ -1048,8 +1048,8 @@ def _types(
     """Return each IRI's types that the filter allows, in `EntityType` order."""
     found: dict[str, set[EntityType]] = {iri: set() for iri in iris}
     if iris:
-        placeholders = ", ".join("?" * len(iris))  # at most MAX_LIMIT
-        for iri, kind in connection.execute(f"SELECT iri, type FROM entity WHERE iri IN ({placeholders})", iris):
+        # At most MAX_LIMIT.
+        for iri, kind in connection.execute(f"SELECT iri, type FROM entity WHERE iri IN ({placeholders(iris)})", iris):
             found[iri].add(EntityType(kind))
     return {
         iri: tuple(kind for kind in EntityType if kind in kinds and (allowed is None or kind in allowed))

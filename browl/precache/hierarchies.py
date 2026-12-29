@@ -11,6 +11,7 @@ import numpy as np
 import numpy.typing as npt
 from pyroaring import BitMap
 
+from browl.derived import placeholders
 from browl.enums import EntityType
 from browl.fuseki import NamedQuery
 from browl.jobtypes import StageError
@@ -125,10 +126,10 @@ def _fill(hierarchy: EntityType, connection: sqlite3.Connection) -> None:
     Raises:
         StageError: The hierarchy is too dense to count its descendants within `DESCENDANT_BUDGET`.
     """
-    outside = ", ".join("?" * len(OUTSIDE))
     # Nodes are numbered in IRI order, so a group's representative, its lowest number, is its first IRI.
     cursor = connection.execute(
-        f"SELECT id FROM entity WHERE type = ? AND iri NOT IN ({outside}) ORDER BY iri", (hierarchy, *OUTSIDE)
+        f"SELECT id FROM entity WHERE type = ? AND iri NOT IN ({placeholders(OUTSIDE)}) ORDER BY iri",
+        (hierarchy, *OUTSIDE),
     )
     ids = np.fromiter((row[0] for row in cursor), np.int64)
     count = len(ids)

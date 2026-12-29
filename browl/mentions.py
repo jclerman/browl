@@ -11,10 +11,10 @@ from collections.abc import Collection, Generator, Iterable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 
-from browl.derived import DerivedReader, Entity, PerGeneration, entities_where
+from browl.derived import DerivedReader, Entity, PerGeneration, entities_where, placeholders
 from browl.enums import EntityType, MentionMatchedBy, NameConfidence
 from browl.names import properties_by_iri
-from browl.precache.mentions import default_properties, placeholders, with_sub_properties
+from browl.precache.mentions import default_properties, with_sub_properties
 from browl.rdf import IRI
 from browl.settings import Settings
 from browl.tokenizer import Token, cased_words, normalized, tokenize, words
@@ -43,7 +43,7 @@ MAX_NAMES = 100
 """The most names a mention gives, or entities by ID (`Mention.more`), because any number of entities can share either.
 Exact names come before low-confidence ones, which only fill the places left."""
 
-_SURROGATE = re.compile("[\ud800-\udfff]")  # alone, as a string's pairs are one character
+_SURROGATE = re.compile("[\ud800-\udfff]")  # alone, because a string's pairs are one character
 _SIGNS = frozenset("+-")
 _WORD = re.compile(r"[^\W_]+")  # of a name's tokens, as several can be one token: "of:the"
 
@@ -208,7 +208,8 @@ def find_mentions(
         properties: The IRIs of the properties whose names count, whatever their confidence, without their
             sub-properties unless listed too. Only those in `MentionIndex.properties` have names to find. None for all
             of these, but for the low-confidence ones, unless `include_low_confidence`.
-        language: The text's language tag, if known: names tagged with another language don't count.
+        language: The text's language tag, if known: names tagged with another language don't count. Any string will
+            do: one that's no tag is another language than any name's.
         types: The types of entity to find; the others are as if the ontology didn't have them. So a caller can leave
             out relations, such as "contains", with all but `browl.derived.PROPERTY_TYPES`.
         include_low_confidence: Whether low-confidence names count too, if `properties` is None; it changes nothing
@@ -216,11 +217,16 @@ def find_mentions(
     """
     if properties is None:
         properties = index.properties.keys() - (frozenset() if include_low_confidence else index.low_confidence)
-    lookup = _Lookup(connection, index, properties, language, types)
-    text = _SURROGATE.sub("\ufffd", text)
+    lookup = _Lookup(connection, index, properties, None if language is None else _storable(language), types)
+    text = _storable(text)
     tokens = normalized(tokenize(text))
     matches = (match for match in index.trie.matches([token.text for token in tokens]) if not _signed(tokens, match))
     return [mention for _, mention in _without_overlaps(lookup.mentions(text, tokens, matches), len(tokens))]
+
+
+def _storable(text: str) -> str:
+    """Return a text without lone surrogates, which SQLite refuses."""
+    return _SURROGATE.sub("\ufffd", text)
 
 
 def _signed(tokens: Sequence[Token], match: Match) -> bool:

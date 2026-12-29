@@ -232,12 +232,7 @@ def percentile(counts: Counter[int], percent: int) -> int:
         >>> percentile(Counter({1: 9, 20: 1}), 90), percentile(Counter({1: 8, 20: 2}), 90)
         (1, 20)
     """
-    total = counts.total()
-    if not total:
-        raise ValueError("no numbers")
-    rank = -(-total * percent // 100)
-    ordered = sorted(counts)
-    return ordered[bisect.bisect_left(list(itertools.accumulate(counts[number] for number in ordered)), rank)]
+    return _number_at(counts, -(-counts.total() * percent // 100) - 1)
 
 
 def median(counts: Counter[int]) -> float:
@@ -250,15 +245,15 @@ def median(counts: Counter[int]) -> float:
         3.5
     """
     total = counts.total()
-    if not total:
+    return (_number_at(counts, (total - 1) // 2) + _number_at(counts, total // 2)) / 2
+
+
+def _number_at(counts: Counter[int], index: int) -> int:
+    """Return the number at an index, from 0, of the sorted list of the numbers a histogram counts."""
+    if not counts.total():
         raise ValueError("no numbers")
     ordered = sorted(counts)
-    cumulative = list(itertools.accumulate(counts[number] for number in ordered))
-
-    def at(index: int) -> int:
-        return ordered[bisect.bisect_right(cumulative, index)]
-
-    return (at((total - 1) // 2) + at(total // 2)) / 2
+    return ordered[bisect.bisect_right(list(itertools.accumulate(counts[number] for number in ordered)), index)]
 
 
 def create_staging(connection: sqlite3.Connection) -> None:

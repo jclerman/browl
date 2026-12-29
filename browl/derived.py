@@ -386,6 +386,11 @@ def entities_with_iri(connection: sqlite3.Connection, iri: str) -> list[Entity]:
     return entities_where(connection, "iri = ?", (iri,))
 
 
+def placeholders(values: Collection[object]) -> str:
+    """Return a placeholder for each value, for an SQL list."""
+    return ", ".join("?" * len(values))
+
+
 def entities_where(connection: sqlite3.Connection, condition: str, parameters: Collection[Any]) -> list[Entity]:
     """Return the entities that meet an SQL condition on `entity`, by IRI then type.
 
