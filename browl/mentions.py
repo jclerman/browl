@@ -13,13 +13,7 @@ from itertools import islice
 from browl.derived import DerivedReader, Entity, PerGeneration, entities_where
 from browl.enums import EntityType, MentionMatchedBy
 from browl.names import properties_by_iri
-from browl.precache.mentions import (
-    default_properties,
-    id_property_iris,
-    iri_id,
-    placeholders,
-    with_sub_properties,
-)
+from browl.precache.mentions import default_properties, placeholders, with_sub_properties
 from browl.rdf import IRI
 from browl.settings import Settings
 from browl.tokenizer import Token, cased_words, tokenize, words
@@ -44,11 +38,10 @@ FUNCTION_WORDS = frozenset(
 """English words that say how others relate. A name made only of them doesn't match."""
 
 MAX_NAMES = 100
-"""The most names a mention gives (`Mention.more`), as a name can be on any number of entities."""
+"""The most names a mention gives, or entities by ID (`Mention.more`), as any number of entities can share either."""
 
 _SURROGATE = re.compile("[\ud800-\udfff]")  # alone, as a string's pairs are one character
 _SIGNS = frozenset("+-")
-_SEPARATOR = ":"  # of an ID, as its token; `_` is the same token
 
 type _Names = tuple[tuple[Entity, ...], tuple[MatchedName, ...], bool]  # as `Mention` has them
 
@@ -80,7 +73,7 @@ class Mention:
         by: How it matched.
         entities: The entities it names, by IRI, then type: a punned IRI has one for each of its types.
         names: The names that matched, in the entities' order; none unless `by` is `NAME`.
-        more: Whether more than `MAX_NAMES` values matched, so there are names, and maybe entities, it doesn't give.
+        more: Whether more than `MAX_NAMES` names matched, or entities by ID, so it doesn't give them all.
     """
 
     start: int
@@ -97,37 +90,29 @@ class MentionIndex:
 
     Attributes:
         trie: The names and identifiers (`mention_trie`).
-        properties: The properties whose values it has, by IRI, with their ids.
+        properties: The properties whose values are names in it, by IRI, with their ids.
         linked: The IRIs of those whose names count by default: those a search reads by default, but for
             `UNLINKED_NAME_PROPERTIES` and their sub-properties.
-        id_properties: The ids of the ID properties (`ID_PROPERTIES`), and of their sub-properties.
-        namespaces: The namespaces of the IRIs that end with an ID (`mention_namespace`).
     """
 
     trie: TokenTrie
     properties: Mapping[str, int]
     linked: frozenset[str]
-    id_properties: frozenset[int]
-    namespaces: tuple[str, ...]
 
     @classmethod
     def read(cls, connection: sqlite3.Connection, settings: Settings) -> "MentionIndex":
-        """Read it from the database, which must have been built with the same `ID_PROPERTIES` and `EXTRA_PREFIXES`."""
+        """Read it from the database, which must have been built with the same `EXTRA_PREFIXES`."""
         (data,) = connection.execute("SELECT trie FROM mention_trie").fetchone()
-        ids = with_sub_properties(connection, id_property_iris(settings))
         names = default_properties(connection)
         unlinked = properties_by_iri(settings.unlinked_name_properties, settings)
         linked = names - with_sub_properties(connection, unlinked)
         properties = {
-            iri: id_ for iri, id_ in connection.execute("SELECT iri, id FROM search_property") if id_ in names | ids
+            iri: id_ for iri, id_ in connection.execute("SELECT iri, id FROM search_property") if id_ in names
         }
-        namespaces = tuple(namespace for (namespace,) in connection.execute("SELECT namespace FROM mention_namespace"))
         return cls(
             TokenTrie.from_bytes(data),
             properties,
             frozenset(iri for iri, id_ in properties.items() if id_ in linked),
-            frozenset(ids),
-            namespaces,
         )
 
 
@@ -176,10 +161,11 @@ def find_mentions(
     """Return the mentions of entities in a text, in order; no two overlap.
 
     An entity is mentioned by one of its own IDs, or by a name. Its IDs are its IRI, its CURIE, the end of its IRI
-    (`browl.precache.mentions.iri_id`) and its values of the ID properties. They match exactly, but that all except the
-    IRI can have either `_` or `:` as their separator, the last of either in them. A name matches if its tokens do
-    (`browl.tokenizer`) and the guards allow it (`_may_name`, `ANY_CASE_CHARS`, the language). A run of tokens that's an
-    ID mentions only the entities whose own it is, not those that have it as a name, such as a former ID.
+    (`browl.precache.mentions.iri_id`) and its values of the ID properties. IDs and names match if their tokens do
+    (`browl.tokenizer`), so in any case, and with `_` for `:`; a name only if the guards allow it too (`_may_name`,
+    `ANY_CASE_CHARS`, the language). A run of tokens that's an ID mentions only the entities whose own it is, not those
+    that have it as a name, such as a former ID. If it's the ID of several, and exactly the IRI or CURIE of some, it
+    mentions only those: `ex:Disease` isn't `ex:disease`.
 
     Of overlapping matches, the longest is taken, in tokens, then the leftmost, once those that name nothing that counts
     are dropped. So to leave out an entity, such as the page's own, drop it from the result: a mention within one of its
@@ -188,8 +174,9 @@ def find_mentions(
 
     The time it takes grows with the text's length, not its square: a token starts at most
     `browl.precache.mentions.MAX_NAME_TOKENS` matches, each found within `browl.trie.MAX_KEY_CHARS` characters and
-    giving at most `MAX_NAMES` names. To find those, it may read past all of a name's values in other languages or, if
-    it's short, cases, but only once a text. The caller limits the text's length.
+    giving at most `MAX_NAMES` names or entities. To find names, it may read past all of a name's values in other
+    languages or, if it's short, cases, but only once per text, or per case it's written in. The caller limits the
+    text's length.
 
     Args:
         connection: The derived database.
@@ -254,7 +241,8 @@ class _Lookup:
         self._iris = {id_: IRI.trusted(iri) for iri, id_ in index.properties.items()}
         self._language = None if language is None else f"{language.partition('-')[0].lower()}-"
         self._types = tuple(types)
-        self._identified: dict[str, tuple[MentionMatchedBy, _Names] | None] = {}
+        self._identified: dict[int, tuple[Sequence[Entity], bool]] = {}
+        self._exact: dict[str, Sequence[Entity]] = {}
         self._named: dict[tuple[int, tuple[str, ...] | None], _Names | None] = {}
 
     def mention(self, text: str, tokens: Sequence[Token], name: int) -> Mention | None:
@@ -267,12 +255,9 @@ class _Lookup:
         """
         start, end = tokens[0].start, tokens[-1].end
         written = text[start:end]
-        if written not in self._identified:
-            separated = any(token.text == _SEPARATOR for token in tokens)
-            self._identified[written] = self._by_id(written, name, separated)
-        if (identified := self._identified[written]) is not None:
-            by, (entities, _, more) = identified
-            return Mention(start, end, by, entities, more=more)
+        entities, more = self._by_id(written, name)
+        if entities:
+            return Mention(start, end, _matched_by(written, entities), tuple(entities), more=more)
         folded = [token.text for token in tokens]
         if not _may_name(folded):
             return None
@@ -283,34 +268,40 @@ class _Lookup:
             return None
         return Mention(start, end, MentionMatchedBy.NAME, *named)
 
-    def _by_id(self, text: str, name: int, separated: bool) -> tuple[MentionMatchedBy, _Names] | None:
-        """Return the entities one of whose own IDs a text is, and which it is; None if there are none.
+    def _by_id(self, written: str, name: int) -> tuple[Sequence[Entity], bool]:
+        """Return the entities whose own ID a text is, at most `MAX_NAMES`, and if there are more.
+
+        Only a tie is settled by how the text is written, and by the indexes on `entity`, not by going through the
+        entities that tie: there can be any number, and the text can have the ID in any number of spellings.
 
         Args:
-            text: The text.
+            written: The text.
             name: Its number in the trie.
-            separated: Whether it has a separator, without which it's no IRI, CURIE or end of one.
         """
-        spellings = _spellings(text)
-        entities: list[Entity] = []
-        if separated:
-            underscored = spellings[0]
-            iris = {text, *(f"{namespace}{underscored}" for namespace in self._index.namespaces)}
-            iris = {iri for iri in iris if iri == text or iri_id(iri) == underscored}
-            for column, values in (("iri", iris), ("curie", spellings)):  # each by its index with the type
-                condition = f"type IN ({placeholders(self._types)}) AND {column} IN ({placeholders(values)})"
-                entities += entities_where(self._connection, condition, [*self._types, *values])
-        named, more = self._values(name, self._index.id_properties, lambda value: value in spellings)
-        entities += self._entities(named)
-        if not entities:
-            return None
-        by = MentionMatchedBy.ID
-        if any(entity.iri == text for entity in entities):
-            by = MentionMatchedBy.IRI
-        elif any(entity.curie == text for entity in entities):
-            by = MentionMatchedBy.CURIE
-        distinct = {entity.id: entity for entity in entities}.values()
-        return by, (tuple(sorted(distinct, key=lambda entity: (entity.iri, entity.type))), (), more)
+        if name not in self._identified:
+            self._identified[name] = self._with_id(name)
+        entities, more = self._identified[name]
+        if len(entities) < 2:
+            return entities, more
+        if written not in self._exact:
+            types = placeholders(self._types)
+            # Each by its own index: with OR, SQLite may read every entity of the types.
+            iris = f"SELECT id FROM entity WHERE iri = ? AND type IN ({types})"
+            curies = f"SELECT id FROM entity WHERE type IN ({types}) AND curie = ?"
+            self._exact[written] = entities_where(
+                self._connection, f"id IN ({iris} UNION {curies})", [written, *self._types, *self._types, written]
+            )
+        exact = self._exact[written]
+        return (exact, False) if exact else (entities, more)
+
+    def _with_id(self, name: int) -> tuple[Sequence[Entity], bool]:
+        """Return the first `MAX_NAMES` entities with an ID in the trie, given its number, and if there are more."""
+        rows = self._connection.execute(
+            f"SELECT entity FROM mention_id WHERE name = ? AND type IN ({placeholders(self._types)}) LIMIT ?",
+            (name, *self._types, MAX_NAMES + 1),
+        )
+        ids = [id_ for (id_,) in rows]
+        return self._entities(ids[:MAX_NAMES]), len(ids) > MAX_NAMES
 
     def _by_name(self, name: int, cased: tuple[str, ...] | None) -> _Names | None:
         """Return what a name in the trie names; None if nothing that counts.
@@ -327,7 +318,7 @@ class _Lookup:
         )
         if not names:
             return None
-        entities = self._entities(names)
+        entities = self._entities({matched.entity for matched in names})
         order = {entity.id: place for place, entity in enumerate(entities)}
         names.sort(key=lambda matched: (order[matched.entity], matched.property, matched.value, matched.language or ""))
         return tuple(entities), tuple(names), more
@@ -366,21 +357,18 @@ class _Lookup:
         rows.close()
         return values[:MAX_NAMES], len(values) > MAX_NAMES
 
-    def _entities(self, values: Iterable[MatchedName]) -> list[Entity]:
-        """Return the entities that values are on, by IRI, then type."""
-        ids = {value.entity for value in values}
+    def _entities(self, ids: Collection[int]) -> list[Entity]:
+        """Return the entities with these ids, by IRI, then type."""
         return entities_where(self._connection, f"id IN ({placeholders(ids)})", ids) if ids else []
 
 
-def _spellings(id_: str) -> tuple[str, ...]:
-    """Return an ID with `_`, then `:`, as its separator, which is the last of either; or alone, if it has none.
-
-    Examples:
-        >>> _spellings("APOLLO_SV:00000001"), _spellings("RID1301")
-        (('APOLLO_SV_00000001', 'APOLLO_SV:00000001'), ('RID1301',))
-    """
-    at = max(id_.rfind("_"), id_.rfind(":"))
-    return (id_,) if at < 0 else tuple(f"{id_[:at]}{separator}{id_[at + 1 :]}" for separator in "_:")
+def _matched_by(written: str, entities: Iterable[Entity]) -> MentionMatchedBy:
+    """Return which ID of the entities a text is: `ID` unless it's exactly the IRI or CURIE of one."""
+    if any(entity.iri == written for entity in entities):
+        return MentionMatchedBy.IRI
+    if any(entity.curie == written for entity in entities):
+        return MentionMatchedBy.CURIE
+    return MentionMatchedBy.ID
 
 
 def _may_name(tokens: Sequence[str]) -> bool:

@@ -142,10 +142,11 @@ def main() -> None:
         report["peak before and after, MB"] = [round(peak), round(peak_mb())]
     connection = derived.connect(DATA / name, 1, {"research": "P-88"})
     report["names"] = connection.execute("SELECT count(*), count(DISTINCT name) FROM mention_name").fetchone()
+    report["IDs"] = connection.execute("SELECT count(*), count(DISTINCT name) FROM mention_id").fetchone()
     report["trie, MB"] = round(connection.execute("SELECT length(trie) FROM mention_trie").fetchone()[0] / 2**20, 2)
     report["mention_name, MB"] = round(size_mb(connection, "mention_name"), 1)
+    report["mention_id, MB"] = round(size_mb(connection, "mention_id"), 1)
     report["file, MB"] = round((DATA / name / "derived/1.sqlite3").stat().st_size / 2**20)
-    report["namespaces"] = connection.execute("SELECT count(*) FROM mention_namespace").fetchone()[0]
     default = default_properties(connection)
     names_ = connection.execute(
         f"SELECT value FROM annotation_value WHERE length(value) > 50 AND property IN ({placeholders(default)})",

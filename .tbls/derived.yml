@@ -88,6 +88,13 @@ relations:
     def: mention_name.property references search_property.id
     cardinality: zero_or_more
     parentCardinality: exactly_one
+  - table: mention_id
+    columns: [entity]
+    parentTable: entity
+    parentColumns: [id]
+    def: mention_id.entity references entity.id
+    cardinality: zero_or_more
+    parentCardinality: exactly_one
   - table: search_value
     columns: [entity]
     parentTable: entity
@@ -411,18 +418,20 @@ comments:
       trie: The trie, as browl.trie.TokenTrie.to_bytes gives it.
   - table: mention_name
     tableComment: >-
-      From each name in mention_trie to the annotation values with its tokens, stored in key order. IRIs, CURIEs and the
-      IDs that IRIs end with have no rows, unless a value has the same tokens, as entity resolves them.
+      From each name in mention_trie to the annotation values with its tokens, stored in key order. IDs have no rows
+      here (see mention_id), unless a name has the same tokens.
     columnComments:
       name: The name's number in the trie (browl.trie.TokenTrie.id).
       property: The value's property (annotation_value.property), so a lookup reads only the names that count.
       value: The value, by its rowid in annotation_value.
-  - table: mention_namespace
+  - table: mention_id
     tableComment: >-
-      The namespaces of the entities whose IRIs end with an ID, such as HP_0001250, so the entity an ID is of can be
-      found by its IRI: at most 100, those of the most entities (browl.precache.mentions.MAX_NAMESPACES).
+      From each ID in mention_trie to the entities whose own it is: by their IRI, their CURIE, the ID their IRI ends
+      with, such as HP_0001250, or a value of an ID property (ID_PROPERTIES). Stored in key order.
     columnComments:
-      namespace: The IRIs' start, up to the ID.
+      name: The ID's number in the trie (browl.trie.TokenTrie.id), the same for all its spellings.
+      type: The entity's type (entity.type), so a lookup reads only the types that count.
+      entity: The entity (entity.id).
   - table: search_lane
     tableComment: >-
       The lanes of search_value: each (type, property, language_rank, word) group that has rows, with its longest

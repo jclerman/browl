@@ -14,7 +14,7 @@ from browl.enums import EntityType, MentionMatchedBy
 from browl.mentions import MAX_NAMES, Mention, MentionFinder, MentionIndex
 from browl.mentions import find_mentions as find_with_index
 from browl.precache.keys import build_keys
-from browl.precache.mentions import MAX_NAME_TOKENS, MAX_NAMESPACES
+from browl.precache.mentions import MAX_NAME_TOKENS
 from browl.precache.stage import HOOKS
 from browl.precache.values import OBO_IN_OWL
 from browl.rdf import RDFS
@@ -121,7 +121,7 @@ def found(text: str, mentions: Sequence[Mention]) -> list[tuple[str, list[str]]]
         ("1234 with the prose words", []),
         ("pH, PH, ph, a CT, Ct", [("pH", ["Short"]), ("CT", ["Tomography"])]),
         ("et al. AL Al", [("Al", ["Aluminum"])]),
-        ("http://example.org/heart", [("heart", ["Heart"])]),
+        ("http://example.com/heart", [("heart", ["Heart"])]),
         ("", []),
     ],
 )
@@ -194,19 +194,20 @@ def test_languages(built: sqlite3.Connection) -> None:
     [
         ("(HP:0001250)", [("HP:0001250", MentionMatchedBy.CURIE)]),
         ("HP_0001250, ex:Heart", [("HP_0001250", MentionMatchedBy.ID), ("ex:Heart", MentionMatchedBy.CURIE)]),
-        ("hp:0001250 Hp_0001250 HP:000125 HP:00012500", []),
-        ("ex:heart", [("heart", MentionMatchedBy.NAME)]),  # not the CURIE, whose case differs
+        ("hp:0001250 Hp_0001250", [("hp:0001250", MentionMatchedBy.ID), ("Hp_0001250", MentionMatchedBy.ID)]),
+        ("HP:000125 HP:00012500 HP0001250", []),
+        ("ex:heart", [("ex:heart", MentionMatchedBy.ID)]),
         (f"<{OBO}HP_0001250>", [(f"{OBO}HP_0001250", MentionMatchedBy.IRI)]),
-        (f"{OBO}HP:0001250", [("HP:0001250", MentionMatchedBy.CURIE)]),  # an IRI has only one spelling
+        (f"{OBO}HP:0001250", [(f"{OBO}HP:0001250", MentionMatchedBy.ID)]),
         ("https://example.net/HP_0001250?a", [("HP_0001250", MentionMatchedBy.ID)]),
         (f"(see {EX}Heart).", [(f"{EX}Heart", MentionMatchedBy.IRI)]),
         (f"{EX}Heart/b", [(f"{EX}Heart", MentionMatchedBy.IRI)]),
-        (f"{EX}heart", [("heart", MentionMatchedBy.NAME)]),
+        (f"{EX}heart", [(f"{EX}heart", MentionMatchedBy.ID)]),
         (f"{EX}Heartless", []),
     ],
 )
 def test_identifiers(built: sqlite3.Connection, text: str, expected: list[tuple[str, MentionMatchedBy]]) -> None:
-    """Check that CURIEs, IDs and IRIs match exactly, and that nothing sets the inside of a web address apart."""
+    """Check that CURIEs, IDs and IRIs match whole, in any case, and that a web address has no rule of its own."""
     mentions = find_mentions(built, text, set() if "HP" in text else None)
     assert [(text[m.start : m.end], m.by) for m in mentions] == expected
 
@@ -239,7 +240,7 @@ def test_own_id_wins(data_dir: Path) -> None:
         ("obo:MP_1", own, MentionMatchedBy.CURIE),
         ("MP_1", own, MentionMatchedBy.ID),
         ("MP:1", own, MentionMatchedBy.ID),
-        ("mp_1", merged, MentionMatchedBy.NAME),
+        ("mp_1", own, MentionMatchedBy.ID),
         ("MP_2", merged, MentionMatchedBy.NAME),
         ("MP:2", merged, MentionMatchedBy.NAME),
         ("obo:part_of", [f"{OBO}part_of"], MentionMatchedBy.CURIE),
@@ -283,10 +284,11 @@ def test_id_without_curie(data_dir: Path) -> None:
     settings = make_settings()
     iri = "http://example.net/onto#APOLLO_SV_00000001"
     build(settings, [(iri, LABEL, "epidemic", None)])
-    text = "APOLLO_SV_00000001 APOLLO_SV:00000001 APOLLO:SV_00000001 apollo_sv_00000001 SV_00000001"
+    spellings = ["APOLLO_SV_00000001", "APOLLO_SV:00000001", "apollo_sv_00000001"]
+    text = f"{' '.join(spellings)} SV_00000001"
     with closing(connect(settings, 1)) as connection:
         mentions = find_mentions(connection, text)
-    assert found(text, mentions) == [("APOLLO_SV_00000001", [iri]), ("APOLLO_SV:00000001", [iri])]
+    assert found(text, mentions) == [(spelling, [iri]) for spelling in spellings]
     assert {m.by for m in mentions} == {MentionMatchedBy.ID}
 
 
@@ -304,7 +306,7 @@ def test_id_properties(data_dir: Path) -> None:
     build(settings, values)
     with closing(connect(settings, 1)) as connection:
         mentions = find_mentions(connection, text, set(), settings=chosen)
-        assert found(text, mentions) == [("RID0", ["0", "2"]), ("X_5", ["4"])]
+        assert found(text, mentions) == [("RID0", ["0", "2"]), ("rid1", ["1", "3"]), ("X_5", ["4"])]
         assert {(m.by, m.names) for m in mentions} == {(MentionMatchedBy.ID, ())}
 
 
@@ -318,17 +320,56 @@ def test_id_sub_properties(data_dir: Path) -> None:
     assert mention.by == MentionMatchedBy.ID
 
 
-def test_namespaces(data_dir: Path) -> None:
-    """Check that IDs are looked up in the namespaces of the most entities, when there are too many."""
+def test_tied_ids(data_dir: Path) -> None:
+    """Check that a text that's the exact IRI or CURIE of some of the entities that share an ID mentions only those."""
+    upper, lower, other = f"{EX}Disease", f"{EX}disease", f"{EX}Other"
+    values = [(iri, LABEL, "x", None) for iri in (upper, lower)]
     settings = make_settings()
-    values: list[Value] = [(f"http://example.net/{n}/A_{n}", LABEL, "x", None) for n in range(MAX_NAMESPACES)]
-    build(
-        settings,
-        [*values, ("http://example.net/most/B_1", LABEL, "x", None), ("http://example.net/most/B_2", LABEL, "x", None)],
-    )
+    build(settings, [*values, (other, f"{OBO_IN_OWL}id", "ex:Disease", None)])
+    text = f"ex:Disease ex:disease ex:DISEASE {upper} {lower} {EX}DISEASE"
     with closing(connect(settings, 1)) as connection:
-        assert len(MentionIndex.read(connection, settings).namespaces) == MAX_NAMESPACES
-        assert len(find_mentions(connection, "B_1 B_2")) == 2
+        mentions = find_mentions(connection, text)
+    assert [([entity.iri for entity in m.entities], m.by) for m in mentions] == [
+        ([upper], MentionMatchedBy.CURIE),
+        ([lower], MentionMatchedBy.CURIE),
+        ([upper, other, lower], MentionMatchedBy.ID),
+        ([upper], MentionMatchedBy.IRI),
+        ([lower], MentionMatchedBy.IRI),
+        ([upper, lower], MentionMatchedBy.ID),
+    ]
+
+
+def find_counting_steps(connection: sqlite3.Connection, text: str, index: MentionIndex) -> tuple[list[Mention], int]:
+    """Return the mentions in a text, and the steps SQLite took to find them."""
+    ticks = itertools.count()
+    connection.set_progress_handler(lambda: next(ticks) < 0, 1)
+    try:
+        mentions = find_with_index(connection, text, index)
+    finally:
+        connection.set_progress_handler(None, 1)
+    return mentions, next(ticks)
+
+
+def test_shared_id_work(data_dir: Path) -> None:
+    """Check that the work for an ID, however many spellings of it a text has, doesn't grow with the entities it's of.
+
+    One of them has it as its CURIE, and is found though it's past the first `MAX_NAMES`.
+    """
+    settings = make_settings()
+    text = " ".join(map("".join, itertools.product("eE", "xX", ":", "zZ", "yY", "wW")))
+    steps = []
+    for generation, count in enumerate((2 * MAX_NAMES, 20 * MAX_NAMES), 1):
+        shared: list[Value] = [(f"{EX}{n}", f"{OBO_IN_OWL}id", "ex:zyw", None) for n in range(count)]
+        asyncio.run(build_async(settings, [*shared, (f"{EX}zyw", LABEL, "last", None)], generation))
+        with closing(connect(settings, generation)) as connection:
+            index = MentionIndex.read(connection, settings)
+            (first, *others), took = find_counting_steps(connection, text, index)
+        steps.append(took)
+        assert found(text, [first]) == [("ex:zyw", ["zyw"])]
+        assert (first.by, first.more) == (MentionMatchedBy.CURIE, False)
+        assert len(others) == 2**5 - 1
+        assert {(m.by, len(m.entities), m.more) for m in others} == {(MentionMatchedBy.ID, MAX_NAMES, True)}
+    assert steps[1] < steps[0] * 1.1
 
 
 def test_longest_then_leftmost(data_dir: Path) -> None:

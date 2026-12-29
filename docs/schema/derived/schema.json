@@ -1383,7 +1383,7 @@
     {
       "name": "mention_name",
       "type": "table",
-      "comment": "From each name in mention_trie to the annotation values with its tokens, stored in key order. IRIs, CURIEs and the IDs that IRIs end with have no rows, unless a value has the same tokens, as entity resolves them.",
+      "comment": "From each name in mention_trie to the annotation values with its tokens, stored in key order. IDs have no rows here (see mention_id), unless a name has the same tokens.",
       "columns": [
         {
           "name": "name",
@@ -1459,48 +1459,82 @@
       "def": "CREATE TABLE mention_name (\n    name INTEGER NOT NULL,\n    property INTEGER NOT NULL,\n    value INTEGER NOT NULL,\n    PRIMARY KEY (name, property, value)\n) WITHOUT ROWID"
     },
     {
-      "name": "mention_namespace",
+      "name": "mention_id",
       "type": "table",
-      "comment": "The namespaces of the entities whose IRIs end with an ID, such as HP_0001250, so the entity an ID is of can be found by its IRI: at most 100, those of the most entities (browl.precache.mentions.MAX_NAMESPACES).",
+      "comment": "From each ID in mention_trie to the entities whose own it is: by their IRI, their CURIE, the ID their IRI ends with, such as HP_0001250, or a value of an ID property (ID_PROPERTIES). Stored in key order.",
       "columns": [
         {
-          "name": "namespace",
+          "name": "name",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "The ID's number in the trie (browl.trie.TokenTrie.id), the same for all its spellings."
+        },
+        {
+          "name": "type",
           "type": "TEXT",
           "nullable": false,
-          "comment": "The IRIs' start, up to the ID."
+          "comment": "The entity's type (entity.type), so a lookup reads only the types that count."
+        },
+        {
+          "name": "entity",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "The entity (entity.id)."
         }
       ],
       "indexes": [
         {
-          "name": "sqlite_autoindex_mention_namespace_1",
-          "def": "PRIMARY KEY (namespace)",
-          "table": "mention_namespace",
+          "name": "sqlite_autoindex_mention_id_1",
+          "def": "PRIMARY KEY (name, type, entity)",
+          "table": "mention_id",
           "columns": [
-            "namespace"
+            "name",
+            "type",
+            "entity"
           ]
         }
       ],
       "constraints": [
         {
-          "name": "namespace",
+          "name": "name",
           "type": "PRIMARY KEY",
-          "def": "PRIMARY KEY (namespace)",
-          "table": "mention_namespace",
+          "def": "PRIMARY KEY (name)",
+          "table": "mention_id",
           "columns": [
-            "namespace"
+            "name"
           ]
         },
         {
-          "name": "sqlite_autoindex_mention_namespace_1",
+          "name": "type",
           "type": "PRIMARY KEY",
-          "def": "PRIMARY KEY (namespace)",
-          "table": "mention_namespace",
+          "def": "PRIMARY KEY (type)",
+          "table": "mention_id",
           "columns": [
-            "namespace"
+            "type"
+          ]
+        },
+        {
+          "name": "entity",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (entity)",
+          "table": "mention_id",
+          "columns": [
+            "entity"
+          ]
+        },
+        {
+          "name": "sqlite_autoindex_mention_id_1",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (name, type, entity)",
+          "table": "mention_id",
+          "columns": [
+            "name",
+            "type",
+            "entity"
           ]
         }
       ],
-      "def": "CREATE TABLE mention_namespace (\n    namespace TEXT PRIMARY KEY\n) WITHOUT ROWID"
+      "def": "CREATE TABLE mention_id (\n    name INTEGER NOT NULL,\n    type TEXT NOT NULL,\n    entity INTEGER NOT NULL,\n    PRIMARY KEY (name, type, entity)\n) WITHOUT ROWID"
     },
     {
       "name": "edge",
@@ -2252,6 +2286,20 @@
       ],
       "parent_cardinality": "exactly_one",
       "def": "mention_name.property references search_property.id",
+      "virtual": true
+    },
+    {
+      "table": "mention_id",
+      "columns": [
+        "entity"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "entity",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "mention_id.entity references entity.id",
       "virtual": true
     },
     {

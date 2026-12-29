@@ -2,7 +2,7 @@
 
 ## Description
 
-From each name in mention_trie to the annotation values with its tokens, stored in key order. IRIs, CURIEs and the IDs that IRIs end with have no rows, unless a value has the same tokens, as entity resolves them.
+From each name in mention_trie to the annotation values with its tokens, stored in key order. IDs have no rows here (see mention_id), unless a name has the same tokens.
 
 <details>
 <summary><strong>Table Definition</strong></summary>

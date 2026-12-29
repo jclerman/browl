@@ -1202,7 +1202,7 @@ are documented in [`SCHEMA.md`](SCHEMA.md):
 | `annotation_value`, `search_property`, `sub_property` | Every string value of each annotation property, under the property it's asserted with; each property, name-like or prose, searched by default or not, with its value count; and each property's sub-properties, transitively ([2.6](#26-search), P-42) | The annotation values query and a sub-property path query: on NCBITaxon, 9.77 M values, about 2 minutes for the query ([P-42 findings](../research/P-42/README.md)), and 295 MiB, with a 114 MiB index by entity |
 | `search_value`, `search_lane`, `common_value` | The search index (P-19): each name-like value that isn't empty once normalized, keyed in the order search ranks values within a _lane_ (the values of one entity type, property, language, and whole value or word), and each lane with its longest value; and the values too common to list, counted by type ([2.6](#26-search)) | `annotation_value` and `entity`, in SQLite: on NCBITaxon, 107 s and 957 MiB for its 3.7 M values that aren't common (P-42), where its 3.03 M labels took 46 s and 828 MiB ([P-41 findings](../research/P-41/README.md)) |
 | `search_local_part` | The local parts of the entities' CURIEs, normalized, by type, so a query matches a CURIE's local part as a word ([2.6](#26-search), CURIEs and IRIs) | `entity.curie`, in SQLite, by the search hook: on NCBITaxon, 4.5 s and 104 MiB for 3.03 M CURIEs, 72 MiB as `NCBITaxon:…` ([P-52 findings](../research/P-52/README.md)) |
-| `mention_trie`, `mention_name`, `mention_namespace` _(P-88)_ | What finds the entities mentioned in a text ([3](#later), Entity mentions in prose): a marisa-trie, in one row, of the tokens of every name a search reads by default, of the ID properties' values (`ID_PROPERTIES`) and of the entities' IRIs, CURIEs and IDs; from each name in it, by property, to its `annotation_value` rows; and the namespaces of IRIs that end with an ID | `annotation_value` and `entity`, in SQLite, by the mentions hook, after the search hook: on NCBITaxon, 41 s for 3.67 M names and 3.03 M entities' identifiers, 36 MiB for the trie and 58 MiB for `mention_name`; about 1 s and under 5 MiB in all on HPO, Uberon and RadLex ([P-88 findings](../research/P-88/README.md)) |
+| `mention_trie`, `mention_id`, `mention_name` _(P-88)_ | What finds the entities mentioned in a text ([3](#later), Entity mentions in prose): a marisa-trie, in one row, of the tokens of every name a search reads by default, of the ID properties' values (`ID_PROPERTIES`) and of the entities' IRIs, CURIEs and IDs; from each ID in it, by type, to the entities whose own it is; and from each name, by property, to its `annotation_value` rows | `annotation_value` and `entity`, in SQLite, by the mentions hook, after the search hook: on NCBITaxon, 56 s for 3.67 M names and 3.03 M entities' identifiers, 36 MiB for the trie, 119 MiB for `mention_id` and 58 MiB for `mention_name`; about 1 s and 5–6 MiB in all on HPO, Uberon and RadLex ([P-88 findings](../research/P-88/README.md)) |
 | `equiv_group` | Entity → group representative, for groups of more than one | Union-find over `owl:equivalentClass` between named classes, and over cycles of edges (below) |
 | `counts` | Per node: immediate children, distinct descendants | `edge`, in Python (below) |
 | `root` | Each hierarchy's roots, which the tree pages start from (P-18) | `edge`, in Python: found on demand, they'd take a scan of `counts` and a lookup in `edge` per node, 1–2 s on NCBITaxon |
@@ -4605,15 +4605,15 @@ aren't usages: the Usage tab (U-26) lists only axioms.
   - its IRI;
   - its CURIE, by the site's prefixes (2.7);
   - the end of its IRI, after the last `/`, `#` or `:`, if its last underscore has a digit after it: `HP_0001250`, or
-    `APOLLO_SV_00000001`, but not `part_of`. It needs no prefix. The trie holds only tokens, so the entity is looked up
-    by its IRI, in each namespace that such IRIs have (`mention_namespace`: at most 100, those of the most entities);
+    `APOLLO_SV_00000001`, but not `part_of`. It needs no prefix;
   - its values of the ID properties, `oboInOwl:id` by default (`ID_PROPERTIES`), for ontologies whose IRIs don't hold
     them, or not as they're written, e.g. RadLex's `RadLexID`. Any value is an ID, digits or not: OBO's relations have
-    IDs such as `part_of`, but also `contains`, so that word in a text is an ID (1,921 of the 2,636 mentions by ID in
+    IDs such as `part_of`, but also `contains`, so that word in a text is an ID (1,956 of the 2,697 mentions by ID in
     Uberon's prose are such words).
-- **Matching an ID.** The text must have it exactly, case included, which SQLite's tables tell, not the trie. But `_` and
-  `:` are the same token, and either may be its separator, the last of either in it: `HP_0001250` is `HP:0001250`,
-  whichever the ontology has. An IRI has only one spelling. IDs are unambiguous, so they're always on.
+- **Matching an ID.** As for a name, its tokens are what match, so `HP_0001250`, `HP:0001250` and `hp:0001250` are the
+  same ID, whichever the ontology has: in HPO, Uberon and RadLex, no two IDs differ only in such ways. Where several
+  entities have the ID, and the text is exactly the IRI or CURIE of some, it mentions only those, as an ontology can
+  have a class `ex:Disease` and a property `ex:disease`. IDs are nearly always unambiguous, so they're always on.
 - **An entity's own ID wins** over a value that another entity has, such as a "replaced by" pointer (`IAO_0100001`),
   `consider` or a cross-reference: the mention is of the entities whose own ID it is, all of them, and no others. What's
   nobody's own ID is looked up as a name, so a former ID (`hasAlternativeId`) still leads to the entity that has it.
@@ -4681,18 +4681,21 @@ aren't usages: the Usage tab (U-26) lists only axioms.
     length, longest first, then by start, and each is kept unless it overlaps one already kept. With the names "a",
     "a b c" and "b c d e", the text "a b c d e" gives "a" and "b c d e"; a single pass from the left, taking the longest
     match at each token, would give only "a b c".
-  - **To entities:** IRIs, CURIEs and the ends of IRIs are looked up in `entity`. Names, and the ID properties' values,
-    have a separate mapping (`mention_name`, [2.5](#25-derived-data-pre-caching)), as the trie holds
-    only tokens. Its key is the trie's number for a name's tokens, so "T-cell" and "T cell" share one, then the
-    property, so that names that don't count aren't read. It gives the row id in `annotation_value` (2.5) of every value
-    with that key. A row holds the value as written, its property, its language and its entity, so a match leads to the
-    exact annotations behind it, as well as to the entities. An entity can have several, e.g. a label "T-cell" and a
-    synonym "T cell".
+  - **To entities:** the trie holds only tokens, and numbers each name or ID it has, so "T-cell" and "T cell" share a
+    number. Two mappings ([2.5](#25-derived-data-pre-caching)) lead on from the number: a match is looked up in the
+    first and, only if that has nothing, in the second.
+    - `mention_id` gives the entities whose own ID it is, of the types that count. A tie is settled by looking the text
+      up in `entity`, by its indexes on IRI and CURIE, not by comparing the entities that tie one by one.
+    - `mention_name` is for names. Its key has the property after the number, so that names that don't count aren't
+      read. It gives the row id in `annotation_value` (2.5) of every value with that key. A row holds the value as
+      written, its property, its language and its entity, so a match leads to the exact annotations behind it, as well
+      as to the entities. An entity can have several, e.g. a label "T-cell" and a synonym "T cell".
   - **Bounds:** a name of more than 50 tokens (`MAX_NAME_TOKENS`), or 1,000 characters (`browl.trie.MAX_KEY_CHARS`), is
     left out, so a freak label can't break or bloat the build. So a walk reads at most that much from each token of the
     text, however long the text or its tokens, and the work grows with the text's length, not its square. A name on very
-    many entities gives at most 100 names (`MAX_NAMES`), and the mention says there are more. The guards on case and
-    language apply before that limit, so a name on more entities is still found in the text's language. The caller
+    many entities gives at most 100 names (`MAX_NAMES`), and an ID of very many at most 100 entities; the mention says
+    there are more. No more than that are read for an ID, however many spellings of it the text has. The guards on case
+    and language apply before that limit, so a name on more entities is still found in the text's language. The caller
     limits the text's length.
   - **Plurals** ("T cells" for "T cell") aren't matched at first. That misses about one mention in ten (9–12% on
     RadLex, HPO and Uberon), "cells" above all; plurals that are synonyms are found.
@@ -4720,8 +4723,8 @@ aren't usages: the Usage tab (U-26) lists only axioms.
     `PhraseMatcher` does what a trie does, and it adds about 130 MB of installed packages. Reconsider it if matching
     needs more of what it offers, such as lemmas for plurals.
   - **Measured** ([P-88 findings](../research/P-88/README.md)): all of an entity's prose takes 0.3 ms at the median and
-    1.2 ms at p95 on HPO and Uberon (about 10 ms at most), against N-3's 300 ms; a million characters of hostile text
-    take 7 s at most, when it's all different IDs.
+    1.2 ms at p95 on HPO and Uberon (under 20 ms at most), against N-3's 300 ms; a million characters of hostile text
+    take 5 s at most, when it's all different CURIEs.
 - **The route:** `POST api/v1/mentions`, access as for the other entity routes (2.13). It's read-only, but takes the
   text in the body, as text to annotate can be long; 2.13's API description says so when it's built. It takes the
   text, capped in size by a setting of its own (much larger than search's `MAX_QUERY_CHARS`, 1,000 characters), and

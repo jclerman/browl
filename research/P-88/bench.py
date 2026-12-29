@@ -39,6 +39,7 @@ from browl.tokenizer import tokenize
 DATA = Path(__file__).resolve().parent / "data"
 SEED = 401
 KEYS = {"research": "P-88"}
+OBO = "http://purl.obolibrary.org/obo/"
 SETTINGS = Settings.model_validate(
     {"BASE_URL": "http://localhost:8000/", "AUTH_DISABLED": True}
     | {name: json.loads(os.environ[name]) for name in ("ID_PROPERTIES", "EXTRA_PREFIXES") if name in os.environ}
@@ -249,13 +250,11 @@ def hostile(connection, index: MentionIndex) -> None:
         "1 M accented characters": "é" * 10**6,
         "1 M colons": ":" * 10**6,
         "1 M slashes and letters": "a/" * (5 * 10**5),
-        "1 M characters of the start of entities' IRIs": (start := index.namespaces[0]) * (10**6 // len(start)),
+        "1 M characters of the start of entities' IRIs": OBO * (10**6 // len(OBO)),
         "1 M characters of IRIs that differ from an entity's in case": joined(connection, "upper(iri)"),
         "1 M characters of different IRIs": joined(connection, "iri"),
         "1 M characters of different CURIEs, `:` as `_`": joined(connection, "replace(curie, ':', '_')"),
-        "1 M characters of the ends of different IRIs": joined(
-            connection, "replace(iri, 'http://purl.obolibrary.org/obo/', '')"
-        ),
+        "1 M characters of the ends of different IRIs": joined(connection, f"replace(iri, '{OBO}', '')"),
     }
     names = connection.execute(
         "SELECT DISTINCT value FROM annotation_value WHERE property IN (SELECT id FROM"

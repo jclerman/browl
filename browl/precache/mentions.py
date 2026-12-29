@@ -1,12 +1,12 @@
 """The mentions pre-caching hook (P-88): what `browl.mentions` finds entity mentions with.
 
-`mention_trie` holds the tokens of the entities' names and identifiers, and `mention_name` leads from each name to the
-annotation values it came from (DESIGN.md §3, Entity mentions in prose).
+`mention_trie` holds the tokens of the entities' names and identifiers. `mention_id` leads from each identifier to the
+entities whose own it is, and `mention_name` from each name to the annotation values it came from (DESIGN.md §3, Entity
+mentions in prose).
 """
 
 import functools
 import sqlite3
-from collections import Counter
 from collections.abc import Collection, Iterator
 
 from browl.names import properties_by_iri
@@ -19,15 +19,12 @@ MAX_NAME_TOKENS = 50
 """The most tokens of a name or identifier; a longer one, or one whose key is longer than `browl.trie.MAX_KEY_CHARS`, is
 left out."""
 
-MAX_NAMESPACES = 100
-"""The most namespaces of `iri_id`s that are kept, those of the most entities first: a lookup by ID tries each."""
-
 _ID_STARTS = "/#:"
 
 
 @hook("id_properties", "extra_prefixes")
 async def mentions(context: PreCacheContext) -> None:
-    """Fill `mention_trie`, `mention_name` and `mention_namespace` (`fill_mentions`).
+    """Fill `mention_trie`, `mention_id` and `mention_name` (`fill_mentions`).
 
     The names hook must have set the CURIEs, and the annotation values hook filled its tables.
     """
@@ -46,33 +43,35 @@ def fill_mentions(id_properties: Collection[str], connection: sqlite3.Connection
         id_properties: The ID properties' IRIs (`id_property_iris`).
         connection: The derived database.
     """
+    connection.execute("CREATE TEMP TABLE id_key (key TEXT NOT NULL, type TEXT NOT NULL, entity INTEGER NOT NULL)")
     connection.execute(
         "CREATE TEMP TABLE name_key (key TEXT NOT NULL, property INTEGER NOT NULL, value INTEGER NOT NULL)"
     )
     try:
-        indexed = default_properties(connection) | with_sub_properties(connection, id_properties)
+        connection.executemany("INSERT INTO id_key VALUES (?, ?, ?)", _id_keys(connection, id_properties))
+        named = default_properties(connection)
         values = connection.execute(
-            f"SELECT property, rowid, value FROM annotation_value WHERE property IN ({placeholders(indexed)})",
-            tuple(indexed),
+            f"SELECT property, rowid, value FROM annotation_value WHERE property IN ({placeholders(named)})",
+            tuple(named),
         )
         connection.executemany(
             "INSERT INTO name_key VALUES (?, ?, ?)",
             ((key, property_, value) for property_, value, text in values if (key := _key(text))),
         )
-        namespaces: Counter[str] = Counter()
-        trie = TokenTrie(_keys(connection, namespaces))
+        keys = connection.execute("SELECT key FROM id_key UNION ALL SELECT key FROM name_key")
+        trie = TokenTrie(key for (key,) in keys)
         connection.execute("INSERT INTO mention_trie (id, trie) VALUES (1, ?)", (trie.to_bytes(),))
-        connection.executemany(
-            "INSERT INTO mention_namespace (namespace) VALUES (?)",
-            [(namespace,) for namespace, _ in namespaces.most_common(MAX_NAMESPACES)],
-        )
         connection.create_function("name_id", 1, trie.id, deterministic=True)
+        connection.execute(
+            "INSERT INTO mention_id SELECT DISTINCT name_id(key), type, entity FROM id_key ORDER BY 1, 2, 3"
+        )
         connection.execute(
             "INSERT INTO mention_name SELECT name_id(key), property, value FROM name_key ORDER BY 1, 2, 3"
         )
         connection.create_function("name_id", 1, None)
     finally:
         connection.execute("DROP TABLE name_key")
+        connection.execute("DROP TABLE id_key")
 
 
 def default_properties(connection: sqlite3.Connection) -> set[int]:
@@ -116,14 +115,18 @@ def placeholders(values: Collection[object]) -> str:
     return ", ".join("?" * len(values))
 
 
-def _keys(connection: sqlite3.Connection, namespaces: Counter[str]) -> Iterator[str]:
-    """Yield the trie's keys: the names', and the entities' identifiers', counting the `iri_id`s' namespaces."""
-    yield from (key for (key,) in connection.execute("SELECT key FROM name_key"))
-    for iri, curie in connection.execute("SELECT iri, curie FROM entity"):
-        id_ = iri_id(iri)
-        if id_ is not None:
-            namespaces[iri.removesuffix(id_)] += 1
-        yield from {key for text in (iri, curie, id_) if text is not None and (key := _key(text))}
+def _id_keys(connection: sqlite3.Connection, id_properties: Collection[str]) -> Iterator[tuple[str, str, int]]:
+    """Yield the key of each of the entities' own IDs, with the entity's type and id; some repeatedly."""
+    for entity, type_, iri, curie in connection.execute("SELECT id, type, iri, curie FROM entity"):
+        for key in {key for text in (iri, curie, iri_id(iri)) if text is not None and (key := _key(text))}:
+            yield key, type_, entity
+    properties = with_sub_properties(connection, id_properties)
+    rows = connection.execute(
+        "SELECT v.value, e.type, e.id FROM annotation_value AS v JOIN entity AS e ON e.id = v.entity"
+        f" WHERE v.property IN ({placeholders(properties)})",
+        tuple(properties),
+    )
+    yield from ((key, type_, entity) for value, type_, entity in rows if (key := _key(value)))
 
 
 def _key(text: str) -> str | None:
