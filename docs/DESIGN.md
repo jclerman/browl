@@ -4396,11 +4396,8 @@ flowchart LR
         P44["P-44 Admin search settings"]
         P46["P-46 Prose search"]
         P87["P-87 Smaller search index"]
-        P88["P-88 Find entity mentions"]
         P89["P-89 Entity links in prose"]
         P90["P-90 Mentions API route"]
-        P88 --> P89
-        P88 --> P90
         P21["P-21 Page cache"]
     end
     subgraph P6["Phase 6: Hardening"]
@@ -4506,7 +4503,7 @@ go into this document.
 | P-84 | Filter search by deprecation, on the Advanced search page, in its suggestions and in the JSON API; list entities on that page without a search term, by type or deprecation; the CURIE and whether it's undeclared on each of the API's search results, whose unknown parameters are refused (2.5, 2.6, 2.9, 2.13) | U-57, U-10, U-42 | P-39, P-60, P-82 | Done | [#378](https://github.com/jclerman/browl/issues/378) |
 | P-85 | Every route in `admin/docs`, the website's in sections of their own, but for a short list of exceptions that a test checks; each Swagger page says what it covers (2.13) | U-42 | P-33 | To do | [#379](https://github.com/jclerman/browl/issues/379) |
 | P-87 | Make the search index smaller: store each distinct value once, numbered in the values' sort order, and the entity types as numbers, with the same results and about the same speed; first measure size, build time and query time on RadLex and NCBITaxon, and change nothing if it isn't worth it (2.5, 2.6) | | P-41, P-42 | To do | [#388](https://github.com/jclerman/browl/issues/388) |
-| P-88 | An internal function that finds the entities mentioned in a text, by name, CURIE, ID or IRI: one tokenizer for names and text, a marisa-trie of the names, IDs, CURIEs and IRIs, and a table from each name to the annotation values it came from, both built at pre-caching; an entity's own ID before another's value; the longest of overlapping matches; guards against false ones, chosen by measuring; settings for the ID properties and for those whose names aren't linked; prose by a property's longer values too (2.6; 3, Entity mentions in prose) | U-53, U-54 | P-42, P-52 | In progress | [#401](https://github.com/jclerman/browl/issues/401) |
+| P-88 | An internal function that finds the entities mentioned in a text, by name, CURIE, ID or IRI: one tokenizer for names and text, a marisa-trie of the names, IDs, CURIEs and IRIs, and a table from each name to the annotation values it came from, both built at pre-caching; an entity's own ID before another's value; the longest of overlapping matches; guards against false ones, chosen by measuring; settings for the ID properties and for those whose names aren't linked; prose by a property's longer values too (2.6; 3, Entity mentions in prose) | U-53, U-54 | P-42, P-52 | Done | [#401](https://github.com/jclerman/browl/issues/401) |
 | P-89 | Links to the entities mentioned in prose values, on entity pages and the home page, with a choice where a mention names several, and a setting to turn off links by name (3, Entity mentions in prose) | U-53 | P-88 | To do | [#402](https://github.com/jclerman/browl/issues/402) |
 | P-90 | An API route that finds the entity mentions in a text a client sends (3, Entity mentions in prose) | U-54 | P-88, P-33 | To do | [#403](https://github.com/jclerman/browl/issues/403) |
 | P-21 | Page cache keyed by generation | O-10, N-3 | P-16 | Done | [#40](https://github.com/jclerman/browl/issues/40) |
