@@ -1,0 +1,301 @@
+ontology	number	page	text	links to	names matched	verdict	why false
+radlex	1	RID43319	no longer appear round or globular. Characteristic imaging [[feature]] of non-sclerosed hemangiomas	RID39452 (Merkmal; feature)	label=feature	general	-
+radlex	2	RID1560	and defects, repair of injuries, and diagnosis and cure of [[certain]] diseases. (Taber, 18th ed.) [MeSH]	RID39047 (definite; sicher)	hasExactSynonym=certain	false	means "some", not definite
+radlex	3	RID3819	a healing wound, ulcer, or inflamed tissue. It consists of [[new]] capillaries and an infiltrate containin	RID5720 (neu; new)	label=new	general	-
+radlex	4	RID35129	A pulmonary mass or [[nodule]] is surrounded by a wide halo of ground-	RID34301 (Fokus; focus); RID3874 (Raumforderung; mass); RID3875 (Knoten; nodule); RID38780 (Läsion; lesion)	Unsanctioned_Term=nodule; label=nodule	right	-
+radlex	5	RID49844	Used to indicate that a [[body]] part X has left or right attribute (i.e	RID5950 (Körper; body)	label=body	false	part of "body part"; the entity is a structure's body, beside its base
+radlex	6	RID35644	radiograph; vertical interface is often present in the left [[mediastinum]]. Suggests left lower lobe collapse.	RID1384 (Mediastinum; mediastinum)	label=Mediastinum; label=mediastinum	right	-
+radlex	7	RID4235	ma characterized by the presence of varying combinations of [[clear]] and hobnail-shaped tumor cells. There a	RID38670 (clear; frei)	label=clear	false	a clear cell; the entity is "clear" as in free of
+radlex	8	RID35303	arged due to similar echo pattern created by adjacent solid [[mass]] on an ultrasound.	RID34373 (Masse; mass in or on skin); RID3874 (Raumforderung; mass); RID39055 (Brustmasse; breast mass); RID39056 (lung mass; pulmonale Raumforderung)	hasExactSynonym=mass; label=mass	right	-
+radlex	9	RID31981	Abdominal proper lymph node group which is locatedon the [[posterior]] aspect of inferior region of head of pa	RID5819 (posterior; posterior)	label=posterior	general	-
+radlex	10	RID35254	ing with the aorta. The half-moon sign shown on the lateral [[chest]] radiograph is highly suggestive of the	RID1243 (Thorax; thorax)	hasExactSynonym=chest	right	-
+radlex	11	RID6472	[[Lobe of cerebral hemisphere]] located in the depths of the lateral fi	RID13861 (Lappen der Hirnhemisphäre; lobe of cerebral hemisphere)	label=lobe of cerebral hemisphere	right	-
+radlex	12	RID3890	thin-walled (<2 mm) and occur without associated pulmonary [[emphysema]] (Fig 21). Cysts in the lung usually con	RID4799 (Emphysem; emphysema)	label=emphysema	right	-
+radlex	13	RID31992	[[Mesenteric lymph node group]] located around branches of superior mes	RID31968 (mesenteriale Lymphknotengruppe; mesenteric lymph node group)	label=mesenteric lymph node group	right	-
+radlex	14	RID237	an cavity which is continuous proximally with the right and [[left]] ureters and distally with the urethra.	RID5824 (left; links)	label=left	general	-
+radlex	15	RID9670	pigment diffusely permeating the inner layers, contains the [[fovea centralis]] in its center, and provides the best ph	RID9671 (Fovea centralis; fovea centralis)	label=Fovea centralis; label=fovea centralis	right	-
+radlex	16	RID6599	The largest of the [[medial]] nuclei of the thalamus. It makes extens	RID5820 (medial; medial)	label=medial	general	-
+radlex	17	RID5709	ng tissue anywhere on the margin. [TI-RADS]: Border of the [[nodule]] is difficult to distinguish from thyroi	RID34301 (Fokus; focus); RID3874 (Raumforderung; mass); RID3875 (Knoten; nodule); RID38780 (Läsion; lesion)	Unsanctioned_Term=nodule; label=nodule	right	-
+radlex	18	RID13187	nstituent nerve trees become regrouped; together with other [[nerve plexuses]], nerves and ganglia, it constitutes the	RID13186 (Gruppe der Nervenplexus; set of nerve plexuses)	hasExactSynonym=nerve plexuses	right	-
+radlex	19	RID35043	s on a radiograph, suggesting alveolar calcification due to [[microlithiasis]] or hyperparathyroidism.	RID34607 (Mikrolithiasis; microlithiasis)	label=microlithiasis	right	-
+radlex	20	RID6645	nence, the infundibular stalk, to the posterior lobe of the [[pituitary gland]]. [MeSH]	RID38674 (pituitary gland; pituitäre Drüse)	label=pituitary gland	right	-
+radlex	21	RID1595	al hypertension with associated complications of esophageal [[varices]] and ascites. It is performed percutaneo	RID3366 (Varize; varix)	hasExactSynonym=varices	right	-
+radlex	22	RID45883	IR patients transferred to patient recovery area [[post-procedure]]	RID45799 (nach dem Verfahren; post-procedure)	label=post-procedure	right	-
+radlex	23	RID9343	contains hypoglossal nerve ([[CN XII]])	RID12230 (hypoglossal nerve; nervus hypoglossus [XII])	Acronym=CN XII	right	-
+radlex	24	RID10464	euvers often carry an implication of patient exertion (e.g. [[Valsalva maneuver]]), although some maneuvers do not involv	RID10470 (Valsalva maneuver; Valsalva-Manöver)	label=Valsalva maneuver	right	-
+radlex	25	RID6060	BI-RADS [[MRI]]: nonspecific mixed enhancement [LI-RADS	RID10312 (Magnetresonanztomographie; magnetic resonance imaging)	Acronym=MRI; hasExactSynonym=MRI	right	-
+radlex	26	RID43270	Society] A pseudocavity appears as an oval or round area of [[low attenuation]] in lung nodules, masses, or areas of co	RID6039 (low attenuation; schwache Schwächung)	label=low attenuation	right	-
+radlex	27	RID13014	Deleted all "[[procedure step]]" terms. These were initially created i	RID7467 (Verfahrensschritt; procedure step)	label=procedure step	right	-
+radlex	28	RID35205	[[Separation]] of fatty bone marrow and blood seen on	RID34790 (Separation; separation)	label=Separation; label=separation	general	-
+radlex	29	RID10373	y of a joint, usually after injection of either positive or [[negative]] contrast medium. [MeSH]	RID49897 (negative)	label=negative	general	-
+radlex	30	RID6345	a [[fracture]] involving the shaft of a long bone	RID4650 (Fraktur; fracture)	label=fracture	right	-
+radlex	31	RID1449	e is a vertical, linear, soft-tissue opacity less than 4 mm [[wide]]. It corresponds to the right tracheal w	RID39187 (breit; wide)	label=wide	general	-
+radlex	32	RID28836	typical radiologic findings (65,66) are also encountered in [[usual interstitial pneumonia]] secondary to specific causes, such as a	RID5333 (gewöhnliche interstitielle Pneumonie; usual interstitial pneumonia)	hasExactSynonym=usual interstitial pneumonia; label=usual interstitial pneumonia	right	-
+radlex	33	RID3517	g, hearing loss, tinnitus, and vertigo. Inflammation of the [[external ear]] is otitis externa; of the middle ear, o	RID10054 (Außenohr; external ear)	label=external ear	right	-
+radlex	34	RID45709	ed a sub-type of fluoroscopy, since fluoro can be done with [[MR]], not just radiography.	RID10312 (Magnetresonanztomographie; magnetic resonance imaging)	hasExactSynonym=MR	right	-
+radlex	35	RID34373	It is important to recognize the interface between skin and [[parenchyma]] and to establish that the mass is at le	RID5978 (Parenchym; parenchyma)	label=parenchyma	right	-
+radlex	36	RID45835	All images are acquired and the routine [[base]] images are reconstructed (e.g. CT axial	RID5949 (Basis; base)	label=base	false	another sense: the entity is a structure's base
+radlex	37	RID35694	Sign produced by [[lateral]] indentation of thymus by adjacent anter	RID39121 (lateral; lateral)	label=lateral	general	-
+radlex	38	RID29142	[[fracture]] at radial base of 1st metacarpal	RID4650 (Fraktur; fracture)	label=fracture	right	-
+radlex	39	RID3999	eas of Africa. A third form occurs in about 0.04% of kidney [[transplant]] patients. There is also a high incidenc	RID3757 (Transplantat; transplanted organ)	hasExactSynonym=transplant	right	-
+radlex	40	RID35475	renal axis on an intravenous pyelogram. Suggests intrarenal [[mass]], such as cyst, tumor, or hydronephrotic	RID34373 (Masse; mass in or on skin); RID3874 (Raumforderung; mass); RID39055 (Brustmasse; breast mass); RID39056 (lung mass; pulmonale Raumforderung)	hasExactSynonym=mass; label=mass	right	-
+radlex	41	RID35625	lso be benign tumor, perirenal necrotic abcess, or infected [[cyst]].	RID3890 (Zyste; cyst)	label=cyst	right	-
+radlex	42	RID6040	arenchyma. (For general def, use "background" in place of "[[liver]]".)	RID58 (hepar; liver)	label=liver	right	-
+radlex	43	RID35069	ne medullary space and thinned cortex beneath an ulcer with [[osteoporosis]] distal to the ulcer. Suggests tropical	RID5389 (Osteoporose; osteoporosis)	label=osteoporosis	right	-
+radlex	44	RID11084	[LI-RADS] A postarterial phase on CEUS images [[acquired]] after the portal venous phase when port	RID45826 (DataAcquired; DataAcquired); RID5662 (acquired; erworben)	hasExactSynonym=Acquired; label=acquired	false	images acquired; the entity is a disease that isn't congenital
+radlex	45	RID35669	the amnion reflect from the placental surface, indicating a [[dichorionic pregnancy]].	RID34792 (Zwillinge mit dichorial-diamnialer Plazentation; twin dichorionic diamniotic placenta)	hasExactSynonym=dichorionic pregnancy	right	-
+radlex	46	RID28536	in thickness, lying less than 1 cm from and parallel to the [[pleural surface]] (Fig 68). It corresponds to atelectasis	RID1364 (pleural surface; pleural surface)	Preferred_Name_for_Obsolete=pleural surface; label=pleural surface	right	-
+radlex	47	RID50694	essment category for CT colonography findings involving the [[colon]]	RID31011 (Kolon; colon)	label=colon	right	-
+radlex	48	RID35558	unds a mass of high attenuation (calcified calculus) in the [[ureter]]. Indicates obstructing ureterolithiasis	RID229 (Ureter; ureter)	label=Ureter; label=ureter	right	-
+radlex	49	RID29082	Osteonecrosis of the [[ischiopubic synchondrosis]]	RID2575 (Synchondrosis ischiopubica; ischiopubic synchondrosis)	label=ischiopubic synchondrosis	right	-
+radlex	50	RID5166	affected female is normal until the age of 6-25 months when [[progressive]] loss of voluntary control of hand movem	RID39162 (progressiv; progressive)	label=progressive	general	-
+radlex	51	RID1517	normal. Large rounded nodes with a paucity of hilar fat or [[none]] at all, should be evaluated further and	RID28454 (kein; none)	label=none	general	-
+radlex	52	RID3965	multiple and may also occur in the brain stem, spinal cord, [[retina]], and supratentorial compartment. Cerebe	RID9651 (Retina; retina)	label=Retina; label=retina	right	-
+radlex	53	RID34891	l membrane and a synovial cavity. Examples: synovial bursa, [[synovial tendon sheath]] of index finger, synovial capsule of kn	RID50002 (synovial tendon sheath)	label=synovial tendon sheath	right	-
+radlex	54	RID35380	Midbrain, with [[elongated]] and perpendicular superior cerebellar p	RID39072 (elongated; verlängert)	label=elongated	general	-
+radlex	55	RID35091	in seen on a lateral radiograph of the calcaneus. Suggests [[intraosseous lipoma]].	RID4352 (Intraossäres Lipom; intraosseous lipoma)	label=intraosseous lipoma	right	-
+radlex	56	RID35260	Ground-glass attenuation surrounding a [[pulmonary nodule]] or mass on CT images. Represents hemorr	RID50149 (pulmonary nodule)	label=pulmonary nodule	right	-
+radlex	57	RID35208	rder of aorta on frontal chest radiograph. Suggests dilated [[aorta]] proximal and distal to focal narrowing,	RID480 (Aorta; aorta)	label=Aorta; label=aorta	right	-
+radlex	58	RID4375	eye, or, rarely, in the mucous membranes of the genitalia, [[anus]], oral cavity, or other sites. It occurs	RID164 (Anus; anus)	label=Anus; label=anus	right	-
+radlex	59	RID4481	schwannoma that arises from the vestibular division of the [[vestibulocochlear nerve]] and tends to present in the fifth or si	RID12151 (nervus octavus; vestibulocochlear nerve)	label=vestibulocochlear nerve	right	-
+radlex	60	RID4225	usually a solitary, sessile, often large, tumor of colonic [[mucosa]] composed of mucinous epithelium coverin	RID5975 (Mukosa; mucosa)	label=mucosa	right	-
+radlex	61	RID35386	d folds, resembling a smooth tube filled with wax. Suggests [[celiac sprue]].	RID5277 (Sprue; celiac disease)	hasExactSynonym=celiac sprue	right	-
+radlex	62	RID50795	[[Suspicious]] - Significant or potentially significan	RID39314 (suspicious; verdächtig)	label=suspicious	general	-
+radlex	63	RID35555	ce a snowman shape on a frontal radiograph. Suggests type 1 [[total anomalous pulmonary venous return]]; right atrium and ventricle are enlarge	RID34773 (total anomalous pulmonary venous return; totale Lungenvenenfehlmündung)	label=total anomalous pulmonary venous return	right	-
+radlex	64	RID905	The aorta from the diaphragm to the bifurcation into the [[right]] and left common iliac arteries. [MeSH]	RID5825 (rechts; right)	label=right	general	-
+radlex	65	RID4926	ring. Direct inguinal hernias occur through defects in the [[abdominal wall]] (transversalis fascia) in Hesselbach's	RID30014 (Wand des Abdomens; wall of abdomen)	hasExactSynonym=abdominal wall	right	-
+radlex	66	RID11822	A rare, [[metallic]] element designated by the symbol, Ga, a	RID39131 (metallic; metallisch)	label=metallic	general	-
+radlex	67	RID50603	Appears to have replaced "diamater [[reduction]]" in LI-RADS 2020.	RID49912 (reduced)	hasExactSynonym=reduction	general	-
+radlex	68	RID3781	Large [[benign]], hyperplastic lymph nodes. The more com	RID15654 (benign; gutartig)	label=benign	right	-
+radlex	69	RID1615	stomach is transected high on the body. The resulting small [[proximal]] gastric pouch is joined to any parts of	RID5829 (proximal; proximal)	label=proximal	general	-
+radlex	70	RID10319	Non-invasive method of [[vascular imaging]] and determination of internal anatomy w	RID50626 (vascular imaging)	label=vascular imaging	right	-
+radlex	71	RID6243	tilage and ring apophyseal bone and blending centrally with [[nucleus pulposus]]. Note: Either anulus or annulus is corr	RID6244 (Nucleus pulposus; nucleus pulposus)	label=Nucleus pulposus; label=nucleus pulposus	right	-
+radlex	72	RID7456	arises from [[L1]]-S3	RID6164 (L1; L1)	label=L1	right	-
+radlex	73	RID38589	f conus arteriosus and supplies the pulmonary conus and the [[upper]] part of right ventricle. [FMA]	RID46057 (oberer; upper)	label=upper	general	-
+radlex	74	RID302	[alt def] The hollow [[thick]]-walled muscular organ in the female pel	RID28672 (dick; thick)	label=thick	general	-
+radlex	75	RID35173	ted MR image of long bone metaphysis or epiphysis. Suggests [[osteonecrosis]]; hyper- and hypointense line represent	RID5180 (Osteonekrose; osteonecrosis)	label=osteonecrosis	right	-
+radlex	76	RID49890	LI-RADS term "tumor in vein"; that term is "tumor in vein ([[liver]])", RID39483.	RID58 (hepar; liver)	label=liver	right	-
+radlex	77	RID49820	uired with an intravenous hepatobiliary contrast agent when [[liver]] vessels and hepatic parenchyma are of s	RID58 (hepar; liver)	label=liver	right	-
+radlex	78	RID35259	Round density surrounding [[lucent]] liver defect on a hepatic angiogram; he	RID45728 (leuchtend; lucent)	label=lucent	right	-
+radlex	79	RID5333	e encountered in diseases of known cause (eg, some cases of [[chronic]] hypersensitivity pneumonitis). Radiogr	RID5719 (chronic; chronisch)	label=chronic	general	-
+radlex	80	RID11784	the urine and feces. Deficiency causes irritability of the [[nervous system]] with tetany, vasodilation, convulsions,	RID6433 (Nervensystem; nervous system)	label=nervous system	right	-
+radlex	81	RID50326	DWI is [[inadequate]] or absent.	RID39106 (inadequate; inadäquat)	label=inadequate	general	-
+radlex	82	RID10053	smitted through this organ where vibration is transduced to [[nerve]] signals that pass through the acoustic	RID13189 (Nerv; nerve)	label=nerve	right	-
+radlex	83	RID50730	Polyp, Possibly Advanced [[Adenoma]]	RID4211 (Adenom; adenoma)	label=adenoma	right	-
+radlex	84	RID49884	A halo may be due to a [[true]] fibrous capsule or a pseudocapsule. A u	RID49834 (echt; true)	label=true	general	-
+radlex	85	RID6051	e tissue or average signal of reference background prostate [[tissue]], between iso- and hyper intense, or iso	RID13298 (portion of tissue; textus)	hasExactSynonym=tissue	right	-
+radlex	86	RID35058	tortuous signal voids found between uterus and extrauterine [[mass]]. Represents vessels arising from uterin	RID34373 (Masse; mass in or on skin); RID3874 (Raumforderung; mass); RID39055 (Brustmasse; breast mass); RID39056 (lung mass; pulmonale Raumforderung)	hasExactSynonym=mass; label=mass	right	-
+radlex	87	RID35590	arance of hypertrophic pyloric stenosis that may be seen on [[upper GI series]].	RID34423 (Aufnahmen des oberen Gastrointestinaltrakts; upper GI series)	label=upper GI series	right	-
+radlex	88	RID3319	on of an arterial wall by blood entering through an intimal [[tear]] or by interstitial hemorrhage. It is mo	RID4714 (Riss; tear)	label=tear	right	-
+radlex	89	RID5154	ized by the onset of progressive chorea and dementia in the [[fourth]] or fifth decade of life. Common initial	RID6002 (4; 4th)	hasExactSynonym=fourth	general	-
+radlex	90	RID2484	l marking the point where the umbilical cord entered in the [[fetus]]. [MeSH]	RID5640 (Fötus; fetus)	label=fetus	right	-
+radlex	91	RID35352	medially to fill left renal fossa, forming a loop. Suggests [[renal agenesis]] or ectopia.	RID34645 (Nierenagenesie; renal agenesis)	label=renal agenesis	right	-
+radlex	92	RID30861	Renal segment supplied by the [[anterior superior segmental branch of left renal artery]].	RID38176 (Ramus zum vorderen oberen Nierensegment der linken Arteria renalis; anterior superior segmental branch of left renal artery)	label=anterior superior segmental branch of left renal artery	right	-
+radlex	93	RID4397	mistaken for a sarcoma. It appears also in the jaws and the [[skin]]. (From Stedman, 25th ed) [MeSH]	RID34290 (Haut; skin)	label=skin	right	-
+radlex	94	RID11940	is used as fuel in nuclear reactors to produce fissionable [[uranium]] isotopes. Because of its radioopacity,	RID11944 (Uran; uranium)	label=uranium	right	-
+radlex	95	RID12	th no technical defect likely to impair using the image for [[diagnosis]]	RID10394 (Diagnose; diagnosis)	label=diagnosis	general	-
+radlex	96	RID50320	tifocal enhancement NOT corresponding to a focal finding on [[T2W]] and/or DWI or focal enhancement corresp	RID10795 (T2 gewichtet; T2 weighted)	hasExactSynonym=T2W	right	-
+radlex	97	RID29122	a fracture-dislocation occuring through the [[hindfoot]]-midfoot joint (i.e., talonavicular and	RID2945 (Hinterfuß; hindfoot)	label=hindfoot	right	-
+radlex	98	RID3896	ital anatomic malformation of a bile duct, including cystic [[dilatation]] of the extrahepatic bile duct or the la	RID4743 (Dilatation; dilation)	hasExactSynonym=dilatation; label=Dilatation	right	-
+radlex	99	RID5761	(postcoordinate) a term with "multiple" in order to convey [[plural]] value.	RID39408 (mehrfach; plural)	label=plural	general	-
+radlex	100	RID35239	[[Thin]] line of barium in intestine visible in	RID28673 (dünn; thin)	label=thin	general	-
+hpo	1	HP_0031579	upward, but then it takes a downward course and is severely [[malformed]] and displaced. The zygoma is continuous	PATO_0000646 (malformed)	label=malformed	general	-
+hpo	2	GO_0016866	Catalysis of the transfer of a [[functional]] group from one position to another with	PATO_0001510 (functional)	label=functional	false	part of "functional group"
+hpo	3	HP_0025235	onset of sleep. Episodes can last from a few minutes to as [[long]] as 30-40 minutes and are characterized	PATO_0000573 (increased length)	hasExactSynonym=long	false	"as long as": a duration, not increased length
+hpo	4	UBERON_0002804	A limbic lobe that is [[part of]] a left cerebral hemisphere.	BFO_0000050 (part of; part of)	label=part of	general	-
+hpo	5	UBERON_0003069	anial placode which, once specified, invaginates to form an [[otic cup]], which eventually separates from the su	UBERON_0006273 (otic pit)	hasExactSynonym=otic cup	right	-
+hpo	6	HP_0007766	Underdevelopment of the [[optic disc]], that is of the optic nerve head, where	UBERON_0001783 (optic disc)	label=optic disc	right	-
+hpo	7	UBERON_0001452	Endochondral tarsal bone articulating with centralia and [[metatarsal 1]].	UBERON_0003650 (metatarsal bone of digit 1)	hasExactSynonym=metatarsal 1	right	-
+hpo	8	HP_0033414	Abnormally [[diminished movement]] of the lower extremities. In contrast t	HP_0002374 (Diminished movement)	hasExactSynonym=Diminished movement; label=Diminished movement	right	-
+hpo	9	UBERON_0001423	mals, the radius is the main load-bearing bone of the lower [[forelimb]]. Its structure is similar in most terre	UBERON_0002102 (forelimb)	hasExactSynonym=forelimb; label=forelimb	right	-
+hpo	10	HP_0012546	0% or 95% of cells with the same allele inactive). For some [[X-linked]] diseases there is strong selection in t	HP_0001417 (X-linked inheritance)	hasExactSynonym=X-linked	right	-
+hpo	11	HP_0031179	xtensor muscles of the neck. Nuchal rigidity is not a fixed [[rigidity]]. Nuchal rigidity has been used as a bed	HP_0002063 (Rigidity)	hasExactSynonym=Rigidity; label=Rigidity	right	-
+hpo	12	HP_0010035	of phalangeal origin and as such equivalent to the proximal [[phalanges]] of the other digits.	UBERON_0003221 (phalanx)	hasExactSynonym=phalanges	right	-
+hpo	13	HP_0001414	rized by the presence of small, lipid-laden vesicles in the [[affected]] hepatocytes.	HP_0032320 (Affected)	label=Affected	false	affected cells; the entity is a relative with the same disease
+hpo	14	HP_0009613	e severity, the appearance on x-ray can vary from a notched [[phalanx]] (the duplicated bone is almost complete	UBERON_0003221 (phalanx)	label=phalanx	right	-
+hpo	15	UBERON_0001285	ates wastes from the body, regulates blood volume and blood [[pressure]], controls levels of electrolytes and me	PATO_0001025 (pressure)	label=pressure	general	-
+hpo	16	UBERON_8410002	A lymphatic vessel that [[supplies]] the small intestine.	RO_0002178 (supplies)	label=supplies	general	-
+hpo	17	HP_0500244	Abnormally increased levels of [[ornithine]] in cerebrospinal fluid.	CHEBI_18257 (ornithine)	hasExactSynonym=Ornithine; hasExactSynonym=ornithine; label=ornithine	right	-
+hpo	18	HP_0025565	[[Anterior chamber cells]] with 26-50 cells in a 1 mm by 1 mm slit	HP_0025560 (Anterior chamber cells)	label=Anterior chamber cells	right	-
+hpo	19	HP_0001427	A [[mode of inheritance]] that is observed for traits related to	HP_0000005 (Mode of inheritance)	label=Mode of inheritance	right	-
+hpo	20	GO_0048731	whose specific outcome is the progression of an organismal [[system]] over time, from its formation to the ma	RO_0002577 (system)	label=system	general	-
+hpo	21	HP_6000522	ein(a) in the blood circulation is below the lower limit of [[normal]]. Lipoprotein(a), also known as apolipop	PATO_0000461 (normal)	label=normal	general	-
+hpo	22	HP_5000006	The presence of autoantibodies (immunoglobulins) in the [[blood circulation]] that react against CV2/CRMP5. Anti-CV2/	GO_0008015 (blood circulation)	label=blood circulation	right	-
+hpo	23	HP_0100877	containing intrarenal cavities lined with transitional cell [[epithelium]] that communicate through a narrow chann	UBERON_0000483 (epithelium)	label=epithelium	right	-
+hpo	24	CL_2000022	Any native cell that is part of a [[cardiac septum]].	UBERON_0002099 (cardiac septum)	label=cardiac septum	right	-
+hpo	25	HP_6001488	a, the external female genitalia comprising the mons pubis, [[labia]], clitoris, and vaginal vestibule.	UBERON_0004084 (genital labium)	hasExactSynonym=labia	right	-
+hpo	26	HP_0005914	[[Aplasia]] or Hypoplasia affecting the metacarpal	PATO_0001483 (aplastic)	hasExactSynonym=aplasia	right	-
+hpo	27	HP_5200057	[[Absence]] or reduction in the use of pointing to	PATO_0000462 (absent)	hasExactSynonym=absence	general	-
+hpo	28	GO_0031052	tes (CBS). The macronuclear destined segment (MDS) sequence [[adjacent to]] the CBS (or separated from it by a BES)	RO_0002220 (adjacent to)	label=adjacent to	general	-
+hpo	29	HP_0032278	2-hydroxyglutaric [[aciduria]] can cause causes progressive cerebral d	HP_0012072 (Aciduria)	label=Aciduria	false	part of the name of another condition; the entity is urine with an acid pH
+hpo	30	HP_6000343	(immunoglobulins) in the serum that react against parietal [[cell]] antigens.	CL_0000000 (cell)	label=cell	general	-
+hpo	31	CHEBI_22660	An α-amino acid that consists of succinic [[acid]] bearing a single α-amino substituent	CHEBI_37527 (acid)	hasExactSynonym=Acid; hasExactSynonym=acid; label=acid	general	-
+hpo	32	UBERON_0003364	An epithelium that is [[part of]] a right lung [Automatically generated d	BFO_0000050 (part of; part of)	label=part of	general	-
+hpo	33	HP_0410350	An [[abnormal]] increase in the concentration of small	PATO_0000460 (abnormal)	label=abnormal	general	-
+hpo	34	HP_0031533	epithelium and Bruch's membrane and that are distributed in [[multiple]] foci.	PATO_0002118 (multiple)	label=multiple	general	-
+hpo	35	HP_6001365	o as golfer's elbow, is a common pathology. Flexor-pronator [[tendon]] degeneration occurs with repetitive for	UBERON_0000043 (tendon)	label=tendon	right	-
+hpo	36	UBERON_0014679	A [[distal interphalangeal joint]] that is part of a digit 4.	UBERON_0009768 (distal interphalangeal joint)	label=distal interphalangeal joint	right	-
+hpo	37	CL_1001216	Any endothelial cell that is [[part of]] some interlobular artery.	BFO_0000050 (part of; part of)	label=part of	general	-
+hpo	38	HP_0009226	[[Hypoplastic]]/small proximal phalanx of the fifth fin	PATO_0000645 (hypoplastic)	label=hypoplastic	right	-
+hpo	39	CHEBI_17754	A triol with a [[structure]] of propane substituted at positions 1,	PATO_0000141 (structure)	label=structure	general	-
+hpo	40	HP_0500112	Detection of amphetamine or its metabolites in [[urine]].	UBERON_0001088 (urine)	label=urine	right	-
+hpo	41	GO_0008219	te bodies (frequently referred to as apoptotic bodies). The [[cell]] corpse (or its fragments) may be engulf	CL_0000000 (cell)	label=cell	general	-
+hpo	42	HP_0000219	Normal values for the [[height]] of the vermilion are available [Farkas,	PATO_0000119 (height)	label=height	general	-
+hpo	43	HP_0008529	Absence of the acoustic [[reflex]], an involuntary contraction of the stap	GO_0060004 (reflex)	label=reflex	right	-
+hpo	44	HP_0032221	f lymphocytes by hepatocytes, which typically occurs in the [[interface hepatitis]] area.	HP_0032220 (Interface hepatitis)	label=Interface hepatitis	right	-
+hpo	45	HP_0003443	[[Nerve]] terminals are the output region of nerv	UBERON_0001021 (nerve)	label=nerve	right	-
+hpo	46	UBERON_0035038	bro-osseous passageway on the palmar side of the wrist that [[connects]] the distal forearm to the middle compar	RO_0002176 (connects)	label=connects	general	-
+hpo	47	HP_0032236	anulopoiesis in the bone marrow. A seven day mitotic stage ([[myeloblast]] to promyelocyte to myelocyte) is follow	CL_0000835 (myeloblast)	label=myeloblast	right	-
+hpo	48	HP_0012852	[[Hepatic fibrosis]] that reaches from a portal area to anot	HP_0001395 (Hepatic fibrosis)	label=Hepatic fibrosis	right	-
+hpo	49	HP_0000488	Any noninflammatory disease of the [[retina]]. This nonspecific term is retained here	UBERON_0000966 (retina)	label=retina	right	-
+hpo	50	HP_0030741	A [[teratoma]] located within the mediastinum (the cav	HP_0009792 (Teratoma); MPATH_322 (teratoma)	label=Teratoma; label=teratoma	right	-
+hpo	51	HP_0011468	r movements (spasms), involving the eyes and muscles of the [[face]].	UBERON_0001456 (face)	label=face	right	-
+hpo	52	HP_0012449	[[Inflammation]] of the synovial membrane of the sacroil	MPATH_212 (inflammation)	label=inflammation	right	-
+hpo	53	HP_0410220	ing casein, alpha-lactalbumin, beta-lactoglobulin or bovine [[serum albumin]] contained in cow, sheep or goat milk an	PR_000003918 (albumin)	hasExactSynonym=serum albumin	right	-
+hpo	54	HP_0006456	Anomaly of the contour of the [[proximal epiphysis]] of the tibia such that its normally smo	UBERON_0004380 (proximal epiphysis)	label=proximal epiphysis	right	-
+hpo	55	CHEBI_28965	ion obtained by deprotonation of both carboxy groups of any [[dicarboxylic acid]].	CHEBI_35692 (dicarboxylic acid)	label=dicarboxylic acid	right	-
+hpo	56	UBERON_0006767	nt because it can undergo avascular necrosis and consequent [[osteochondritis dissecans]]. The head is removed in total hip repla	HP_0010886 (Osteochondritis dissecans)	label=Osteochondritis dissecans	right	-
+hpo	57	HP_0012707	[[Lactate]] (Lac) is absent in normal brain tissue	CHEBI_24996 (lactate)	label=lactate	right	-
+hpo	58	UBERON_0036246	he lenticular process on the long crus of the incus and the [[head]] of the stapes.	UBERON_0000033 (head)	label=head	false	the stapes' head, not the body's
+hpo	59	HP_0000054	the normal penis is about 3 cm (stretched length from pubic [[tubercle]] to tip of penis) with micropenis less t	UBERON_0005813 (tubercle)	label=tubercle	right	-
+hpo	60	HP_0034188	Position of the [[liver]] across the middle of the body instead o	UBERON_0002107 (liver)	label=liver	right	-
+hpo	61	HP_0012016	harp transient waves of a duration less than 80 msec in the [[occipital region]].	UBERON_0005902 (occipital region)	label=occipital region	right	-
+hpo	62	UBERON_0001245	ingested matter which would be toxic if it remained in the [[digestive tract]]; and dead or excess gut bacteria and ot	UBERON_0001555 (digestive tract)	label=digestive tract	right	-
+hpo	63	HP_0000365	0 dB mild loss, 41-60 dB moderate loss, 61-70 dB moderately [[severe]] loss,71-90 dB severe loss, and greater	HP_0012828 (Severe)	hasExactSynonym=Severe; label=Severe	general	-
+hpo	64	HP_0034922	(APP), ubiquitin, and motor proteins. Initial formation of [[axonal spheroids]] depends on the disruption of axonal and	HP_6000717 (Axonal spheroids)	label=Axonal spheroids	right	-
+hpo	65	GO_0010906	ulates the rate, frequency or extent of glucose metabolism. [[Glucose]] metabolic processes are the chemical re	CHEBI_17234 (glucose)	hasExactSynonym=Glucose; hasExactSynonym=glucose; label=glucose	right	-
+hpo	66	HP_6001541	A typical lesion of erysipeloid erythema is comprised of an [[erythematous plaque]] with well-defined borders located on th	HP_0025474 (Erythematous plaque)	label=Erythematous plaque	right	-
+hpo	67	HP_0030434	atricoma is an asymptomatic slowly growing benign cutaneous [[tumor]], differentiating towards the hair matri	HP_0002664 (Neoplasm)	hasExactSynonym=Tumor	right	-
+hpo	68	HP_0004785	An anatomical anomaly that results from an [[abnormal]] rotation of the gut as it returns to th	PATO_0000460 (abnormal)	label=abnormal	general	-
+hpo	69	HP_0010739	ns are usually symmetrically distributed in a periarticular [[location]]. Lesions can increase or decrease in si	PATO_0000140 (position)	hasExactSynonym=location	general	-
+hpo	70	HP_0006881	the internode regions along myelinated nerve fibers of the [[peripheral nervous system]].	UBERON_0000010 (peripheral nervous system)	label=peripheral nervous system	right	-
+hpo	71	UBERON_0009913	medullary pyramid and the renal cortex above it[MP]. It is [[composed of]] many renal lobules[WP].	PATO_0000025 (composition)	hasExactSynonym=composed of	general	-
+hpo	72	HP_0009643	on. This term is used if the distal phalanx of the thumb is [[affected]].	HP_0032320 (Affected)	label=Affected	false	an affected bone; the entity is a relative with the same disease
+hpo	73	HP_0009258	is located at the proximal end of the distal phalanx of the [[4th finger]] with respect to age-dependent norms.	UBERON_0003624 (manual digit 4)	hasExactSynonym=4th finger	right	-
+hpo	74	HP_0031818	A deviation from normal of the waist to hip [[ratio]], defined as the waist measurement divid	PATO_0001470 (ratio)	label=ratio	general	-
+hpo	75	HP_6001099	causing impaired venous return and, in some circumstances, [[deep venous thrombosis]]. Common iliac vein compression can be a	HP_0002625 (Deep venous thrombosis)	label=Deep venous thrombosis	right	-
+hpo	76	HP_0032046	hickening, abnormal gyration, and blurring between gray and [[white matter]], often associated with clusters of hete	UBERON_0002316 (white matter)	label=white matter	right	-
+hpo	77	UBERON_0008420	An epithelium that is part of a [[buccal mucosa]].	UBERON_0006956 (buccal mucosa)	label=buccal mucosa	right	-
+hpo	78	UBERON_0013773	A [[nipple]] that is in_the_right_side_of a body pro	UBERON_0002030 (nipple)	label=nipple	right	-
+hpo	79	HP_0031156	Decreased platelet [[cell membrane]] concentration of glycoprotein Ib.	GO_0005886 (plasma membrane)	hasExactSynonym=cell membrane	right	-
+hpo	80	UBERON_0001891	containing the corpora quadrigemina and that surrounds the [[aqueduct of Sylvius]] connecting the third and fourth ventric	UBERON_0002289 (midbrain cerebral aqueduct)	hasExactSynonym=aqueduct of Sylvius	right	-
+hpo	81	UBERON_0001562	hat are located under the jaw and attach to the base of the [[cranium]] and typically attaches to the hyoid app	UBERON_0003128 (cranium)	label=cranium	right	-
+hpo	82	HP_0010787	A tumor ([[abnormal growth]] of tissue) of the genital system.	HP_0001507 (Growth abnormality)	hasExactSynonym=Abnormal growth	false	a tumor's growth; the entity is abnormal growth of the body
+hpo	83	HP_0034354	TD) exhibits an alternating light and dark (so-called tiger [[tail]]) banding pattern with trichoschisis. Se	UBERON_0002415 (tail)	label=tail	false	part of "tiger tail", a banding pattern
+hpo	84	HP_0011996	larger amounts of thrombin). Activated factor V (fVa) is a [[cofactor]] in the formation of the prothrombinase	CHEBI_23357 (cofactor)	label=cofactor	right	-
+hpo	85	HP_6000215	The activity of 3-hydroxyisobutyryl-CoA hydrolase in the [[blood]] corculation is below the lower limit of	UBERON_0000178 (blood)	label=blood	right	-
+hpo	86	HP_0032964	or with amorphous urates in patients with increased purine [[metabolism]].	GO_0008152 (metabolic process)	hasExactSynonym=metabolism	right	-
+hpo	87	HP_6001187	The concentration of progranulin in the [[blood circulation]] is below the lower limit of normal.	GO_0008015 (blood circulation)	label=blood circulation	right	-
+hpo	88	HP_6001347	d tenderness. Radiological features include widening of the [[metatarsophalangeal joint]] space and flattening of the affected me	UBERON_0003696 (metatarsophalangeal joint)	label=metatarsophalangeal joint	right	-
+hpo	89	CL_0000845	A mature B cell that is [[located in]] the marginal zone of the spleen with th	RO_0001025 (located in)	label=located in	general	-
+hpo	90	HP_0034103	ter layer of the plasma membrane, and plays a vital role in [[neurogenesis]], nerve development, differentiation and	GO_0022008 (neurogenesis)	label=neurogenesis	right	-
+hpo	91	HP_0025125	White lesions of the oral [[mucosa]] are generally caused by a condition tha	UBERON_0000344 (mucosa)	label=mucosa	right	-
+hpo	92	GO_0032223	Any process that stops, prevents, or reduces the [[frequency]], rate or extent of cholinergic synaptic	HP_0040279 (Frequency); PATO_0000044 (frequency)	label=Frequency; label=frequency	general	-
+hpo	93	CHEBI_16997	lass of propane-1,2-diols, consisting of propane in which a [[hydrogen]] at position 1 and a hydrogen at positio	CHEBI_49637 (hydrogen atom)	hasExactSynonym=hydrogen	right	-
+hpo	94	HP_0500050	present that usually runs the circumference of the vascular [[retina]].	UBERON_0000966 (retina)	label=retina	right	-
+hpo	95	HP_5210377	An abnormally [[increased proportion]] of CD4-positive TEMRA T cells (terminal	PATO_0040043 (increased ratio)	hasExactSynonym=increased proportion	right	-
+hpo	96	HP_0025379	The presence of autoantibodies (immunoglobulins) in the [[serum]] that react against thyroid peroxidase.	UBERON_0001977 (blood serum)	hasExactSynonym=serum	right	-
+hpo	97	UBERON_0011595	eton, containing both soft tissue, skeleton and teeth (when [[present]]). The jaw region is divided into upper	PATO_0000467 (present)	label=present	general	-
+hpo	98	HP_0001055	[[Increased susceptibility]] to erysipelas, as manifested by a medic	PATO_0001669 (increased susceptibility toward)	hasExactSynonym=increased susceptibility	right	-
+hpo	99	HP_0008682	d cytoplasmic eosinophilia and nucleus that has a condensed [[chromatin]] pattern with fuzzy nuclear contour or h	GO_0000785 (chromatin)	label=chromatin	right	-
+hpo	100	HP_0033525	Absence of the [[central]] pair of microtubules in the sperm axone	HP_0030645 (Central)	label=Central	false	another sense: the entity is an abnormality close to the midline
+uberon	1	UBERON_0003214	A [[sac]]-like structure that is found in the mat	UBERON_0009856 (sac)	label=sac	right	-
+uberon	2	GO_0006401	l reactions and pathways resulting in the breakdown of RNA, [[ribonucleic acid]], one of the two main type of nucleic ac	CHEBI_33697 (ribonucleic acid)	label=ribonucleic acid	right	-
+uberon	3	UBERON_0002059	The ganglion associated with the [[lingual nerve]] that provides postsynaptic fibers to th	UBERON_0003721 (lingual nerve)	label=lingual nerve	right	-
+uberon	4	UBERON_1200132	A [[process of vertebra]] projecting posteriorly from the superio	UBERON_0006061 (process of vertebra)	label=process of vertebra	right	-
+uberon	5	UBERON_1200157	orming the rough, non-articular area on the tubercle of the [[tenth rib]] that provides attachment for the costot	UBERON_0004609 (rib 10)	hasExactSynonym=tenth rib	right	-
+uberon	6	GO_1903566	hat activates or increases the frequency, rate or extent of [[protein localization to cilium]].	GO_0061512 (protein localization to cilium)	label=protein localization to cilium	right	-
+uberon	7	UBERON_0023861	f the superior temporal gyrus near the temporal pole in the [[human]].	NCBITaxon_9606 (Homo sapiens)	hasExactSynonym=human	right	-
+uberon	8	UBERON_0005091	Three major adaptations, or 'novel [[cardiac]] components', that were not present in t	UBERON_0000948 (heart)	UBPROP_0000007=cardiac	right	-
+uberon	9	UBERON_0022356	l arterioles. It proliferates and differentiates across the [[ovarian]] cycle under the influence of oestrogen	UBERON_0000992 (ovary)	UBPROP_0000007=ovarian	right	-
+uberon	10	UBERON_0001649	ries: dorsal cranial nerves (V, VII, IX, and X) and ventral [[cranial]] nerves (III, IV, VI, and XIII) (referen	UBERON_0003128 (cranium)	UBPROP_0000007=cranial	right	-
+uberon	11	UBERON_0002954	[[Brain]] structure which is the dorsal most regi	UBERON_0000955 (brain)	label=brain	right	-
+uberon	12	UBERON_0000174	ed from the body. An excretion process is elimination by an [[organism]] of the waste products that arise as a r	COB_0000022 (organism)	label=organism	general	-
+uberon	13	GO_0045905	hat activates or increases the frequency, rate or extent of [[translational termination]].	GO_0006415 (translational termination)	label=translational termination	right	-
+uberon	14	UBERON_0000011	lionic fibers from oculomotor, facial, glossopharyngeal and [[vagus]] and from the sacral region of the spina	UBERON_0001759 (vagus nerve)	hasExactSynonym=vagus	right	-
+uberon	15	UBERON_0019326	In humans the [[lacrimal gland]] consists of two contiguous lobes [ISBN:	UBERON_0001817 (lacrimal gland)	label=lacrimal gland	right	-
+uberon	16	UBERON_8930193	teriole. It forms the thymus-dependent (T cell) area of the [[splenic white pulp]], is largely devoid of reticulum cells,	UBERON_0001959 (white pulp of spleen)	hasExactSynonym=splenic white pulp	right	-
+uberon	17	UBERON_0009005	ry bendings of a typical leg, pertains to the femur and the [[tibia]].	UBERON_0000979 (tibia)	label=tibia	right	-
+uberon	18	UBERON_0002161	[[Nucleus]] in the caudal medulla that receive proj	CHEBI_33252 (atomic nucleus); GO_0005634 (nucleus)	hasExactSynonym=nucleus; label=nucleus	false	a brain nucleus, not a cell's or an atom's
+uberon	19	GO_0045926	f growth, the increase in size or mass of all or part of an [[organism]].	COB_0000022 (organism)	label=organism	general	-
+uberon	20	GO_0015144	Enables the transfer of [[carbohydrate]] from one side of a membrane to the othe	CHEBI_16646 (carbohydrate)	hasExactSynonym=carbohydrate; label=carbohydrate	right	-
+uberon	21	UBERON_0011248	[[Endochondral element]] of pectoral girdle, positioned posterio	UBERON_0010363 (endochondral element)	label=endochondral element	right	-
+uberon	22	UBERON_0009587	An interdigital region mesenchyme that is [[part of]] a interdigital region between manual di	BFO_0000050 (part of; part of)	label=part of	general	-
+uberon	23	UBERON_0007805	artially-fused caudal or lumbar vertebrae. The ilium of the [[pelvis]] is attached to the synsacrum and, in so	UBERON_0002355 (pelvic region of trunk)	hasExactSynonym=pelvis	right	-
+uberon	24	CL_4052038	gnals via taste receptors, maintaining epithelial-microbial [[homeostasis]] by stimulating antimicrobial peptide se	GO_0042592 (homeostatic process)	hasExactSynonym=homeostasis	right	-
+uberon	25	UBERON_0014371	paired anteriolateral division of the [[embryonic]] prosencephalon plus the lamina terminal	UBERON_0000922 (embryo)	UBPROP_0000007=embryonic	right	-
+uberon	26	GO_0098520	The junction between the axon of a motor neuron and a [[muscle fiber]]. In response to the arrival of action p	CL_0000187 (muscle cell)	hasExactSynonym=muscle fiber	right	-
+uberon	27	UBERON_0009645	; they are present, eg in the Shrew, Ruminants, and certain [[Carnivores]] and Rodents. (Wiedersheim et al., 1907)	NCBITaxon_33554 (Carnivora)	hasExactSynonym=carnivores	right	-
+uberon	28	GO_0007269	cetylcholine, noradrenaline, adrenaline, dopamine, glycine, [[gamma-aminobutyrate]], glutamic acid, substance P, enkephalin	CHEBI_30566 (gamma-aminobutyrate)	label=gamma-aminobutyrate	right	-
+uberon	29	UBERON_0003957	r of the choroid in contact with the pigmented layer of the [[retina]].	UBERON_0000966 (retina)	label=retina	right	-
+uberon	30	UBERON_0010937	opharyngeus is innervated by the vagus nerve (CN X) via the [[pharyngeal]] plexus.	UBERON_0006562 (pharynx)	UBPROP_0000007=pharyngeal	right	-
+uberon	31	CHEBI_17579	A [[cyclic carotene]] obtained by dimerisation of <i>all</i>-	CHEBI_35163 (cyclic carotene)	label=cyclic carotene	right	-
+uberon	32	UBERON_1200240	A zone of bone organ located on the superior [[articular process]] of the second thoracic vertebra, facing	UBERON_3000948 (articular process)	label=articular process	right	-
+uberon	33	UBERON_0008607	e muscle of auricle is placed on the cranial surface of the [[pinna]]. It consists of scattered fibers, partl	UBERON_0001757 (pinna)	label=pinna	right	-
+uberon	34	UBERON_0003107	Pharyngeal arch cartilage that is the cartilaginous [[embryonic]] component of the lower jaw, or ventral	UBERON_0000922 (embryo)	UBPROP_0000007=embryonic	right	-
+uberon	35	UBERON_0013511	ifferences among parrots see carotid arteries, furcula, and [[uropygial gland]]	UBERON_0007802 (uropygial gland)	label=uropygial gland	right	-
+uberon	36	UBERON_8440042	A prominent nucleus located in the ventral tuberal area of [[Teleostei]] that is anatomically homologous to the	NCBITaxon_32443 (Teleostei)	label=Teleostei	right	-
+uberon	37	CL_4052006	organisms; for example, flies have EEC progenitors but lack [[intestinal crypts]] and do not express the same markers. In	UBERON_0001983 (crypt of Lieberkuhn)	hasExactSynonym=intestinal crypts	right	-
+uberon	38	PATO_0002444	A [[composition]] quality inhering in a bearer by virtue	PATO_0000025 (composition)	label=composition	general	-
+uberon	39	BFO_0000019	the [[color]] of a tomato	PATO_0000014 (color)	label=color	general	-
+uberon	40	UBERON_0008917	t in primitive vertebrates and retained in living lampreys, [[cartilaginous fishes]], lobe-finned fishes and basal ray-finne	NCBITaxon_7777 (Chondrichthyes)	hasExactSynonym=cartilaginous fishes	right	-
+uberon	41	GO_0003274	The cell-cell adhesion [[process]] of mesenchymal cardiac cushion cells th	BFO_0000015 (process)	label=process	general	-
+uberon	42	GO_0032823	Any process that modulates the frequency, rate or extent of [[natural killer cell differentiation]].	GO_0001779 (natural killer cell differentiation)	label=natural killer cell differentiation	right	-
+uberon	43	GO_1990504	ptides, insulin-related peptides or neuromodulators such as [[serotonin]] and dopamine) contained within a membra	CHEBI_28790 (serotonin)	label=serotonin	right	-
+uberon	44	UBERON_0003889	Initial [[section]] of the oviduct through which the ova pa	BSPO_0000400 (anatomical plane)	hasExactSynonym=section	false	a part of the oviduct; the entity is a plane
+uberon	45	GO_0061272	The [[process]] whose specific outcome is the progressi	BFO_0000015 (process)	label=process	general	-
+uberon	46	UBERON_8910022	ptic structures. Octopamine may be released at this site by [[projection]] neurons; its application at this juncti	UBERON_0004529 (anatomical projection)	hasExactSynonym=projection	false	a projection neuron; the entity is a bony or similar projection
+uberon	47	UBERON_0003914	quids and cells from one site to another and form the basic [[structure]] of many organs and tissues, with tube s	PATO_0000141 (structure)	label=structure	general	-
+uberon	48	UBERON_0001753	Substance of tooth produced by cementoblasts; surrounds the [[dentine]] of the root of the tooth[FMA:55630].	UBERON_0001751 (dentine)	label=dentine	right	-
+uberon	49	GO_0035317	See also the fly_anatomy.ontology term '[[wing]] hair ; FBbt:00004340'.	UBERON_0000023 (wing)	label=wing	right	-
+uberon	50	UBERON_0002514	teoblasts secrete a collagen-proteoglycan matrix that binds [[calcium]] salts and becomes calcified[GO]. Intram	CHEBI_22984 (calcium atom)	hasExactSynonym=calcium	right	-
+uberon	51	UBERON_0001191	erally, along the medial border of the psoas muscles to the [[pelvic]] brim, where they bifurcate into the ext	UBERON_0002355 (pelvic region of trunk)	UBPROP_0000007=pelvic	right	-
+uberon	52	UBERON_0001616	undergoes partial regression, the remnants of which becomes [[part of]] the maxillary arteries	BFO_0000050 (part of; part of)	label=part of	general	-
+uberon	53	UBERON_0008443	A [[digit]] that is part of a webbed autopod.	UBERON_0002544 (digit)	label=digit	right	-
+uberon	54	GO_0110079	Any [[process]] that modulates the frequency, rate or e	BFO_0000015 (process)	label=process	general	-
+uberon	55	CHEBI_38324	Any [[drug]] that binds to and activates cholinergic	CHEBI_23888 (drug)	label=drug	right	-
+uberon	56	UBERON_3000801	Convex articular facet of the [[vertebral]] centrum for the articulation with the a	UBERON_0010913 (vertebral element)	UBPROP_0000007=vertebral	right	-
+uberon	57	UBERON_0001700	(...) The one substantial difference between the vertebrate [[pharyngeal arches]] and those of the protochordates is the	UBERON_0002539 (pharyngeal arch)	hasExactSynonym=pharyngeal arches	right	-
+uberon	58	UBERON_8930001	st recently differentiated lens fibre cells, added from the [[lens epithelium]] at the equator; it contains the remodel	UBERON_0001803 (epithelium of lens)	hasExactSynonym=lens epithelium	right	-
+uberon	59	GO_0031273	Any [[process]] that stops, prevents, or reduces the fr	BFO_0000015 (process)	label=process	general	-
+uberon	60	UBERON_0005711	A mesentery of duodenum that is part of a [[foregut]].	UBERON_0001041 (foregut)	label=foregut	right	-
+uberon	61	UBERON_0001438	ontaining epiphyseal plate? AO Notes: FMA the metaphysis is [[part of]] the diaphysis, but not in MA.	BFO_0000050 (part of; part of)	label=part of	general	-
+uberon	62	UBERON_0018674	An interconnected tubular [[multi-tissue structure]] that contains fluid that is actively tr	UBERON_0000481 (multi-tissue structure)	label=multi-tissue structure	right	-
+uberon	63	GO_0034758	Any [[process]] that activates or increases the frequen	BFO_0000015 (process)	label=process	general	-
+uberon	64	UBERON_0006574	f the anal canal. Developmentally, this line represents the [[hindgut]]-proctodeum junction. It is an important	UBERON_0001046 (hindgut)	label=hindgut	right	-
+uberon	65	GO_0005277	of acetylcholine from one side of a membrane to the other. [[Acetylcholine]] is an acetic acid ester of the organic	CHEBI_15355 (acetylcholine)	label=acetylcholine	right	-
+uberon	66	UBERON_0014450	e this is midbrain in FMA, midbrain (mesencephalon) in HBA, [[midbrain]] in DHBA	UBERON_0001891 (midbrain)	label=midbrain	right	-
+uberon	67	UBERON_0002432	nnected to the floor of the diencephalon, which becomes the [[hypothalamus]], and gives rise to the part of the glan	UBERON_0001898 (hypothalamus)	label=hypothalamus	right	-
+uberon	68	GO_0072128	ounding the kidney, covered in a thick layer of perinephric [[adipose tissue]]. It provides some protection from traum	UBERON_0001013 (adipose tissue)	label=adipose tissue	right	-
+uberon	69	UBERON_0000960	ucous membrane of the nasal part of the pharynx, behind the [[auditory tube]]. [WP,unvetted].	UBERON_0002393 (pharyngotympanic tube)	hasExactSynonym=auditory tube	right	-
+uberon	70	GO_1900141	Any process that modulates the frequency, rate or extent of [[oligodendrocyte apoptotic process]].	GO_0097252 (oligodendrocyte apoptotic process)	label=oligodendrocyte apoptotic process	right	-
+uberon	71	UBERON_4200135	A transverse flattened or [[cylindrical]] plate in the posterior body wall opposi	PATO_0001873 (cylindrical)	label=cylindrical	general	-
+uberon	72	UBERON_0000018	A light sensing organ [[composed of]] ommatidia.	PATO_0000025 (composition)	hasExactSynonym=composed of	general	-
+uberon	73	PR_000001006	ing sequences at the N-terminal extracellular domain of the [[molecule]].	CHEBI_25367 (molecule); COB_0000013 (molecule)	label=molecule	general	-
+uberon	74	UBERON_0003469	An artery that is part of a [[respiratory system]] [Automatically generated definition].	UBERON_0001004 (respiratory system)	hasExactSynonym=respiratory system; label=respiratory system	right	-
+uberon	75	UBERON_0012311	eep anterior cervical lymph nodes are found near the middle [[cricothyroid ligament]] and the trachea.	UBERON_0013171 (cricothyroid ligament)	label=cricothyroid ligament	right	-
+uberon	76	UBERON_0003655	molar, mandibular first molar, mandibular second molar, and [[mandibular]] third molar.	UBERON_0001684 (mandible)	UBPROP_0000007=mandibular	right	-
+uberon	77	UBERON_3010815	Originates on the internal border of the [[distal carpal 5]]-4-3 and inserts on the distal end of ph	UBERON_0010739 (distal carpal bone 5)	hasExactSynonym=distal carpal 5	right	-
+uberon	78	UBERON_8410078	ulatory system at the left brachiocephalic vein between the [[left]] subclavian and left internal jugular ve	BSPO_0000000 (left side)	hasExactSynonym=left	general	-
+uberon	79	UBERON_0002924	teriorly to the olfactory epithelium and posteriorly to the [[telencephalon]]. In teleost fish an additional group of	UBERON_0001893 (telencephalon)	label=telencephalon	right	-
+uberon	80	UBERON_0035563	e superficial pretectum and is caudally contiguous with the [[caudal pretectal nucleus]]. Cells of the magnocellular superficial	UBERON_0035565 (caudal pretectal nucleus)	label=caudal pretectal nucleus	right	-
+uberon	81	UBERON_0034754	al and temporal lobes lateral to the posterior and inferior [[cornua]].	UBERON_2001675 (mesethmoid cornu)	hasExactSynonym=cornua	false	the ventricles' horns; the entity is a fish's bone
+uberon	82	UBERON_0000978	b zeugopod'. Editor note: currently declared as overlapping [[foot]], as AOs disagree over whether some ankl	UBERON_0002387 (pes)	hasExactSynonym=foot	right	-
+uberon	83	UBERON_0005906	erous membrane and a serous cavity . Examples: pleural sac, [[pericardial sac]], tendon sheath, bursa.[FMA].	UBERON_0002406 (pericardial sac)	label=pericardial sac	right	-
+uberon	84	UBERON_0001434	Anatomical system that is a multi-element, multi-tissue [[anatomical cluster]] that consists of the skeleton and the a	UBERON_0000477 (anatomical cluster)	label=anatomical cluster	right	-
+uberon	85	UBERON_0010707	a pec fin or pelvic fin or both or neither). There are many [[fishes]] and other vertebrates with only a girdl	NCBITaxon_7777 (Chondrichthyes); NCBITaxon_7878 (Dipnomorpha); NCBITaxon_7898 (Actinopterygii)	hasExactSynonym=fishes	right	-
+uberon	86	UBERON_0004663	An anatomical wall that is part of an [[aorta]], enclosing the luminal space.	UBERON_0000947 (aorta)	label=aorta	right	-
+uberon	87	UBERON_0012645	[[Organ]] at the distal end of a tubeworm. Helps	UBERON_0000062 (organ)	label=organ	general	-
+uberon	88	UBERON_0013479	A blood vessel endothelium that is part of a [[lung]] [Automatically generated definition].	UBERON_0002048 (lung)	label=lung	right	-
+uberon	89	CL_0008019	e mesenchyme, is associated with the cell matrix but is not [[connected to]] other cells and is capable of migration	RO_0002170 (connected to; connected to)	label=connected to	general	-
+uberon	90	UBERON_0005664	al arches, which consist of a number of different embryonic [[cell]] types. Each arch has an external coveri	CL_0000000 (cell)	label=cell	general	-
+uberon	91	UBERON_0002015	most): renal medulla renal cortex renal capsule perinephric [[fat]] (or 'perirenal fat') renal fascia paran	UBERON_0001013 (adipose tissue)	hasExactSynonym=fat	right	-
+uberon	92	GO_0007418	functions in patterning of the adjacent nervous tissue. The [[ventral midline]] in insects is a cell population extendi	UBERON_0009571 (ventral midline)	label=ventral midline	right	-
+uberon	93	RO_0002596	pyrethroid -> [[growth]]	GO_0040007 (growth)	label=growth	general	-
+uberon	94	UBERON_0008883	cellular extracellular matrix. Consider also the AEO class '[[bone condensation]]'. is_a intercellular matrix in FMA.	UBERON_0015062 (bone condensation)	label=bone condensation	right	-
+uberon	95	UBERON_0010271	Cranial nerve VI innervated; ventral and posterior to the [[eye]].	UBERON_0000970 (eye)	label=eye	right	-
+uberon	96	UBERON_0002093	The outermost and densest membrane of the three mammalian [[meninges]] covering the brain and spinal cord. [El	UBERON_0010743 (meningeal cluster)	hasExactSynonym=meninges	right	-
+uberon	97	UBERON_6001845	A group of connected sclerites of the anterior [[embryonic]]/larval digestive system (atrium, pharyn	UBERON_0000922 (embryo)	UBPROP_0000007=embryonic	right	-
+uberon	98	GO_0043200	enzyme production, gene expression, etc.) as a result of an [[amino acid]] stimulus. An amino acid is a carboxylic	CHEBI_33709 (amino acid)	label=amino acid	right	-
+uberon	99	GO_2000089	hat activates or increases the frequency, rate or extent of [[mesonephric glomerulus development]].	GO_0061224 (mesonephric glomerulus development)	label=mesonephric glomerulus development	right	-
+uberon	100	UBERON_0005200	Most primates have one pair of mammary glands, which are [[thoracic]].	UBERON_0001443 (chest)	UBPROP_0000007=thoracic	right	-

@@ -23,7 +23,7 @@ from browl.enums import EntityType, Reasoner
 from browl.names import curie_prefixes, name_property_iris
 from browl.precache import names, values
 from browl.precache.entities import ENTITY_TYPES, Reserved, insert_entities
-from browl.precache.mentions import DEFAULT_PROPERTIES, MAX_NAME_TOKENS, fill_mentions
+from browl.precache.mentions import MAX_NAME_TOKENS, default_properties, fill_mentions, id_property_iris, placeholders
 from browl.prefixes import read_prefixes
 from browl.rdf import RDF, RDFS, Literal, parse_tsv_term
 from browl.settings import Settings
@@ -97,6 +97,20 @@ def stage(path: Path, connection) -> tuple[dict[tuple[str, EntityType], None], d
     return entities, counts
 
 
+def kinds(connection, counts: dict[str, Counter[int]]) -> dict[str, list]:
+    """Return each property's values' words, and its kind."""
+    rows = connection.execute("SELECT iri, prose, by_default, value_count FROM search_property ORDER BY iri")
+    return {
+        iri: [values.median(counts[iri]), values.percentile(counts[iri], 90), max(counts[iri]), *row]
+        for iri, *row in rows
+        if iri in counts
+    }
+
+
+def too_long(rows) -> int:
+    return sum(len(words(text)) > MAX_NAME_TOKENS for (text,) in rows)
+
+
 def main() -> None:
     name, path = sys.argv[1], Path(sys.argv[2])
     settings = Settings.model_validate({"BASE_URL": "http://localhost:8000/", "AUTH_DISABLED": True})
@@ -117,9 +131,12 @@ def main() -> None:
         values.fill_staged(name_property_iris(settings), counts, prefixes, connection)
         report["everything before, s"] = round(time.perf_counter() - start, 1)
         print(json.dumps(report), file=sys.stderr)
+        report["properties: median, 90th percentile, longest, prose, searched by default, values"] = kinds(
+            connection, counts
+        )
         before, peak = rss_mb(), peak_mb()
         start = time.perf_counter()
-        fill_mentions(connection)
+        fill_mentions(id_property_iris(settings), connection)
         report["fill_mentions, s"] = round(time.perf_counter() - start, 1)
         report["resident before, MB"] = round(before)
         report["peak before and after, MB"] = [round(peak), round(peak_mb())]
@@ -128,12 +145,14 @@ def main() -> None:
     report["trie, MB"] = round(connection.execute("SELECT length(trie) FROM mention_trie").fetchone()[0] / 2**20, 2)
     report["mention_name, MB"] = round(size_mb(connection, "mention_name"), 1)
     report["file, MB"] = round((DATA / name / "derived/1.sqlite3").stat().st_size / 2**20)
-    report["left out as too long"] = sum(
-        len(words(value)) > MAX_NAME_TOKENS
-        for (value,) in connection.execute(
-            f"SELECT value FROM annotation_value WHERE length(value) > 50 AND property IN ({DEFAULT_PROPERTIES})"
-        )
+    report["namespaces"] = connection.execute("SELECT count(*) FROM mention_namespace").fetchone()[0]
+    default = default_properties(connection)
+    names_ = connection.execute(
+        f"SELECT value FROM annotation_value WHERE length(value) > 50 AND property IN ({placeholders(default)})",
+        tuple(default),
     )
+    report["names left out as too long"] = too_long(names_)
+    report["IRIs left out as too long"] = too_long(connection.execute("SELECT iri FROM entity WHERE length(iri) > 50"))
     connection.close()
     print(json.dumps(report, indent=2))
 

@@ -84,7 +84,7 @@ User's. Each one is marked **v1** or **Later**.
 | **U-49** · A visitor can choose the order in which properties rank search results, in place of the name properties' order. _(P-42 makes it possible)_ | Later |
 | **U-51** · A view of the individuals organized by their direct types, beside U-18's flat list. | Later |
 | **U-52** · Declared datatypes have pages, with their annotations and definitions (`DatatypeDefinition`), and are listed from the navigation bar, so no declared entity lacks a page. _(Q17 skipped them for v1)_ | Later |
-| **U-53** · Prose annotation values (definitions, comments, notes: U-50's prose properties) link the entities they mention: by ID, CURIE or IRI (e.g. `HP:0001250`, `UBERON_0000948`), and, unless a setting turns it off, by label or exact synonym. They're found when the page is requested. A mention that names several entities offers a choice among them, and an entity's own names aren't linked on its page. | v1 |
+| **U-53** · Prose annotation values (definitions, comments, notes: U-50's prose properties) link the entities they mention: by ID, CURIE or IRI (e.g. `HP:0001250`, `UBERON_0000948`), and, unless a setting turns it off, by name: a label, a synonym or another name-like value, but by default not a broad, narrow or related synonym. They're found when the page is requested. A mention that names several entities offers a choice among them, and an entity's own names aren't linked on its page. | v1 |
 | **U-54** · The API (U-42) finds the entity mentions in text a client sends, with the same matching as U-53's links, and by other name-like properties' values too (e.g. broad synonyms) if the client asks: each mention's span as an offset and length in the text as sent, so a client can mark it up without searching the text again, how it matched (ID, CURIE, IRI or name) and the entities it names, with their IRIs, CURIEs, display names and page URLs, and for a match by name, each entity's names that matched, as the ontology has them, with their properties (e.g. label or synonym) and languages. | v1 |
 | **U-20** · Autocomplete tolerates typos. _(Q8)_ | Later |
 | **U-22** · Imported entities can link out to their real IRI where it is hosted. _(Q3)_ | Later |
@@ -1202,7 +1202,7 @@ are documented in [`SCHEMA.md`](SCHEMA.md):
 | `annotation_value`, `search_property`, `sub_property` | Every string value of each annotation property, under the property it's asserted with; each property, name-like or prose, searched by default or not, with its value count; and each property's sub-properties, transitively ([2.6](#26-search), P-42) | The annotation values query and a sub-property path query: on NCBITaxon, 9.77 M values, about 2 minutes for the query ([P-42 findings](../research/P-42/README.md)), and 295 MiB, with a 114 MiB index by entity |
 | `search_value`, `search_lane`, `common_value` | The search index (P-19): each name-like value that isn't empty once normalized, keyed in the order search ranks values within a _lane_ (the values of one entity type, property, language, and whole value or word), and each lane with its longest value; and the values too common to list, counted by type ([2.6](#26-search)) | `annotation_value` and `entity`, in SQLite: on NCBITaxon, 107 s and 957 MiB for its 3.7 M values that aren't common (P-42), where its 3.03 M labels took 46 s and 828 MiB ([P-41 findings](../research/P-41/README.md)) |
 | `search_local_part` | The local parts of the entities' CURIEs, normalized, by type, so a query matches a CURIE's local part as a word ([2.6](#26-search), CURIEs and IRIs) | `entity.curie`, in SQLite, by the search hook: on NCBITaxon, 4.5 s and 104 MiB for 3.03 M CURIEs, 72 MiB as `NCBITaxon:…` ([P-52 findings](../research/P-52/README.md)) |
-| `mention_trie`, `mention_name` _(P-88)_ | What finds the entities mentioned in a text ([3](#later), Entity mentions in prose): a marisa-trie, in one row, of the tokens of every name a search reads by default and of the entities' CURIEs and IDs; and from each name in it, by property, to its `annotation_value` rows | `annotation_value` and `entity`, in SQLite, by the mentions hook, after the search hook: on NCBITaxon, 27 s for 3.67 M names and 3.03 M entities' identifiers, 36 MiB for the trie and 58 MiB for `mention_name`; under 1 s and 4 MiB in all on HPO, Uberon and RadLex ([P-88 findings](../research/P-88/README.md)) |
+| `mention_trie`, `mention_name`, `mention_namespace` _(P-88)_ | What finds the entities mentioned in a text ([3](#later), Entity mentions in prose): a marisa-trie, in one row, of the tokens of every name a search reads by default, of the ID properties' values (`ID_PROPERTIES`) and of the entities' IRIs, CURIEs and IDs; from each name in it, by property, to its `annotation_value` rows; and the namespaces of IRIs that end with an ID | `annotation_value` and `entity`, in SQLite, by the mentions hook, after the search hook: on NCBITaxon, 41 s for 3.67 M names and 3.03 M entities' identifiers, 36 MiB for the trie and 58 MiB for `mention_name`; about 1 s and under 5 MiB in all on HPO, Uberon and RadLex ([P-88 findings](../research/P-88/README.md)) |
 | `equiv_group` | Entity → group representative, for groups of more than one | Union-find over `owl:equivalentClass` between named classes, and over cycles of edges (below) |
 | `counts` | Per node: immediate children, distinct descendants | `edge`, in Python (below) |
 | `root` | Each hierarchy's roots, which the tree pages start from (P-18) | `edge`, in Python: found on demand, they'd take a scan of `counts` and a lookup in `edge` per node, 1–2 s on NCBITaxon |
@@ -1641,8 +1641,13 @@ name properties' ([P-42 findings](../research/P-42/README.md)).
   prose list (`IAO_0000115`, `rdfs:comment`, `skos:definition`, `dc:description`, …) is prose; else one in the built-in
   label and synonym list (`rdfs:label`, `skos:prefLabel`, `skos:altLabel`, `oboInOwl`'s synonyms, `IAO_0000118`, …)
   or a sub-property of one of these is name-like; any other is prose if its median value has at least 8 words
-  (`PROSE_WORDS`). On HPO, Uberon and NCBITaxon, name-like properties have medians of at most 5 words and prose ones 8
-  to 46, and none is misplaced. P-44 lets an admin override it (A-11).
+  (`PROSE_WORDS`), or the 90th percentile of its values is over 12 (`LONG_WORDS`), so that a property of many short
+  notes and some long ones is prose. On HPO, Uberon, NCBITaxon and RadLex, name-like properties have medians of at most
+  7 words and 90th percentiles of at most 11 (labels and synonyms, 4 to 9). The 90th percentile makes two properties
+  prose that their medians don't: RadLex's `Comment` (median 5, 90th percentile 20) and Uberon's `UBPROP_0000014` (6
+  and 42) ([P-88 findings](../research/P-88/README.md#which-properties-are-prose)). Until
+  P-46, search doesn't cover them. A property of fewer than ten values is prose if any is over 12 words. P-44 lets an
+  admin override it (A-11).
 - **Searched by default: names, IDs and synonyms.** The name properties and the label and synonym list, and any other
   name-like property whose values are on fewer than 2 entities each, on average (`NAME_REUSE`): a value that names or
   identifies one entity, whatever the ontology calls the property. Here, as for common values, a value is its lexical
@@ -1653,8 +1658,7 @@ name properties' ([P-42 findings](../research/P-42/README.md)).
   NCBITaxon's `hasDbXref` (165, as its genetic codes are on 3.0 M classes). The others are searched when chosen. Default
   properties are kept in `search_property` even without values of their own, so an ontology whose labels are all under a
   sub-property of `rdfs:label` is still searched. Measured cost (below): default search's worst median is 16 ms on HPO
-  (17 properties) and 21 ms on Uberon (21); N-2 holds. A comment can be short and unique enough to pass (RadLex's
-  `Comment`, 1.92 entities a value); P-44 lets an admin move it.
+  (17 properties) and 21 ms on Uberon (21); N-2 holds.
 - **Super-properties are listed too.** A property with no values of its own, but with sub-properties that have some
   (RadLex's `mapping_term`), is kept in `search_property`, name-like unless all of those are prose, and searched by
   default if all of those are (RadLex's `mapping_term`, over its synonyms, acronyms and misspellings), so choosing it
@@ -1871,13 +1875,13 @@ A blank value (only spaces, tabs and line breaks) is skipped, as its links would
 The ontology's display name is its title (2.5, The ontology's IRI) if it has one. It is computed during pre-caching,
 so link text costs nothing at render time.
 
-**Name properties** are given as IRIs or CURIEs. A CURIE is expanded with the built-in prefixes and `EXTRA_PREFIXES`,
-not the ontology's own, so a setting means the same whatever is loaded; one whose prefix is unknown, so that it's still
-not an IRI, is left out, with a warning.
+**Name properties** are given as IRIs or CURIEs, as `ID_PROPERTIES` and `UNLINKED_NAME_PROPERTIES` are. A CURIE is
+expanded with the built-in prefixes and `EXTRA_PREFIXES`, not the ontology's own, so a setting means the same whatever
+is loaded; one whose prefix is unknown, so that it's still not an IRI, is left out, with a warning.
 
 **Settings that hold IRIs** are checked at startup, so a malformed one stops browl starting rather than going wrong
 later: `EXTRA_PREFIXES`' names must be prefix names, and its namespaces IRIs by the same rule as a load's (2.4, "IRIs";
-`browl.rdf.PrefixName`, `IRI`), and `NAME_PROPERTIES` and `MATERIALIZE_PROPERTIES` must be IRIs or CURIEs
+`browl.rdf.PrefixName`, `IRI`), and the settings that list properties must be IRIs or CURIEs
 (`browl.rdf.CurieOrIRI`). Syntax doesn't tell those two apart, so they're checked by the same rule except for what's
 before the colon, which may be a scheme or a prefix name. So every namespace in the `prefix` table, the ontology's own
 included, is an IRI.
@@ -1893,8 +1897,8 @@ included, is an IRI.
 - **Untagged** literals match the `none` entry.
 
 **CURIE prefixes:** the prefixes declared in the ontology file, plus a built-in set (`rdf`, `rdfs`, `owl`, `xsd`,
-`skos`, `obo`, `dc`, `dcterms`, …), with configured mappings overriding both (O-11). An IRI with no matching prefix has
-no CURIE. _(Q18b)_
+`skos`, `obo`, `dc`, `dcterms`, `oboInOwl`), with configured mappings overriding both (O-11). An IRI with no
+matching prefix has no CURIE. _(Q18b; `oboInOwl` since P-88, for the settings' defaults)_
 
 - **Precedence:** the ontology's prefixes override the built-in ones of the same name, and `EXTRA_PREFIXES` overrides
   both. An entity's CURIE comes from the longest namespace that's a proper prefix of its IRI (an IRI that is a namespace
@@ -3931,6 +3935,8 @@ validated at startup (`browl/settings.py`). Lists and mappings are given as JSON
 | `BASE_URL` | none (required) | O-2 |
 | `RESERVED_PREFIX` | `_browl` | must start with `_`; O-3 |
 | `NAME_PROPERTIES` | `[rdfs:label]` | ordered; O-4; proposed: a default an admin can override per ontology (O-13, P-44) |
+| `ID_PROPERTIES` | `[oboInOwl:id]` (P-88) | annotation properties, sub-properties included, whose values are an entity's own IDs, by which text can mention it ([3](#later), Entity mentions in prose), e.g. RadLex's `RadLexID`; a change rebuilds the derived data. P-44 can let an admin override it per ontology |
+| `UNLINKED_NAME_PROPERTIES` | `[oboInOwl:hasBroadSynonym, oboInOwl:hasNarrowSynonym, oboInOwl:hasRelatedSynonym]` (P-88) | annotation properties, sub-properties included, whose values don't link text to an entity by name; applied at lookup, so a change needs no rebuild. P-44 can let an admin override it per ontology |
 | `LANGUAGE_RANKING` | `[en]` | Untagged is the reserved entry `none`, added at the end if not listed; O-5; proposed: a default an admin can override per ontology (O-13, P-44) |
 | `EXTRA_PREFIXES` | `{}` | O-11 |
 | `PAGE_CACHE_SIZE` | `2000` | `0` turns the cache off; about 50 KiB of memory a page; O-10 |
@@ -4490,7 +4496,7 @@ go into this document.
 | P-41 | Any-word matching: a row per later word start in `search_value`, in lanes walked after the whole-value ones, with the word's offset for marking; measure size and build time on NCBITaxon first (2.6) | U-19 | P-19, P-20 | Done | [#131](https://github.com/jclerman/browl/issues/131) |
 | P-42 | Every annotation property searchable: a bulk query of their literal values; each property name-like or prose, by built-in lists, the property hierarchy and value lengths; name-like values in lanes keyed by property, walked in an order chosen per query, the name properties and synonyms by default; entailment through the sub-property closure at query time; the results page lists the ontology's properties with counts, and its hits as a table (2.6; measured first, [P-42 findings](../research/P-42/README.md)) | U-47 | P-19, P-20 | Done | [#132](https://github.com/jclerman/browl/issues/132) |
 | P-43 | Sticky search filters: kept in the browser on request, used by the navigation bar's box, with a "Filtered" link to the search page, where they're shown and cleared (2.9) | U-48 | P-20 | Done | [#133](https://github.com/jclerman/browl/issues/133) |
-| P-44 | Admin search settings: name properties and their order, language ranking, properties left out, which are prose and which are searched by default, stored per ontology IRI over the environment's defaults; a settings page from the ontology's properties and languages; applied by pre-caching into a new file beside the served one (2.6, Proposed) | A-11, O-13 | P-22, P-42 | To do | [#134](https://github.com/jclerman/browl/issues/134) |
+| P-44 | Admin search settings: name properties and their order, language ranking, properties left out, which are prose and which are searched by default, stored per ontology IRI over the environment's defaults; the ID properties and those whose names aren't linked (`ID_PROPERTIES`, `UNLINKED_NAME_PROPERTIES`, 2.12); a settings page from the ontology's properties and languages; applied by pre-caching into a new file beside the served one (2.6, Proposed) | A-11, O-13 | P-22, P-42 | To do | [#134](https://github.com/jclerman/browl/issues/134) |
 | P-46 | Prose search: an FTS5 index of the prose properties' values, ranked by BM25, searched when chosen; the results page shows its hits apart from name matches, with the matched words marked (2.6, Proposed) | U-50 | P-42 | To do | [#140](https://github.com/jclerman/browl/issues/140) |
 | P-52 | Search by CURIE or IRI: an exact one finds its entity first, a partial CURIE completes; submitting one that names one entity opens its page; an index on `entity.curie` (shared with P-40), measured on NCBITaxon against N-2 (2.6; [P-52 findings](../research/P-52/README.md)) | U-21 | P-11, P-19, P-20 | Done | [#244](https://github.com/jclerman/browl/issues/244) |
 | P-33 | JSON API over the pages' data: routes under `api/v1/` returning the models the pages render, and API tokens (2.8, 2.11, 2.13) | U-42 | P-16, P-17, P-18, P-19, P-27, P-38, P-47, P-48, P-49 | Done | [#76](https://github.com/jclerman/browl/issues/76) |
@@ -4500,7 +4506,7 @@ go into this document.
 | P-84 | Filter search by deprecation, on the Advanced search page, in its suggestions and in the JSON API; list entities on that page without a search term, by type or deprecation; the CURIE and whether it's undeclared on each of the API's search results, whose unknown parameters are refused (2.5, 2.6, 2.9, 2.13) | U-57, U-10, U-42 | P-39, P-60, P-82 | Done | [#378](https://github.com/jclerman/browl/issues/378) |
 | P-85 | Every route in `admin/docs`, the website's in sections of their own, but for a short list of exceptions that a test checks; each Swagger page says what it covers (2.13) | U-42 | P-33 | To do | [#379](https://github.com/jclerman/browl/issues/379) |
 | P-87 | Make the search index smaller: store each distinct value once, numbered in the values' sort order, and the entity types as numbers, with the same results and about the same speed; first measure size, build time and query time on RadLex and NCBITaxon, and change nothing if it isn't worth it (2.5, 2.6) | | P-41, P-42 | To do | [#388](https://github.com/jclerman/browl/issues/388) |
-| P-88 | An internal function that finds the entities mentioned in a text, by name, CURIE, ID or IRI: one tokenizer for names and text, a marisa-trie of the names and CURIEs, and a table from each name to the annotation values it came from, both built at pre-caching; the longest of overlapping matches; guards against false ones, chosen by measuring (3, Entity mentions in prose) | U-53, U-54 | P-42, P-52 | In progress | [#401](https://github.com/jclerman/browl/issues/401) |
+| P-88 | An internal function that finds the entities mentioned in a text, by name, CURIE, ID or IRI: one tokenizer for names and text, a marisa-trie of the names, IDs, CURIEs and IRIs, and a table from each name to the annotation values it came from, both built at pre-caching; an entity's own ID before another's value; the longest of overlapping matches; guards against false ones, chosen by measuring; settings for the ID properties and for those whose names aren't linked; prose by a property's longer values too (2.6; 3, Entity mentions in prose) | U-53, U-54 | P-42, P-52 | In progress | [#401](https://github.com/jclerman/browl/issues/401) |
 | P-89 | Links to the entities mentioned in prose values, on entity pages and the home page, with a choice where a mention names several, and a setting to turn off links by name (3, Entity mentions in prose) | U-53 | P-88 | To do | [#402](https://github.com/jclerman/browl/issues/402) |
 | P-90 | An API route that finds the entity mentions in a text a client sends (3, Entity mentions in prose) | U-54 | P-88, P-33 | To do | [#403](https://github.com/jclerman/browl/issues/403) |
 | P-21 | Page cache keyed by generation | O-10, N-3 | P-16 | Done | [#40](https://github.com/jclerman/browl/issues/40) |
@@ -4596,40 +4602,58 @@ Matching runs when a page or the route is requested, never at load: a load build
 the search index, so an admin's change to the settings (A-11) reaches it as it reaches search (P-44). Prose mentions
 aren't usages: the Usage tab (U-26) lists only axioms.
 
-- **IRIs.** A run of non-space characters with a scheme and `://` is an IRI, and nothing within it matches but the whole
-  of it, less any punctuation at its end, looked up exactly in the entity table. So `http://x/A` isn't found in
-  `http://x/A/b`, nor "heart" in `http://x/heart`. IRIs aren't in the trie, as finding where one ends needs no list of
-  them.
-  The run also ends at a character no IRI has, such as `>` or `"`, and at most 10 punctuation characters are left off
-  its end.
-- **CURIEs and IDs** (`HP:0001250`, and `HP_0001250` where the entity's IRI ends that way) are in the trie with the
-  names (below), so no pattern has to say what a CURIE looks like. A match is one only if the text has it exactly, case
-  included, which the entity table tells. They're unambiguous, so they're always on, and a run of tokens that's both one
-  of them and a name is taken as the CURIE or ID alone.
-  - A CURIE's local part with an underscore is an ID too: where no prefix is set for `HP`, the CURIE is
-    `obo:HP_0001250`. Then `HP:0001250` isn't a CURIE, but OBO ontologies have it as a name (`oboInOwl:id`), unless
-    `EXTRA_PREFIXES` makes it one.
+- **One lookup.** Entities' IRIs, CURIEs, IDs and names are all in one trie of tokens (below), and all found through it,
+  so no pattern has to say what a CURIE or an ID looks like, or where an IRI ends.
+- **IDs.** An entity's own IDs are:
+  - its IRI;
+  - its CURIE, by the site's prefixes (2.7);
+  - the end of its IRI, after the last `/`, `#` or `:`, if its last underscore has a digit after it: `HP_0001250`, or
+    `APOLLO_SV_00000001`, but not `part_of`. It needs no prefix. The trie holds only tokens, so the entity is looked up
+    by its IRI, in each namespace that such IRIs have (`mention_namespace`: at most 100, those of the most entities);
+  - its values of the ID properties, `oboInOwl:id` by default (`ID_PROPERTIES`), for ontologies whose IRIs don't hold
+    them, or not as they're written, e.g. RadLex's `RadLexID`. Any value is an ID, digits or not: OBO's relations have
+    IDs such as `part_of`, but also `contains`, so that word in a text is an ID (1,921 of the 2,636 mentions by ID in
+    Uberon's prose are such words).
+- **Matching an ID.** The text must have it exactly, case included, which SQLite's tables tell, not the trie. But `_` and
+  `:` are the same token, and either may be its separator, the last of either in it: `HP_0001250` is `HP:0001250`,
+  whichever the ontology has. An IRI has only one spelling. IDs are unambiguous, so they're always on.
+- **An entity's own ID wins** over a value that another entity has, such as a "replaced by" pointer (`IAO_0100001`),
+  `consider` or a cross-reference: the mention is of the entities whose own ID it is, all of them, and no others. What's
+  nobody's own ID is looked up as a name, so a former ID (`hasAlternativeId`) still leads to the entity that has it.
+  - **Possible refinement:** a property could be recognized as a pointer to other entities if more than half of its
+    values are other entities' IDs. On HPO, that's all of `IAO_0100001`'s 507 and `consider`'s 85, against 9–20% for
+    `hasAlternativeId` and at most 0.1% for `hasDbXref`. It isn't needed now, as an entity's own ID wins.
+- **Web addresses get no rule of their own.** An entity's whole IRI wins over what's within it, as the longest match. In
+  any other address, names and IDs match as elsewhere: "heart" is linked in `http://example.org/heart`, and `http://x/A`
+  in `http://x/A/b`. A rule that only the whole address counts would add complexity for little: such a link does no harm.
 - **Names.** Runs of whole tokens in the text that equal the tokens of an entity's name-like value.
   - **Which names:** the trie holds the values of every name-like property that search uses by default (2.6). A caller
-    says which of those properties count: by default all but broad, narrow and related synonyms, which often name
-    something else. So the set can change without a rebuild, and pages and the API can differ. A choice of part of the
-    ontology, or a mark by superclass, could be added the same way later.
+    says which of those properties count: by default, all but those of a setting, `UNLINKED_NAME_PROPERTIES`, and their
+    sub-properties: broad, narrow and related synonyms, which often name something else. So the set can change without a
+    rebuild, and pages and the API can differ. A choice of part of the ontology, or a mark by superclass, could be added
+    the same way later.
   - **Guards:** common words that are also names (e.g. "left", "part", or NCBITaxon's genus _Cancer_) would make false
-    links. Case doesn't help, as a sentence's first word is capitalized. So very short names, names without a letter
-    and function words don't match, nor does a name in a language other than the text's, where both are known ("main",
-    French for hand). "Very short" is under 3 letters and digits (`MIN_NAME_CHARS`), and a name of only function words,
-    from a short English list (`FUNCTION_WORDS`), doesn't match. The guards apply at lookup, not in the hook, so
-    changing them needs no rebuild.
-  - **What the guards let through** ([P-88 findings](../research/P-88/README.md#false-matches)): of 300 mentions by name,
-    sampled from RadLex's, HPO's and Uberon's prose and read, 21 were false (7%): part of a longer term ("light chain"),
-    or a word in another sense. In 63 more (21%), the match is right but the word is a general one that the ontology
-    defines, such as "process", "part of" or "present". No list of such words was added, as which are worth a link
-    depends on the ontology; leaving out properties' names would drop 6–10% of the mentions on HPO and Uberon.
+    links. These don't match, whatever their properties:
+    - a name without a letter, or of only function words, from a short English list (`FUNCTION_WORDS`);
+    - a name of fewer than 3 letters and digits (`ANY_CASE_CHARS`) in another case than the text's: "CT", "MR" and "pH"
+      are found, but the "al" of "et al." isn't aluminum ("Al"). For longer names case doesn't help, as a sentence's
+      first word is capitalized. Case is compared by value, so a mention lists only the names that pass;
+    - a name in a language other than the text's, where both are known ("main", French for hand).
+
+    They apply at lookup, not in the hook or the tokenizer, so changing them needs no rebuild.
+  - **What the guards let through** ([P-88 findings](../research/P-88/README.md#false-links)): of 300 mentions by name,
+    sampled from RadLex's, HPO's and Uberon's prose and read, 18 were false (6%): part of a longer term ("functional
+    group"), or a word in another sense. In 73 more (24%), the match is right but the word is a general one that the
+    ontology defines, such as "process", "part of" or "present". No list of such words was added, as which are worth a
+    link depends on the ontology. Of names under 3 characters, about four in five are right on RadLex and HPO, and half
+    on Uberon. The false ones, such as single letters for RadLex's symbols of the elements, or "IL" (in "IL-10") for a
+    fish's plate, are taken as a consequence of the ontology's choice of names.
   - **One tokenizer** splits names and text alike, so they can't disagree. It normalizes as search does (2.6: accents
     removed, case folded), and a word is a run of letters and digits, as in search (`browl.names.word_starts`).
     Typographic apostrophes, which that leaves as they are, become `'`, since names can hold them: "Crohn’s disease" in
     a text finds a label written "Crohn's disease". Hyphens (U+2010, U+2011), the en dash (U+2013) and the minus sign
-    (U+2212) become `-`. The em dash doesn't, as it separates clauses: "the cell—death follows" isn't "cell death".
+    (U+2212) become `-`, and `_` becomes `:`, as IDs are written with either. The em dash stays, as it
+    separates clauses: "the cell—death follows" isn't "cell death".
   - **Characters treated as whitespace:** at first `-` and `/`, so "T cell" finds "T-cell". They're listed in one
     constant (`browl.tokenizer.SPACE_LIKE`), the only place to change them; it's part of the pre-caching hook's build
     key, as names are tokenized at pre-caching. Such a character separates words only directly between a non-space and a
@@ -4653,7 +4677,8 @@ aren't usages: the Usage tab (U-26) lists only axioms.
     length, longest first, then by start, and each is kept unless it overlaps one already kept. With the names "a",
     "a b c" and "b c d e", the text "a b c d e" gives "a" and "b c d e"; a single pass from the left, taking the longest
     match at each token, would give only "a b c".
-  - **Names to values:** a separate mapping (`mention_name`, [2.5](#25-derived-data-pre-caching)), as the trie holds
+  - **To entities:** IRIs, CURIEs and the ends of IRIs are looked up in `entity`. Names, and the ID properties' values,
+    have a separate mapping (`mention_name`, [2.5](#25-derived-data-pre-caching)), as the trie holds
     only tokens. Its key is the trie's number for a name's tokens, so "T-cell" and "T cell" share one, then the
     property, so that names that don't count aren't read. It gives the row id in `annotation_value` (2.5) of every value
     with that key. A row holds the value as written, its property, its language and its entity, so a match leads to the
@@ -4662,8 +4687,9 @@ aren't usages: the Usage tab (U-26) lists only axioms.
   - **Bounds:** a name of more than 50 tokens (`MAX_NAME_TOKENS`), or 1,000 characters (`browl.trie.MAX_KEY_CHARS`), is
     left out, so a freak label can't break or bloat the build. So a walk reads at most that much from each token of the
     text, however long the text or its tokens, and the work grows with the text's length, not its square. A name on very
-    many entities gives at most 100 names (`MAX_NAMES`), and the mention says there are more. The caller limits the
-    text's length.
+    many entities gives at most 100 names (`MAX_NAMES`), and the mention says there are more. The guards on case and
+    language apply before that limit, so a name on more entities is still found in the text's language. The caller
+    limits the text's length.
   - **Plurals** ("T cells" for "T cell") aren't matched at first. That misses about one mention in ten (9–12% on
     RadLex, HPO and Uberon), "cells" above all; plurals that are synonyms are found.
   - **The lookup: marisa-trie,** a compact trie that can't be changed once built, as the derived data isn't either. It
@@ -4673,8 +4699,8 @@ aren't usages: the Usage tab (U-26) lists only axioms.
   - **Stored in the derived database,** as the one row of `mention_trie`, and loaded once per generation. The first plan
     was a file of its own, memory-mapped so that processes share it. In the database it's swapped in, checked by the
     build keys and deleted with everything else, with no second file to keep in step, and it's small enough for each
-    process to have a copy: 36 MiB on NCBITaxon, with its CURIEs and IDs, loaded in 28 ms, and under 1 MiB on HPO,
-    Uberon and RadLex. If browl runs many processes on an ontology that size, reconsider the file.
+    process to have a copy: 36 MiB on NCBITaxon, loaded in 33 ms, and about 1 MiB on HPO, Uberon and RadLex.
+    If browl runs many processes on an ontology of NCBITaxon's size, reconsider the file.
   - **Why marisa-trie:** three tries were compared (2026-12-28, Apple M3 Pro), without the mapping to values. They found
     the same matches:
 
@@ -4689,9 +4715,9 @@ aren't usages: the Usage tab (U-26) lists only axioms.
   - **Not spaCy** (3.8.21, tried 2026-12-28): its tokenizer would still need browl's rules to agree with search, its
     `PhraseMatcher` does what a trie does, and it adds about 130 MB of installed packages. Reconsider it if matching
     needs more of what it offers, such as lemmas for plurals.
-  - **Measured** ([P-88 findings](../research/P-88/README.md)): all of an entity's prose takes 0.2 ms at the median and
-    0.8 ms at p95 on HPO and Uberon (under 10 ms at most), against N-3's 300 ms; a million characters of hostile text
-    take 2 s at most.
+  - **Measured** ([P-88 findings](../research/P-88/README.md)): all of an entity's prose takes 0.3 ms at the median and
+    1.2 ms at p95 on HPO and Uberon (about 10 ms at most), against N-3's 300 ms; a million characters of hostile text
+    take 7 s at most, when it's all different IDs.
 - **The route:** `POST api/v1/mentions`, access as for the other entity routes (2.13). It's read-only, but takes the
   text in the body, as text to annotate can be long; 2.13's API description says so when it's built. It takes the
   text, capped in size by a setting of its own (much larger than search's `MAX_QUERY_CHARS`, 1,000 characters), and
