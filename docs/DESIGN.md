@@ -213,7 +213,8 @@ Tooling and code conventions are in [`CODING-STANDARDS.md`](CODING-STANDARDS.md)
   ever opened, however the triple is written (P-4).
 - **ROBOT as a subprocess** runs the optional reasoning, in its own JVM so time and memory limits can be enforced and a
   runaway run killed; in the Compose deployment, in the sandbox container (2.4, P-30). Jena's TDB2 loader also runs as
-  a subprocess, building the store for each load. _(Q7c)_
+  a subprocess, building the store for each load. _(Q7c)_ So does a Python process that builds the trie of names
+  (2.5, The mentions' trie).
 - **One server worker process.** Concurrency comes from async request handling: SPARQL calls use an async HTTP client,
   and OWLAPI calls run in render workers (Isolating page work, below). Before P-35 they ran on one thread of the web
   process: parallel threads gave no extra throughput, because each render alternates Java and Python work, and
@@ -507,7 +508,7 @@ The database is the job state's source of truth, so nothing here ties browl to o
 | **imports** | Imported ontologies are fetched, and a catalog written for ROBOT (see Imports, below). An `.ofn` upload, which the TDB2 loader can't read (it reads only RDF formats), is converted to Turtle here, as `converted.ttl`, by the same OWLAPI parse that lists its imports; the Turtle stands in for it from then on. |
 | **reasoning** (optional) | One ROBOT run (see Reasoning, below) classifies the upload with ELK or HermiT. Its output, `reasoned.ttl` beside the upload (written to `outbox/` and moved in, 2.4 "The sandbox"), replaces the uploaded file as the ontology that gets served; the upload is kept (P-7). (Later requirements U-39 and U-40 need the asserted axioms kept too; see [Later](#later).) It reasons over the upload, or over `converted.ttl` for an `.ofn` upload. Without reasoning, the upload, or `converted.ttl`, is loaded as it is. Of the RDF syntaxes ROBOT writes, Turtle and RDF/XML load equally fast, and Turtle is the smaller file, a quarter smaller on NCBITaxon (P-8, [findings](../research/P-8/README.md)). _(Q7a)_ |
 | **loading** | If the admin let the site stop serving the current ontology, that's taken down and deleted first (Replacing the served load, below). Jena's `tdb2.tdbloader` builds a new store from the built ontology, in the default graph, and loads each fetched import into a named graph, in a new directory on the Fuseki volume. The store's triples are counted with `tdb2.tdbquery`; Fuseki then opens it beside the served one, and the triples are counted again through Fuseki, which must match. The counts are kept with the job, for the status and the home page. Uberon loads in about 5 s, NCBITaxon in about 65 s ([P-8 findings](../research/P-8/README.md)). _(Q15)_ |
-| **pre-caching** | A few bulk SPARQL queries fetch the whole-ontology data, and the derived SQLite database is built from them ([2.5](#25-derived-data-pre-caching)). Each generation has its own file, `DATA_DIR/derived/{generation}.sqlite3`, written as a temporary file beside it and renamed into place once complete (after an `fsync`), so a file at its final name is always whole and never written again, and readers never see one change. If pre-caching fails, the temporary file is deleted (P-9). |
+| **pre-caching** | A few bulk SPARQL queries fetch the whole-ontology data, and the derived SQLite database is built from them ([2.5](#25-derived-data-pre-caching)). Each generation has its own file, `DATA_DIR/derived/{generation}.sqlite3`, written as a temporary file beside it and renamed into place once complete (after an `fsync`), so a file at its final name is always whole and never written again, and readers never see one change. If pre-caching fails, the temporary file is deleted (P-9), and any scratch files beside it (`{generation}.sqlite3.{name}.tmp`, 2.5) however it ends; a crash's leftovers go with the next cleanup. |
 | **ready** | The job's record becomes the served load's, in the write that records it ready, so the site switches to it at once, and the page cache is cleared. Then, still under the job lock, the load served until now is deleted (Replacing the served load, below). |
 
 Uberon went from upload file to ready in 7 s without reasoning, measured end to end in S-4
@@ -1202,7 +1203,7 @@ are documented in [`SCHEMA.md`](SCHEMA.md):
 | `annotation_value`, `search_property`, `sub_property` | Every string value of each annotation property, under the property it's asserted with; each property, name-like or prose, searched by default or not, with its value count; and each property's sub-properties, transitively ([2.6](#26-search), P-42) | The annotation values query and a sub-property path query: on NCBITaxon, 9.77 M values, about 2 minutes for the query ([P-42 findings](../research/P-42/README.md)), and 295 MiB, with a 114 MiB index by entity |
 | `search_value`, `search_lane`, `common_value` | The search index (P-19): each name-like value that isn't empty once normalized, keyed in the order search ranks values within a _lane_ (the values of one entity type, property, language, and whole value or word), and each lane with its longest value; and the values too common to list, counted by type ([2.6](#26-search)) | `annotation_value` and `entity`, in SQLite: on NCBITaxon, 107 s and 957 MiB for its 3.7 M values that aren't common (P-42), where its 3.03 M labels took 46 s and 828 MiB ([P-41 findings](../research/P-41/README.md)) |
 | `search_local_part` | The local parts of the entities' CURIEs, normalized, by type, so a query matches a CURIE's local part as a word ([2.6](#26-search), CURIEs and IRIs) | `entity.curie`, in SQLite, by the search hook: on NCBITaxon, 4.5 s and 104 MiB for 3.03 M CURIEs, 72 MiB as `NCBITaxon:…` ([P-52 findings](../research/P-52/README.md)) |
-| `mention_trie`, `mention_id`, `mention_name` _(P-88)_ | What finds the entities mentioned in a text ([3](#later), Entity mentions in prose): a marisa-trie, in one row, of the tokens of every name a search reads by default, of the ID properties' values (`ID_PROPERTIES`) and of the entities' IRIs, CURIEs and IDs; from each ID in it, by type, to the entities whose own it is; and from each name, by property, to its `annotation_value` rows | `annotation_value` and `entity`, in SQLite, by the mentions hook, after the search hook: on NCBITaxon, 53 s for 3.67 M names and 3.03 M entities' identifiers, 36 MiB for the trie, 119 MiB for `mention_id` and 58 MiB for `mention_name`; about 1 s and 5–6 MiB in all on HPO, Uberon and RadLex ([P-88 findings](../research/P-88/README.md)) |
+| `mention_trie`, `mention_id`, `mention_name` _(P-88)_ | What finds the entities mentioned in a text ([3](#later), Entity mentions in prose): a marisa-trie, in one row, of the tokens of every name a search reads by default, of the ID properties' values (`ID_PROPERTIES`) and of the entities' IRIs, CURIEs and IDs; from each ID in it, by type, to the entities whose own it is; and from each name, by property, to its `annotation_value` rows | `annotation_value` and `entity`, in SQLite, by the mentions hook, after the search hook: on NCBITaxon, about 55 s for 3.67 M names and 3.03 M entities' identifiers, 36 MiB for the trie, 119 MiB for `mention_id` and 58 MiB for `mention_name`; about 1 s and 5–6 MiB in all on HPO, Uberon and RadLex ([P-88 findings](../research/P-88/README.md)) |
 | `equiv_group` | Entity → group representative, for groups of more than one | Union-find over `owl:equivalentClass` between named classes, and over cycles of edges (below) |
 | `counts` | Per node: immediate children, distinct descendants | `edge`, in Python (below) |
 | `root` | Each hierarchy's roots, which the tree pages start from (P-18) | `edge`, in Python: found on demand, they'd take a scan of `counts` and a lookup in `edge` per node, 1–2 s on NCBITaxon |
@@ -1275,7 +1276,9 @@ queries stream on the event loop, so the build runs on a single-thread executor 
 it rows in batches (`browl.precache.core.batched`). So a hook's work never blocks the event loop, but its Python work
 holds the GIL, slowing requests served meanwhile: e.g. on NCBITaxon, the names hook's normalizing and the hierarchies
 hook's turning rows into arrays and counting descendants. That's accepted, as loads are rare and pages are still served.
-(The `sqlite3` module releases the GIL while SQLite runs a statement.)
+(The `sqlite3` module releases the GIL while SQLite runs a statement.) Python code gives it up every few milliseconds;
+a C call that holds it for seconds would stall every request, so the mentions' trie is built in a process of its own
+(below).
 Every bulk query goes through `PreCacheContext.bulk_select`, which checks that it's complete ([2.14](#214-risks)); hooks
 get the plain client too, for small queries, but nothing stops one using it for a bulk query, so review checks they
 don't. Any hook's failure fails the stage. A hook creates the indexes of each table it fills when it's done
@@ -1286,6 +1289,20 @@ than building it after, P-52); the build creates any left, then runs `ANALYZE`. 
 into a `WITHOUT ROWID` table in its key's order. The build runs with no journal or syncing until the end, a 256 MiB page
 cache (SQLite's default 2 MB thrashes on these inserts and spills the index sorts early), and up to 4 helper threads to
 sort.
+
+**The mentions' trie** _(P-88)_. marisa-trie holds the GIL for its whole build, 4.4 s on NCBITaxon, and takes several
+times its keys' size in memory. So the mentions hook writes the keys to a scratch file, on the database's thread; a child
+process (`python -m browl.trie_builder`) reads them and writes the trie to another; and the hook stores that in
+`mention_trie` and fills the other two tables with its numbers. The longest stall of the event loop during the hook is
+then 0.03 s, for 3 s more in all ([P-88 findings](../research/P-88/README.md#stalls-while-it-builds)).
+
+- **It's run by `run_process`**, as the load's other tools are, so a cancel stops it, and so do low disk space and a time
+  limit (`TRIE_TIMEOUT_S`, 10 min); but not in the sandbox, as it's browl's own code and reads only text. Any failure
+  fails the load, and says why.
+- **Scratch files** (`browl.derived.scratch_path`) are beside the database being built, whose build deletes them at its
+  end, once the child has stopped and the database's thread is done. On NCBITaxon, the keys take 299 MiB.
+- **The keys are limited** to 750 MB in all (`KEY_BUDGET_BYTES`); over that, the load fails. NCBITaxon's have 304 MB.
+- Every ontology takes this path: for a small one, the child costs about 0.15 s.
 
 **Deprecation** _(P-39, U-46)_. The deprecation hook (`browl.precache.deprecated`), right after the entities hook,
 sets `entity.deprecated` from one bulk query of every `owl:deprecated` annotation assertion on an IRI, in the ontology
@@ -4360,6 +4377,7 @@ Settled in P-33:
 | Memory limit can't be reported reliably | Resolved by S-2: with `-XX:+ExitOnOutOfMemoryError`, a heap breach in any thread exits with status 3 and a fixed message; each other failure kind has its own ROBOT log line (2.4). |
 | Descendant counts too slow or memory-hungry at millions of classes | Resolved by S-3 for trees: roaring bitmaps, 4.2 s for NCBITaxon ([S-3 findings](../research/S-3/README.md)). |
 | A dense or adversarial hierarchy makes descendant counting hold too much memory | Found in P-12's review: merging a node's children only once it had them all held memory quadratic in a chain whose members all share one more parent, which a few MB of upload (or a host serving an import) can supply; the build runs in the app process, with no memory limit. P-12 merges each set into its parents as soon as it's complete, which makes that shape linear, and fails the stage once the sets hold more than `DESCENDANT_BUDGET` members (2.5, Distinct descendant counts). |
+| Building the trie of names and IDs freezes the site, or takes too much memory | Found in P-88's review: marisa-trie holds the GIL as it builds, and takes 5 to 14 times the keys' size in memory (on NCBITaxon, 1.4 GB). It's built in a child process, stopped by a cancel or a limit, and the keys may have at most `KEY_BUDGET_BYTES` in all (2.5, The mentions' trie). Within that, a crafted ontology's build could still take up to about 10 GB: the child has no memory limit of its own, so the container's or the host's stops it, and the load fails. |
 | An ontology's anonymous individuals form a graph the owner map walks many times | Resolved by P-47: OWL's blank class expressions and lists are trees, but anonymous individuals can link each other freely, and each root's walk keeps its own visited set under one `WALK_BUDGET`, so 10 K referrers of a shared 1 K-node component would have failed the load. A walk stops at an anonymous individual, whose assertions are roots of their own, so each is walked once; a test with that shape passes with no budget to spare (2.5). |
 | Deep or cyclic nested axiom annotations | Resolved by P-49: each annotation node keeps one source, on the shallowest path to it, at most `MAX_ANNOTATION_DEPTH` deep, in the Overview's query and in every fragment before the OWLAPI parses it, whose parser overflows its stack on a cycle (2.8, Axiom annotations). |
 | An individual with very many types | An individual's hierarchy column reads at most one type past `MAX_ANCESTORS`, unsorted, as they count toward it, and says if it leaves any out (P-47). A member line shows at most `MAX_MEMBER_TYPES` other types, read from `member`'s index by individual and type index with a limit, and counts the rest from its stored count (P-48; 2.8, 2.9). |
@@ -4708,7 +4726,9 @@ aren't usages: the Usage tab (U-26) lists only axioms.
       as to the entities. An entity can have several, e.g. a label "T-cell" and a synonym "T cell".
   - **Bounds:** a name of more than 50 tokens (`MAX_NAME_TOKENS`), or 1,000 characters (`browl.trie.MAX_KEY_CHARS`), is
     left out, so a freak label can't break or bloat the build. So a walk reads at most that much from each token of the
-    text, however long the text or its tokens, and the work grows with the text's length, not its square. A name on very
+    text, however long the text or its tokens, and the work grows with the text's length, not its square. All the names
+    and IDs together may have 750 MB (`KEY_BUDGET_BYTES`, 2.5 times NCBITaxon's), or the load fails: the trie is at
+    most about as large, so it fits in a SQLite value, of at most 1 GB. A name on very
     many entities gives at most 100 names (`MAX_NAMES`), and an ID of very many at most 100 entities; the mention says
     there are more. No more than that are read for an ID, however many spellings of it the text has. The guards on case
     and language apply before that limit, so a name on more entities is still found in the text's language. The caller

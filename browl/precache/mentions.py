@@ -6,11 +6,17 @@ mentions in prose).
 """
 
 import functools
+import signal
 import sqlite3
+import sys
 from collections.abc import Collection, Iterator
+from pathlib import Path
 
+from browl import derived, trie_builder
+from browl.jobtypes import StageError
 from browl.names import properties_by_iri
 from browl.precache.core import PreCacheContext, hook
+from browl.process import run_process
 from browl.settings import Settings
 from browl.tokenizer import words
 from browl.trie import MAX_KEY_CHARS, TokenTrie
@@ -19,16 +25,56 @@ MAX_NAME_TOKENS = 50
 """The most tokens of a name or identifier; a longer one, or one whose key is longer than `browl.trie.MAX_KEY_CHARS`, is
 left out."""
 
+KEY_BUDGET_BYTES = 750_000_000
+"""The most bytes the trie's keys may have in all, in UTF-8.
+
+NCBITaxon's have 304 million. The trie is at most about as large as its keys, however random, so it stays under SQLite's
+limit for a value, a billion bytes. Building it takes several times the keys' size in memory (DESIGN.md §2.14)."""
+
+TRIE_TIMEOUT_S = 600.0
+"""How long building the trie may take: NCBITaxon's takes about 6 s."""
+
 _ID_STARTS = "/#:"
+
+_STAGED = "SELECT key FROM id_key UNION ALL SELECT key FROM name_key"
+"""The keys `_stage_keys` staged."""
 
 
 @hook("id_properties", "extra_prefixes")
 async def mentions(context: PreCacheContext) -> None:
-    """Fill `mention_trie`, `mention_id` and `mention_name` (`fill_mentions`).
+    """Fill `mention_trie`, `mention_id` and `mention_name`, as `fill_mentions` does, but with the trie built apart.
 
-    The names hook must have set the CURIEs, and the annotation values hook filled its tables.
+    The names hook must have set the CURIEs, and the annotation values hook filled its tables. The keys go to the
+    process that builds the trie, and the trie comes back, in scratch files, which the database's build deletes if this
+    fails or is cancelled (`browl.derived.scratch_path`).
+
+    Raises:
+        StageError: The keys are over `KEY_BUDGET_BYTES`, or the trie couldn't be built.
     """
-    await context.db.run(functools.partial(fill_mentions, id_property_iris(context.job.settings)))
+    keys, trie = await context.db.run(functools.partial(_write_keys, id_property_iris(context.job.settings)))
+    await build_trie(keys, trie)
+    await context.db.run(functools.partial(_fill_from, keys, trie))
+
+
+async def build_trie(keys: Path, trie: Path) -> None:
+    """Build the trie of the keys in a file, into another, in a process of its own (`browl.trie_builder`).
+
+    Raises:
+        StageError: It failed, or was stopped at its time limit or as the volume ran low on space.
+    """
+    activity = "building the trie of names and IDs"
+    completed = await run_process(
+        [sys.executable, "-m", trie_builder.__name__, str(keys), str(trie)],
+        timeout_s=TRIE_TIMEOUT_S,
+        watch=[trie.parent],
+        name="trie builder",
+    )
+    if reason := completed.limit_reason(activity, f"{TRIE_TIMEOUT_S:g} s"):
+        raise StageError(reason)
+    if completed.status == -signal.SIGKILL or any(MemoryError.__name__ in line for line in completed.tail):
+        raise StageError(f"memory limit: {activity} most likely ran out of memory: the app container's or the host's")
+    if not completed.ok:
+        raise StageError(f"{activity} failed (exit status {completed.status}):\n{completed.output}")
 
 
 def id_property_iris(settings: Settings) -> list[str]:
@@ -39,39 +85,78 @@ def id_property_iris(settings: Settings) -> list[str]:
 def fill_mentions(id_properties: Collection[str], connection: sqlite3.Connection) -> None:
     """Fill the tables from `annotation_value`'s names and IDs, and the entities' IRIs, CURIEs and `iri_id`s.
 
+    It builds the trie in this process, which holds the GIL meanwhile, so the hook (`mentions`) doesn't use it.
+
     Args:
         id_properties: The ID properties' IRIs (`id_property_iris`).
         connection: The derived database.
+
+    Raises:
+        StageError: The keys are over `KEY_BUDGET_BYTES`.
+    """
+    _stage_keys(id_properties, connection)
+    _fill_staged(TokenTrie(_staged_keys(connection)).to_bytes(), connection)
+
+
+def _write_keys(id_properties: Collection[str], connection: sqlite3.Connection) -> tuple[Path, Path]:
+    """Stage the keys and write them to a scratch file; return its path, and the one for the trie."""
+    _stage_keys(id_properties, connection)
+    keys, trie = (derived.scratch_path(connection, name) for name in ("mention-keys", "mention-trie"))
+    trie_builder.write_keys(_staged_keys(connection), keys)
+    return keys, trie
+
+
+def _fill_from(keys: Path, trie: Path, connection: sqlite3.Connection) -> None:
+    """Fill the tables from the staged keys and the trie in a file, deleting both scratch files."""
+    keys.unlink()
+    data = trie.read_bytes()
+    trie.unlink()
+    _fill_staged(data, connection)
+
+
+def _stage_keys(id_properties: Collection[str], connection: sqlite3.Connection) -> None:
+    """Stage the keys of the entities' IDs in `id_key`, and those of the names in `name_key`, for `_fill_staged`.
+
+    Raises:
+        StageError: They're over `KEY_BUDGET_BYTES`.
     """
     connection.execute("CREATE TEMP TABLE id_key (key TEXT NOT NULL, type TEXT NOT NULL, entity INTEGER NOT NULL)")
     connection.execute(
         "CREATE TEMP TABLE name_key (key TEXT NOT NULL, property INTEGER NOT NULL, value INTEGER NOT NULL)"
     )
-    try:
-        connection.executemany("INSERT INTO id_key VALUES (?, ?, ?)", _id_keys(connection, id_properties))
-        named = default_properties(connection)
-        values = connection.execute(
-            f"SELECT property, rowid, value FROM annotation_value WHERE property IN ({placeholders(named)})",
-            tuple(named),
+    connection.executemany("INSERT INTO id_key VALUES (?, ?, ?)", _id_keys(connection, id_properties))
+    named = default_properties(connection)
+    values = connection.execute(
+        f"SELECT property, rowid, value FROM annotation_value WHERE property IN ({placeholders(named)})", tuple(named)
+    )
+    connection.executemany(
+        "INSERT INTO name_key VALUES (?, ?, ?)",
+        ((key, property_, value) for property_, value, text in values if (key := _key(text))),
+    )
+    (size,) = connection.execute(f"SELECT coalesce(sum(length(CAST(key AS BLOB))), 0) FROM ({_STAGED})").fetchone()
+    if size > KEY_BUDGET_BYTES:
+        raise StageError(
+            f"the names and IDs to find in texts are too long in all: {size:,} bytes, over the limit of"
+            f" {KEY_BUDGET_BYTES:,}"
         )
-        connection.executemany(
-            "INSERT INTO name_key VALUES (?, ?, ?)",
-            ((key, property_, value) for property_, value, text in values if (key := _key(text))),
-        )
-        keys = connection.execute("SELECT key FROM id_key UNION ALL SELECT key FROM name_key")
-        trie = TokenTrie(key for (key,) in keys)
-        connection.execute("INSERT INTO mention_trie (id, trie) VALUES (1, ?)", (trie.to_bytes(),))
-        connection.create_function("name_id", 1, trie.id, deterministic=True)
-        connection.execute(
-            "INSERT INTO mention_id SELECT DISTINCT name_id(key), type, entity FROM id_key ORDER BY 1, 2, 3"
-        )
-        connection.execute(
-            "INSERT INTO mention_name SELECT name_id(key), property, value FROM name_key ORDER BY 1, 2, 3"
-        )
-        connection.create_function("name_id", 1, None)
-    finally:
-        connection.execute("DROP TABLE name_key")
-        connection.execute("DROP TABLE id_key")
+
+
+def _staged_keys(connection: sqlite3.Connection) -> Iterator[str]:
+    """Yield the staged keys. Some repeat, but few: on NCBITaxon, leaving them out would take longer than it saves."""
+    for (key,) in connection.execute(_STAGED):
+        yield key
+
+
+def _fill_staged(data: bytes, connection: sqlite3.Connection) -> None:
+    """Store the trie of the staged keys, as `TokenTrie.to_bytes` gives it, fill the other tables, and drop the keys."""
+    trie = TokenTrie.from_bytes(data)
+    connection.execute("INSERT INTO mention_trie (id, trie) VALUES (1, ?)", (data,))
+    connection.create_function("name_id", 1, trie.id, deterministic=True)
+    connection.execute("INSERT INTO mention_id SELECT DISTINCT name_id(key), type, entity FROM id_key ORDER BY 1, 2, 3")
+    connection.execute("INSERT INTO mention_name SELECT name_id(key), property, value FROM name_key ORDER BY 1, 2, 3")
+    connection.create_function("name_id", 1, None)
+    connection.execute("DROP TABLE name_key")
+    connection.execute("DROP TABLE id_key")
 
 
 def default_properties(connection: sqlite3.Connection) -> set[int]:

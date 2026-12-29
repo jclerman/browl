@@ -13,7 +13,7 @@ Measured 2026-12-29.
   values go through the pre-caching hooks' own functions (`insert_entities`, `set_curies`, `fill_staged`,
   `fill_mentions`) into a derived database. Two shortcuts: a predicate with string values that isn't declared as another
   kind of property is taken to be an annotation property, and display names aren't set. The hook itself, on a real or
-  stubbed Fuseki's results, is covered by the tests, not measured here.
+  stubbed Fuseki's results, is covered by the tests, and measured here only for its stalls (below).
 - Uberon and NCBITaxon are [P-8](../P-8/README.md)'s files, HPO [P-29a](../P-29a/README.md)'s, and RadLex a local copy
   of 4.5-dev. Prefixes are the built-in ones and the file's own, so an OBO CURIE is mostly `obo:HP_0001250`, and
   `HP:0001250` is the end of an IRI, written with `:`.
@@ -65,6 +65,28 @@ have 1, and stay names.
   has the same key as with `:`.
 - On NCBITaxon, `fill_mentions` didn't raise `build.py`'s peak memory, 1.7 GB. Its trie, of 9.7 M keys, leaves 37 MB in
   the process, after a peak about 160 MB higher. So the trie is a row of the derived database, not a file to map.
+
+### Stalls while it builds
+
+marisa-trie holds the GIL while it builds, so the hook has a child process build the trie, from a file of its keys
+(DESIGN.md §2.5). The hook was run as the stage runs it, on a copy of each database, beside a task on the event loop that
+sleeps 2 ms at a time:
+
+| | HPO, before | HPO, after | NCBITaxon, before | NCBITaxon, after |
+| --- | --- | --- | --- | --- |
+| Longest stall | 0.08 s | 0.004–0.011 s | 4.4 s | 0.03 s |
+| The hook | 1.17 s | 1.30 s | 57.7 s | 61.0 s |
+| Peak memory, app | 151 MiB | 116 MiB | 1,488 MiB | 940 MiB |
+| Peak memory, child | | 58 MiB | | 1,356 MiB |
+
+- HPO's times are the median of three runs; NCBITaxon's are single runs. The tables were the same, before and after.
+- On NCBITaxon, the child takes 7 s. Filling the tables afterwards, with a Python function that SQLite calls for each row,
+  and loading and storing the trie stall nothing for longer than 0.03 s.
+- **The keys** have 304 MB on NCBITaxon (9,716,612, of which 5,629 repeat) and 6 MB on HPO. Leaving out the repeats
+  would take 6 s more on NCBITaxon, so they stay.
+- **Random keys** make a trie as large as they are, and no larger: 191 MiB of keys of 20, 200 or 1,000 characters give 187
+  to 192 MiB. Building it takes 1.2 to 2.0 GB of memory and 9 to 24 s, more for short keys: 86 MiB of keys of 9 characters
+  take 1.4 GB. A trie of 192 MiB loads in 0.07 s.
 
 ## Time
 

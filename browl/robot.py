@@ -22,10 +22,17 @@ from browl.enums import Reasoner
 from browl.jobs import JobContext
 from browl.jobtypes import StageError
 from browl.outbox import clean_up, clear_outbox, move_output, outbox_path
-from browl.process import NO_NETWORK_JAVA_OPTIONS, Completed, free_bytes, java, run_process
+from browl.process import (
+    FREE_SPACE_MARGIN_BYTES,
+    NO_NETWORK_JAVA_OPTIONS,
+    Completed,
+    free_bytes,
+    java,
+    run_process,
+)
 from browl.settings import Settings
 from browl.tasks import to_thread_shielded
-from browl.upload import FREE_SPACE_MARGIN_BYTES, file_sha256
+from browl.upload import file_sha256
 
 logger = logging.getLogger(__name__)
 

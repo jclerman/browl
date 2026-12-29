@@ -22,12 +22,15 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from browl.jobtypes import StageError
 from browl.tasks import wait_to_end
-from browl.upload import FREE_SPACE_MARGIN_BYTES
 
 logger = logging.getLogger(__name__)
 
 TERM_GRACE_S = 5.0
 """How long a process gets to exit after SIGTERM before it's sent SIGKILL."""
+
+FREE_SPACE_MARGIN_BYTES = 10**9
+"""Space that must stay free on the jobs volume, for the job's other files: an upload that would leave less is refused
+(`browl.upload.check_space`), and a process stopped (`run_process`)."""
 
 SPACE_CHECK_S = 1.0
 """How often free space is checked while a process runs; it's stopped below `FREE_SPACE_MARGIN_BYTES`."""

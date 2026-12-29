@@ -4,7 +4,7 @@ import asyncio
 import sqlite3
 import sys
 import threading
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -27,6 +27,7 @@ from browl.derived import (
     is_hash_prefix,
     read_meta,
     remove_others,
+    scratch_path,
 )
 from browl.enums import EntityType, Reasoner
 from browl.rdf import IRI
@@ -357,12 +358,31 @@ def test_build_replaces_stale_temp(tmp_path: Path) -> None:
     assert is_current(tmp_path, 1, KEYS)
 
 
+@pytest.mark.parametrize("fails", [False, True], ids=["swapped", "failed"])
+def test_scratch_files_deleted(tmp_path: Path, fails: bool) -> None:
+    """Check that a build's scratch files are beside its database, and deleted however it ends; another's stay."""
+    directory = tmp_path / DERIVED_DIR
+    directory.mkdir()
+    other = directory / "11.sqlite3.keys.tmp"
+    other.write_text("")
+    (directory / "1.sqlite3.old.tmp").write_text("left over")
+    with pytest.raises(RuntimeError) if fails else nullcontext(), build(tmp_path, meta(1), KEYS) as connection:
+        assert not (directory / "1.sqlite3.old.tmp").exists()
+        scratch = scratch_path(connection, "keys")
+        assert scratch.resolve() == (directory / "1.sqlite3.keys.tmp").resolve()
+        scratch.write_text("")
+        if fails:
+            raise RuntimeError
+    assert sorted(path.name for path in directory.iterdir()) == [*([] if fails else ["1.sqlite3"]), other.name]
+
+
 def test_remove_others(tmp_path: Path) -> None:
     """Every derived database but the one kept, and every temporary file, is deleted; other files stay."""
     for generation in (1, 2, 3):
         make(tmp_path, generation)
     directory = tmp_path / DERIVED_DIR
     (directory / "4.sqlite3.tmp").write_text("")
+    (directory / "2.sqlite3.scratch.tmp").write_text("")
     (directory / "notes.txt").write_text("")
     (directory / "1.sqlite3-journal").write_text("")
     (directory / "x1.sqlite3").write_text("")

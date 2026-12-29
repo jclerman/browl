@@ -458,6 +458,7 @@ def build(data_dir: Path, meta: Meta, keys: Mapping[str, str]) -> Iterator[sqlit
     exit any indexes not yet created are, the database is analyzed, and the file is synced to disk and renamed to
     `derived_path`, replacing any file there. If the block, or any of that, fails, the temporary file is deleted and
     any file at `derived_path` is left as it was. The connection may be used only on the thread that called `build`.
+    However the build ends, its scratch files (`scratch_path`) are deleted.
 
     Args:
         data_dir: The data directory.
@@ -470,7 +471,7 @@ def build(data_dir: Path, meta: Meta, keys: Mapping[str, str]) -> Iterator[sqlit
     path = derived_path(data_dir, meta.generation)
     temp = path.with_name(path.name + _TEMP_SUFFIX)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp.unlink(missing_ok=True)
+    _remove_temporary(path)
     try:
         with closing(sqlite3.connect(temp, isolation_level=None)) as connection:
             # The file is thrown away if anything fails, so there's no need for a journal or for syncing until the end.
@@ -501,10 +502,26 @@ def build(data_dir: Path, meta: Meta, keys: Mapping[str, str]) -> Iterator[sqlit
                 create_indexes(connection, group)
             connection.executescript("PRAGMA analysis_limit = 1000; ANALYZE;")
         replace_durably(temp, path)
-    except BaseException:
-        temp.unlink(missing_ok=True)
-        raise
+    finally:
+        _remove_temporary(path)
     logger.info("Built the derived database for generation %d", meta.generation)
+
+
+def scratch_path(connection: sqlite3.Connection, name: str) -> Path:
+    """Return the path of a scratch file, by name, for the build of the database a connection is to.
+
+    It's beside the database, and is deleted at the build's end (`build`), or if that was cut short, with what else it
+    left (`remove_others`). Whatever writes or reads it must have ended by then.
+    """
+    [database] = [file for _, schema, file in connection.execute("PRAGMA database_list") if schema == "main"]
+    return Path(f"{database.removesuffix(_TEMP_SUFFIX)}.{name}{_TEMP_SUFFIX}")
+
+
+def _remove_temporary(path: Path) -> None:
+    """Delete the temporary files of the build of a derived database: the database's own, and any scratch files."""
+    for temp in path.parent.glob(f"{path.name}.*"):
+        if temp.suffix == _TEMP_SUFFIX:
+            temp.unlink(missing_ok=True)
 
 
 def create_indexes(connection: sqlite3.Connection, group: str) -> None:
