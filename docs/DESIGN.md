@@ -84,8 +84,8 @@ User's. Each one is marked **v1** or **Later**.
 | **U-49** · A visitor can choose the order in which properties rank search results, in place of the name properties' order. _(P-42 makes it possible)_ | Later |
 | **U-51** · A view of the individuals organized by their direct types, beside U-18's flat list. | Later |
 | **U-52** · Declared datatypes have pages, with their annotations and definitions (`DatatypeDefinition`), and are listed from the navigation bar, so no declared entity lacks a page. _(Q17 skipped them for v1)_ | Later |
-| **U-53** · Prose annotation values (definitions, comments, notes: U-50's prose properties) link the entities they mention: by ID, CURIE or IRI (e.g. `HP:0001250`, `UBERON_0000948`), and, where an admin turns it on, by label or synonym. They're found when the page is requested. A mention that names several entities offers a choice among them, and an entity's own names aren't linked on its page. | Later |
-| **U-54** · The API (U-42) finds the entity mentions in text a client sends, with the same matching as U-53's links, the label and synonym tier only where it's turned on: each mention's span as an offset and length in the text as sent, so a client can mark it up without searching the text again, how it matched (ID, CURIE, IRI or name) and the entities it names, with their IRIs, CURIEs, display names and page URLs, and for a match by name, each entity's names that matched, as the ontology has them, with their properties (e.g. label or synonym) and languages. | Later |
+| **U-53** · Prose annotation values (definitions, comments, notes: U-50's prose properties) link the entities they mention: by ID, CURIE or IRI (e.g. `HP:0001250`, `UBERON_0000948`), and, unless a setting turns it off, by label or exact synonym. They're found when the page is requested. A mention that names several entities offers a choice among them, and an entity's own names aren't linked on its page. | v1 |
+| **U-54** · The API (U-42) finds the entity mentions in text a client sends, with the same matching as U-53's links, and by other name-like properties' values too (e.g. broad synonyms) if the client asks: each mention's span as an offset and length in the text as sent, so a client can mark it up without searching the text again, how it matched (ID, CURIE, IRI or name) and the entities it names, with their IRIs, CURIEs, display names and page URLs, and for a match by name, each entity's names that matched, as the ontology has them, with their properties (e.g. label or synonym) and languages. | v1 |
 | **U-20** · Autocomplete tolerates typos. _(Q8)_ | Later |
 | **U-22** · Imported entities can link out to their real IRI where it is hosted. _(Q3)_ | Later |
 | **U-24** · Optionally hide results in less-preferred languages entirely. _(Q10)_ | Later |
@@ -4388,6 +4388,11 @@ flowchart LR
         P44["P-44 Admin search settings"]
         P46["P-46 Prose search"]
         P87["P-87 Smaller search index"]
+        P88["P-88 Find entity mentions"]
+        P89["P-89 Entity links in prose"]
+        P90["P-90 Mentions API route"]
+        P88 --> P89
+        P88 --> P90
         P21["P-21 Page cache"]
     end
     subgraph P6["Phase 6: Hardening"]
@@ -4493,6 +4498,9 @@ go into this document.
 | P-84 | Filter search by deprecation, on the Advanced search page, in its suggestions and in the JSON API; list entities on that page without a search term, by type or deprecation; the CURIE and whether it's undeclared on each of the API's search results, whose unknown parameters are refused (2.5, 2.6, 2.9, 2.13) | U-57, U-10, U-42 | P-39, P-60, P-82 | Done | [#378](https://github.com/jclerman/browl/issues/378) |
 | P-85 | Every route in `admin/docs`, the website's in sections of their own, but for a short list of exceptions that a test checks; each Swagger page says what it covers (2.13) | U-42 | P-33 | To do | [#379](https://github.com/jclerman/browl/issues/379) |
 | P-87 | Make the search index smaller: store each distinct value once, numbered in the values' sort order, and the entity types as numbers, with the same results and about the same speed; first measure size, build time and query time on RadLex and NCBITaxon, and change nothing if it isn't worth it (2.5, 2.6) | | P-41, P-42 | To do | [#388](https://github.com/jclerman/browl/issues/388) |
+| P-88 | An internal function that finds the entities mentioned in a text, by name, CURIE, ID or IRI: one tokenizer for names and text, a marisa-trie of the names and CURIEs, and a table from each name to the annotation values it came from, both built at pre-caching; the longest of overlapping matches; guards against false ones, chosen by measuring (3, Entity mentions in prose) | U-53, U-54 | P-42, P-52 | In progress | [#401](https://github.com/jclerman/browl/issues/401) |
+| P-89 | Links to the entities mentioned in prose values, on entity pages and the home page, with a choice where a mention names several, and a setting to turn off links by name (3, Entity mentions in prose) | U-53 | P-88 | To do | [#402](https://github.com/jclerman/browl/issues/402) |
+| P-90 | An API route that finds the entity mentions in a text a client sends (3, Entity mentions in prose) | U-54 | P-88, P-33 | To do | [#403](https://github.com/jclerman/browl/issues/403) |
 | P-21 | Page cache keyed by generation | O-10, N-3 | P-16 | Done | [#40](https://github.com/jclerman/browl/issues/40) |
 | P-22 | Google sign-in, admin-route protection, dev no-auth mode (cancelling a job: P-36) | A-1, O-6, O-7 | P-6 | Done | [#17](https://github.com/jclerman/browl/issues/17) |
 | P-23 | Admin list management page and persistence | A-7 | P-22 | Done | [#19](https://github.com/jclerman/browl/issues/19) |
@@ -4519,7 +4527,7 @@ go into this document.
 
 ### Later
 
-Requirements marked **Later** (U-20, U-22, U-24, U-25, U-33, U-34, U-36, U-38–U-41, U-43, U-49, U-51–U-54, A-8,
+Requirements marked **Later** (U-20, U-22, U-24, U-25, U-33, U-34, U-36, U-38–U-41, U-43, U-49, U-51, U-52, A-8,
 A-9, O-12) are not yet broken into work items.
 The exception is N-6, whose work item is written down so per-page code keeps it in mind (2.1):
 
@@ -4540,8 +4548,8 @@ the load pipeline, and serving one ontology at a time. In rough priority order:
 5. Similar classes by ontology structure (U-41). OLS4 offers similarity from text embeddings of labels and synonyms
    (S-5); U-41 uses the ontology's graph instead.
 6. Ontology diff (U-43), shown in graph context: a new area of work, in [ONTOLOGY-DIFF.md](ONTOLOGY-DIFF.md).
-7. Entity links in prose by label and synonym (U-53), and an API route that finds entity mentions in any text (U-54,
-   below).
+7. Entity links in prose by label and synonym (U-53), and an API route that finds entity mentions in any text (U-54):
+   now work items P-88 to P-90 (below).
 
 **Relation-tree edges from equivalence definitions** (for U-38). `EquivalentClasses(C, A and (P some D))` gives `C` the
 parent `D` in the tree for `P`. Tentatively, the edges query (P-12) finds these itself: it walks the `owl:intersectionOf`
@@ -4577,22 +4585,31 @@ entities by graph must skip the inferred graph. One behavior to settle then: the
 shortcut `rdfs:subClassOf` links that reasoning removes, since they're asserted, so trees (P-12) would need to drop
 them again.
 
-**Entity mentions in prose** (for U-53, U-54). One function finds the mentions in a text: the page's annotations
-panel uses it on prose values, and the API route uses it on the text a client sends, as U-42 has the API reuse the
-pages' functions. It returns mentions, not HTML: each one's span, how it matched, and the IRIs it names. The panel then
-renders each span with `entity_link` (2.9), or as a choice where the span names several entities. Matching runs when a
-page or the route is requested, never at load: a load builds only what the lookup reads, beside the search index, so
-an admin's change to the settings (A-11) reaches it as it reaches search (P-44). Prose mentions aren't usages: the
-Usage tab (U-26) lists only axioms. Matching has two tiers:
+**Entity mentions in prose** (for U-53, U-54; [#234](https://github.com/jclerman/browl/issues/234)). In three steps:
+P-88 finds the mentions in a text, P-89 links them on pages, and P-90 serves them in the API. One function finds them:
+the page's annotations panel uses it on prose values, and the API route uses it on the text a client sends, as U-42 has
+the API reuse the pages' functions. It returns mentions, not HTML: each one's span, how it matched, and the entities it
+names. The panel then renders each span with `entity_link` (2.9), or as a choice where the span names several entities.
+Matching runs when a page or the route is requested, never at load: a load builds only what the lookup reads, beside
+the search index, so an admin's change to the settings (A-11) reaches it as it reaches search (P-44). Prose mentions
+aren't usages: the Usage tab (U-26) lists only axioms.
 
-- **IDs, CURIEs and IRIs.** Tokens shaped like a CURIE (`HP:0001250`) or an IRI, looked up against the entity table's
-  IRIs and CURIEs (P-10, P-11), and OBO-style IDs (`UBERON_0000948`), rewritten as CURIEs (`UBERON:0000948`) first.
-  Such matches are unambiguous and cheap, so this tier is always on. It can be built first.
-- **Labels and synonyms.** Runs of whole tokens in the text that equal the tokens of an entity's name-like value.
-  Common words that are also names (e.g. "cell", "left", "part", or NCBITaxon's genus _Cancer_) would make false links,
-  so this tier needs guards, such as a minimum length and leaving out names that are common words; case doesn't help,
-  as a sentence's first word is capitalized. It's turned on by a setting (A-11's settings), with a choice of which
-  properties' values count (labels only, or exact synonyms too).
+- **IRIs.** A run of non-space characters with a scheme and `://` is an IRI, and nothing within it matches but the whole
+  of it, less any punctuation at its end, looked up exactly in the entity table. So `http://x/A` isn't found in
+  `http://x/A/b`, nor "heart" in `http://x/heart`. IRIs aren't in the trie, as finding where one ends needs no list of
+  them.
+- **CURIEs and IDs** (`HP:0001250`, and `HP_0001250` where the entity's IRI ends that way) are in the trie with the
+  names (below), so no pattern has to say what a CURIE looks like. A match is one only if the text has it exactly, case
+  included, which the entity table tells. They're unambiguous, so they're always on.
+- **Names.** Runs of whole tokens in the text that equal the tokens of an entity's name-like value.
+  - **Which names:** the trie holds the values of every name-like property that search uses by default (2.6). A caller
+    says which of those properties count: by default all but broad, narrow and related synonyms, which often name
+    something else. So the set can change without a rebuild, and pages and the API can differ. A choice of part of the
+    ontology, or a mark by superclass, could be added the same way later.
+  - **Guards:** common words that are also names (e.g. "left", "part", or NCBITaxon's genus _Cancer_) would make false
+    links. Case doesn't help, as a sentence's first word is capitalized. So very short names, names without a letter
+    and function words don't match, nor does a name in a language other than the text's, where both are known ("main",
+    French for hand). P-88 measures what these let through.
   - **One tokenizer** splits names and text alike, so they can't disagree. It normalizes as search does (2.6: accents
     removed, case folded), and a word is a run of letters and digits, as in search (`browl.names.word_starts`).
     Typographic apostrophes, which that leaves as they are, become `'`, since names can hold them: "Crohn’s disease" in
@@ -4611,6 +4628,10 @@ Usage tab (U-26) lists only axioms. Matching has two tiers:
     token at a time while some name starts with it, and records _each_ run that is a whole name. A run directly followed
     by a `-` or `+` token, with no space between, isn't a match, as that sign can change the meaning: "CD4- cells"
     doesn't link to "CD4", but does to "CD4-" if that's a name.
+  - **Order of steps:** find every candidate, overlapping ones included; look them up, and drop those that name nothing
+    that counts; only then choose among overlapping ones, so that a long name through a property that doesn't count
+    can't hide a shorter one that does. An entity's own names are left out of its page after that choice, so that "lung"
+    isn't linked in "left lung" on that entity's page.
   - **Choosing among overlapping matches:** the longest wins, in tokens; then the leftmost. The matches are sorted by
     length, longest first, then by start, and each is kept unless it overlaps one already kept. With the names "a",
     "a b c" and "b c d e", the text "a b c d e" gives "a" and "b c d e"; a single pass from the left, taking the longest
@@ -4644,9 +4665,9 @@ Usage tab (U-26) lists only axioms. Matching has two tiers:
 - **The route:** `POST api/v1/mentions`, access as for the other entity routes (2.13). It's read-only, but takes the
   text in the body, as text to annotate can be long; 2.13's API description says so when it's built. It takes the
   text, capped in size by a setting of its own (much larger than search's `MAX_QUERY_CHARS`, 1,000 characters), and
-  which tiers to use, the label tier only where it's turned on, and returns the mentions in text order, with each
-  entity's IRI, CURIE, display name and page URL, and the names that matched (U-54): each one's value as written,
-  property and language.
+  whether names count, and which properties' (by default, those the links use), and returns the mentions in text
+  order, with each entity's IRI, CURIE, display name and page URL, and the names that matched (U-54): each one's value
+  as written, property and language.
   - **Spans:** each mention gives an `offset` and `length` into the text as sent, not its normalized form (which can
     differ in length), so a client can wrap each span in a link without searching the text again. A name mentioned
     twice is two mentions. Mentions don't overlap (the longest match wins), so a client can apply them in order.
