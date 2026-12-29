@@ -32,6 +32,7 @@ from browl.precache.hierarchies import hierarchies
 from browl.precache.keys import build_keys
 from browl.precache.lists import lists
 from browl.precache.members import members
+from browl.precache.mentions import mentions
 from browl.precache.names import names
 from browl.precache.owner_map import owner_map
 from browl.precache.search import search
@@ -60,6 +61,7 @@ HOOKS: tuple[Hook, ...] = (
     lists,
     annotation_values,
     search,
+    mentions,
     hierarchies,
     owner_map,
     axiom_counts,

@@ -183,6 +183,16 @@ CREATE TABLE common_value (
     deprecated_of_type INTEGER NOT NULL,
     PRIMARY KEY (property, value, type)
 ) WITHOUT ROWID;
+CREATE TABLE mention_trie (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    trie BLOB NOT NULL
+);
+CREATE TABLE mention_name (
+    name INTEGER NOT NULL,
+    property INTEGER NOT NULL,
+    value INTEGER NOT NULL,
+    PRIMARY KEY (name, property, value)
+) WITHOUT ROWID;
 CREATE TABLE edge (
     hierarchy TEXT NOT NULL,
     parent INTEGER NOT NULL,
@@ -362,21 +372,26 @@ def entities_at(connection: sqlite3.Connection, path: str, fragment: str | None 
     their host's case, or whose native and proxied URLs coincide (`browl.urls.URLMapper`). The page for such a URL lets
     the visitor choose (U-15). An IRI with several types (punning) has an entity for each.
     """
-    rows = connection.execute(
-        "SELECT id, iri, type, path, fragment, display_name, curie, undeclared, deprecated FROM entity"
-        " WHERE path = ? AND fragment IS ?"
-        " ORDER BY iri, type",
-        (path, fragment),
-    )
-    return [_entity(row) for row in rows]
+    return entities_where(connection, "path = ? AND fragment IS ?", (path, fragment))
 
 
 def entities_with_iri(connection: sqlite3.Connection, iri: str) -> list[Entity]:
     """Return the entities with this IRI, one for each of its types, by type (the `entity_iri_type` index)."""
+    return entities_where(connection, "iri = ?", (iri,))
+
+
+def entities_where(connection: sqlite3.Connection, condition: str, parameters: Collection[Any]) -> list[Entity]:
+    """Return the entities that meet an SQL condition on `entity`, by IRI then type.
+
+    Args:
+        connection: The derived database.
+        condition: The condition, with a `?` for each value.
+        parameters: The values.
+    """
     rows = connection.execute(
         "SELECT id, iri, type, path, fragment, display_name, curie, undeclared, deprecated FROM entity"
-        " WHERE iri = ? ORDER BY type",
-        (iri,),
+        f" WHERE {condition} ORDER BY iri, type",
+        tuple(parameters),
     )
     return [_entity(row) for row in rows]
 
@@ -687,6 +702,32 @@ class DerivedReader:
                 self._idle.append(connection)
                 return
         _close_all([connection])
+
+
+class PerGeneration[T]:
+    """What's read alike of every generation's derived database, kept for the newest generation asked for.
+
+    It's read once per generation, as a derived database never changes once it's current. Two threads that ask for a
+    new generation at once may each read it.
+
+    Args:
+        read: Reads it from the database.
+    """
+
+    def __init__(self, read: Callable[[sqlite3.Connection], T]) -> None:
+        """Hold nothing yet."""
+        self._read = read
+        self._kept: tuple[int, T] | None = None
+
+    def get(self, generation: int, connection: sqlite3.Connection) -> T:
+        """Return a generation's, from an earlier call if it was the newest's, else read through the connection."""
+        kept = self._kept
+        if kept is not None and kept[0] == generation:
+            return kept[1]
+        value = self._read(connection)
+        if kept is None or kept[0] < generation:
+            self._kept = (generation, value)
+        return value
 
 
 def _close_all(connections: Iterable[sqlite3.Connection]) -> None:

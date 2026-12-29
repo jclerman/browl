@@ -84,7 +84,7 @@ from browl.loading import dataset_name
 from browl.names import curie_prefixes, name_property_iris
 from browl.overview import ReadAxioms
 from browl.pages import templates
-from browl.precache import hierarchies, lists, members, values
+from browl.precache import hierarchies, lists, members, mentions, values
 from browl.precache import names as precache_names
 from browl.precache.core import Hook
 from browl.precache.deprecated import mark_deprecated
@@ -1136,7 +1136,8 @@ def derived_stage(
     (`browl.precache.members`), always with every named individual under the stand-in. `undeclared` gives the IRIs of
     annotation properties used but not declared (`entity.undeclared`), and `deprecated` the deprecated IRIs
     (`entity.deprecated`, `browl.precache.deprecated`), and `datatypes` the declared datatypes (`datatype`). The entity
-    lists are always filled, as their hook fills them (`browl.precache.lists`). With `curies`, the job's prefixes are
+    lists and what finds mentions are always filled, as their hooks fill them (`browl.precache.lists`,
+    `browl.precache.mentions`). With `curies`, the job's prefixes are
     stored, and the CURIEs `names` doesn't give are set from them, as the names hook does (`browl.precache.names`), and
     their local parts indexed, as the search hook does (`browl.search.fill_local_parts`).
     """
@@ -1186,6 +1187,7 @@ def derived_stage(
                 prefixes = curie_prefixes(context.prefixes, settings.extra_prefixes)
                 values.fill_staged(name_property_iris(settings), words, prefixes, connection)
                 search.fill_index(connection, settings.language_ranking)
+            mentions.fill_mentions(connection)
 
     async def stage(context: JobContext) -> None:
         await asyncio.to_thread(build, context)

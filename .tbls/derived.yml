@@ -81,6 +81,13 @@ relations:
     def: sub_property.sub references search_property.id
     cardinality: zero_or_more
     parentCardinality: exactly_one
+  - table: mention_name
+    columns: [property]
+    parentTable: search_property
+    parentColumns: [id]
+    def: mention_name.property references search_property.id
+    cardinality: zero_or_more
+    parentCardinality: exactly_one
   - table: search_value
     columns: [entity]
     parentTable: entity
@@ -393,6 +400,22 @@ comments:
       word_start: >-
         Where the key starts in the normalized value: 0 for the whole value's row, else the word's offset, so a hit
         can mark the word in the value it shows. It's in the key, so a value's word rows never merge.
+  - table: mention_trie
+    tableComment: >-
+      What finds names in a text (DESIGN.md 3, Entity mentions in prose), in one row: a trie of the tokens of every name
+      a search reads by default, and of the entities' CURIEs and IDs. Filled by the mentions hook, and loaded once per
+      generation (browl.mentions.MentionIndex).
+    columnComments:
+      id: Always 1, so there's one row.
+      trie: The trie, as browl.trie.TokenTrie.to_bytes gives it.
+  - table: mention_name
+    tableComment: >-
+      From each name in mention_trie to the annotation values with its tokens, stored in key order. CURIEs and IDs have
+      no rows, unless a name has the same tokens, as entity resolves them.
+    columnComments:
+      name: The name's number in the trie (browl.trie.TokenTrie.id).
+      property: The value's property (annotation_value.property), so a lookup reads only the names that count.
+      value: The value, by its rowid in annotation_value.
   - table: search_lane
     tableComment: >-
       The lanes of search_value: each (type, property, language_rank, word) group that has rows, with its longest

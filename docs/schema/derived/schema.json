@@ -1341,6 +1341,124 @@
       "def": "CREATE TABLE common_value (\n    property INTEGER NOT NULL,\n    value TEXT NOT NULL,\n    type TEXT NOT NULL,\n    normalized TEXT NOT NULL,\n    entities INTEGER NOT NULL,\n    deprecated_entities INTEGER NOT NULL,\n    of_type INTEGER NOT NULL,\n    deprecated_of_type INTEGER NOT NULL,\n    PRIMARY KEY (property, value, type)\n) WITHOUT ROWID"
     },
     {
+      "name": "mention_trie",
+      "type": "table",
+      "comment": "What finds names in a text (DESIGN.md 3, Entity mentions in prose), in one row: a trie of the tokens of every name a search reads by default, and of the entities' CURIEs and IDs. Filled by the mentions hook, and loaded once per generation (browl.mentions.MentionIndex).",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": true,
+          "comment": "Always 1, so there's one row."
+        },
+        {
+          "name": "trie",
+          "type": "BLOB",
+          "nullable": false,
+          "comment": "The trie, as browl.trie.TokenTrie.to_bytes gives it."
+        }
+      ],
+      "constraints": [
+        {
+          "name": "id",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (id)",
+          "table": "mention_trie",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "-",
+          "type": "CHECK",
+          "def": "CHECK (id = 1)",
+          "table": "mention_trie",
+          "columns": [
+            "id"
+          ]
+        }
+      ],
+      "def": "CREATE TABLE mention_trie (\n    id INTEGER PRIMARY KEY CHECK (id = 1),\n    trie BLOB NOT NULL\n)"
+    },
+    {
+      "name": "mention_name",
+      "type": "table",
+      "comment": "From each name in mention_trie to the annotation values with its tokens, stored in key order. CURIEs and IDs have no rows, unless a name has the same tokens, as entity resolves them.",
+      "columns": [
+        {
+          "name": "name",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "The name's number in the trie (browl.trie.TokenTrie.id)."
+        },
+        {
+          "name": "property",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "The value's property (annotation_value.property), so a lookup reads only the names that count."
+        },
+        {
+          "name": "value",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "The value, by its rowid in annotation_value."
+        }
+      ],
+      "indexes": [
+        {
+          "name": "sqlite_autoindex_mention_name_1",
+          "def": "PRIMARY KEY (name, property, value)",
+          "table": "mention_name",
+          "columns": [
+            "name",
+            "property",
+            "value"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "name",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (name)",
+          "table": "mention_name",
+          "columns": [
+            "name"
+          ]
+        },
+        {
+          "name": "property",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (property)",
+          "table": "mention_name",
+          "columns": [
+            "property"
+          ]
+        },
+        {
+          "name": "value",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (value)",
+          "table": "mention_name",
+          "columns": [
+            "value"
+          ]
+        },
+        {
+          "name": "sqlite_autoindex_mention_name_1",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (name, property, value)",
+          "table": "mention_name",
+          "columns": [
+            "name",
+            "property",
+            "value"
+          ]
+        }
+      ],
+      "def": "CREATE TABLE mention_name (\n    name INTEGER NOT NULL,\n    property INTEGER NOT NULL,\n    value INTEGER NOT NULL,\n    PRIMARY KEY (name, property, value)\n) WITHOUT ROWID"
+    },
+    {
       "name": "edge",
       "type": "table",
       "comment": "The hierarchies' named direct parent-child edges, between equivalence-group representatives, stored in key order.",
@@ -2076,6 +2194,20 @@
       ],
       "parent_cardinality": "exactly_one",
       "def": "sub_property.sub references search_property.id",
+      "virtual": true
+    },
+    {
+      "table": "mention_name",
+      "columns": [
+        "property"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "search_property",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "mention_name.property references search_property.id",
       "virtual": true
     },
     {

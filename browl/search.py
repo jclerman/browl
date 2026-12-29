@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Annotated, Any, NamedTuple
 from pydantic import AfterValidator, Field
 from pydantic.dataclasses import dataclass as validated_dataclass
 
-from browl.derived import DerivedReader
+from browl.derived import DerivedReader, PerGeneration
 from browl.enums import EntityType, SearchMatchedBy
 from browl.names import LAST_CHAR, language_ranks, normalize, word_starts
 from browl.rdf import IRI
@@ -246,7 +246,7 @@ class SqliteSearch(SearchBackend):
     def __init__(self, reader: DerivedReader) -> None:
         """Read through the reader, with nothing kept yet."""
         super().__init__(reader)
-        self._fixed: tuple[int, _Fixed] | None = None
+        self._fixed = PerGeneration(_Fixed.read)
 
     @staticmethod
     async def index(context: "PreCacheContext") -> None:
@@ -261,23 +261,13 @@ class SqliteSearch(SearchBackend):
     async def search(self, generation: int, query: SearchQuery) -> SearchResults:
         """Return a page of a query's results in a generation (`search`)."""
         return await self.reader.read(
-            generation, lambda connection: search(connection, query, self._fixed_of(generation, connection))
+            generation, lambda connection: search(connection, query, self._fixed.get(generation, connection))
         )
 
     async def properties(self, generation: int, order: Sequence[str] = ()) -> list[SearchProperty]:
         """Return the properties search knows in a generation, in walk order (`search_properties`)."""
-        fixed = await self.reader.read(generation, lambda connection: self._fixed_of(generation, connection))
+        fixed = await self.reader.read(generation, lambda connection: self._fixed.get(generation, connection))
         return [found for _, found in _walk(fixed.properties, order)]
-
-    def _fixed_of(self, generation: int, connection: sqlite3.Connection) -> "_Fixed":
-        """Return what every query reads alike in a generation, kept from an earlier read if it was of the newest."""
-        kept = self._fixed
-        if kept is not None and kept[0] == generation:
-            return kept[1]
-        fixed = _Fixed.read(connection)
-        if kept is None or kept[0] < generation:
-            self._fixed = (generation, fixed)
-        return fixed
 
 
 BACKEND: type[SearchBackend] = SqliteSearch
