@@ -85,7 +85,7 @@ User's. Each one is marked **v1** or **Later**.
 | **U-51** · A view of the individuals organized by their direct types, beside U-18's flat list. | Later |
 | **U-52** · Declared datatypes have pages, with their annotations and definitions (`DatatypeDefinition`), and are listed from the navigation bar, so no declared entity lacks a page. _(Q17 skipped them for v1)_ | Later |
 | **U-53** · Prose annotation values (definitions, comments, notes: U-50's prose properties) link the entities they mention: by ID, CURIE or IRI (e.g. `HP:0001250`, `UBERON_0000948`), and, where an admin turns it on, by label or synonym. They're found when the page is requested. A mention that names several entities offers a choice among them, and an entity's own names aren't linked on its page. | Later |
-| **U-54** · The API (U-42) finds the entity mentions in text a client sends, with the same matching as U-53's links, the label and synonym tier only where it's turned on: each mention's span as an offset and length in the text as sent, so a client can mark it up without searching the text again, how it matched (ID, CURIE, IRI, label or synonym) and the entities it names, with their IRIs, CURIEs, display names and page URLs. | Later |
+| **U-54** · The API (U-42) finds the entity mentions in text a client sends, with the same matching as U-53's links, the label and synonym tier only where it's turned on: each mention's span as an offset and length in the text as sent, so a client can mark it up without searching the text again, how it matched (ID, CURIE, IRI or name) and the entities it names, with their IRIs, CURIEs, display names and page URLs, and for a match by name, each entity's names that matched, as the ontology has them, with their properties (e.g. label or synonym) and languages. | Later |
 | **U-20** · Autocomplete tolerates typos. _(Q8)_ | Later |
 | **U-22** · Imported entities can link out to their real IRI where it is hosted. _(Q3)_ | Later |
 | **U-24** · Optionally hide results in less-preferred languages entirely. _(Q10)_ | Later |
@@ -4617,14 +4617,17 @@ Usage tab (U-26) lists only axioms. Matching has two tiers:
     names "a", "a b c" and "b c d e", the text "a b c d e" gives "a" and "b c d e". A single pass from the left, taking
     the longest match at each token, gives only "a b c". The shorter runs are recorded because one may still fit
     beside a longer match, as "a" does here.
-  - **Names to entities:** a separate mapping, as the trie holds only tokens. Its key is a name's tokens joined by
-    spaces, so "T-cell" and "T cell" share one, and it gives every entity with that name.
+  - **Names to values:** a separate mapping, as the trie holds only tokens. Its key is a name's tokens joined by
+    spaces, so "T-cell" and "T cell" share one, and it gives the row id in `annotation_value` (2.5) of every value with
+    that key. A row holds the value as written, its property, its language and its entity, so a match leads to the exact
+    annotations behind it, as well as to the entities. An entity can have several, e.g. a label "T-cell" and a synonym
+    "T cell".
   - **Long names:** a name of more than 50 tokens is left out, so a freak label can't break or bloat the build.
   - **Plurals** ("T cells" for "T cell") aren't matched at first; the measurements below count what that misses.
   - **In memory or in SQLite** is to be decided by measuring. In SQLite, each step of the walk is a prefix seek in a
     table of the names' keys, built by the search pre-caching hook (P-19), so nothing is held in memory; most walks end
     after a word or two, so a value of _w_ words costs about _w_ to 2_w_ seeks. In memory, `browl.utils.Trie` took
-    45 MB for RadLex's 91,320 distinct labels, split at spaces, without the mapping to entities. At that rate
+    45 MB for RadLex's 91,320 distinct labels, split at spaces, without the mapping to values. At that rate
     NCBITaxon's 3.0 M values would take about 1.5 GB in each process, so large ontologies may need SQLite either way.
   - **Not spaCy** (3.8.21, tried 2026-12-28), as browl would use little of it. Its English tokenizer splits differently
     from the rules above ("1,3" is one token); it can be customized, but the rules to agree with search would still be
@@ -4637,7 +4640,8 @@ Usage tab (U-26) lists only axioms. Matching has two tiers:
   text in the body, as text to annotate can be long; 2.13's API description says so when it's built. It takes the
   text, capped in size by a setting of its own (much larger than search's `MAX_QUERY_CHARS`, 1,000 characters), and
   which tiers to use, the label tier only where it's turned on, and returns the mentions in text order, with each
-  entity's IRI, CURIE, display name and page URL (U-54).
+  entity's IRI, CURIE, display name and page URL, and the names that matched (U-54): each one's value as written,
+  property and language.
   - **Spans:** each mention gives an `offset` and `length` into the text as sent, not its normalized form (which can
     differ in length), so a client can wrap each span in a link without searching the text again. A name mentioned
     twice is two mentions. Mentions don't overlap (the longest match wins), so a client can apply them in order.
