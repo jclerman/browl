@@ -29,11 +29,11 @@ class Trie(dict):
     def insert(self, sequence: Sequence) -> None:
         """Insert a sequence.
 
-        Example:
-        >>> trie = Trie([["red", "fish"], ["blue", "fish"], ["red", "herring"]])
-        >>> end = {Trie.LEAF: None}
-        >>> trie == {"red": {"fish": end, "herring": end}, "blue": {"fish": end}}
-        True
+        Examples:
+            >>> trie = Trie([["red", "fish"], ["blue", "fish"], ["red", "herring"]])
+            >>> end = {Trie.LEAF: None}
+            >>> trie == {"red": {"fish": end, "herring": end}, "blue": {"fish": end}}
+            True
         """
         node = self
         for element in sequence:
@@ -47,7 +47,7 @@ class Trie(dict):
             if element not in node:
                 return False
             node = node[element]
-        return Trie.LEAF in node or not require_complete
+        return Trie.LEAF in node or (not require_complete and bool(node))  # only an empty trie's root is empty
 
     def match_ends(self, tokens: Sequence, start: int = 0) -> Iterator[int]:
         """Yield where each stored sequence that begins at `tokens[start]` ends, shortest first.
@@ -61,11 +61,16 @@ class Trie(dict):
         Yields:
             The index just after each match, so that `tokens[start:end]` is the match.
 
-        Example:
-        >>> trie = Trie([["left", "lung"], ["left", "lung", "upper", "lobe"]])
-        >>> list(trie.match_ends(["the", "left", "lung", "upper", "lobe"], start=1))
-        [3, 5]
+        Raises:
+            ValueError: `start` is negative.
+
+        Examples:
+            >>> trie = Trie([["left", "lung"], ["left", "lung", "upper", "lobe"]])
+            >>> list(trie.match_ends(["the", "left", "lung", "upper", "lobe"], start=1))
+            [3, 5]
         """
+        if start < 0:
+            raise ValueError("start is negative")
         node = self
         for index in range(start, len(tokens)):
             if tokens[index] not in node:
@@ -87,9 +92,12 @@ class Trie(dict):
         Returns:
             The index just after the match, so that `tokens[start:end]` is the match; None if there is none.
 
-        Example:
-        >>> trie = Trie([["left", "lung"], ["left", "lung", "upper", "lobe"]])
-        >>> trie.longest_match(["the", "left", "lung", "upper", "part"], start=1)
-        3
+        Raises:
+            ValueError: `start` is negative.
+
+        Examples:
+            >>> trie = Trie([["left", "lung"], ["left", "lung", "upper", "lobe"]])
+            >>> trie.longest_match(["the", "left", "lung", "upper", "part"], start=1)
+            3
         """
         return max(self.match_ends(tokens, start), default=None)

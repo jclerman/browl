@@ -9,23 +9,22 @@ import pytest
 from browl.utils import Trie
 
 
-@pytest.mark.parametrize(
-    "sequence",
-    [
-        ("a", "b", "c"),
-        ("a", "b", "d"),
-        ("x", "y"),
-    ],
-)
+@pytest.mark.parametrize("sequence", [("a",), ("a", "b", "c")])
 def test_trie_insert_and_contains(sequence: Sequence) -> None:
     """Confirm that inserting a sequence makes it findable, and that prefixes aren't considered complete sequences."""
     trie = Trie()
     trie.insert(sequence)
 
     assert trie.contains(sequence)
-    if len(sequence) > 1:
-        assert not trie.contains(sequence[:-1])  # Check that the prefix is not considered a complete sequence
-        assert trie.contains(sequence[:-1], require_complete=False)
+    assert trie.contains(sequence, require_complete=False)
+    assert not trie.contains(sequence[:-1])  # Check that the prefix is not considered a complete sequence
+    assert trie.contains(sequence[:-1], require_complete=False)
+
+
+def test_trie_empty() -> None:
+    """Confirm that an empty trie contains nothing, not even the empty prefix."""
+    assert not Trie().contains(())
+    assert not Trie().contains((), require_complete=False)
 
 
 @pytest.mark.parametrize("require_complete", [True, False])
@@ -105,5 +104,36 @@ def test_trie_matches_ignore_empty_sequence() -> None:
     """Confirm that a stored empty sequence never matches, so a scan can't stall on it."""
     trie = Trie([()])
 
+    assert trie.contains(())
     assert list(trie.match_ends(["lung"])) == []
     assert trie.longest_match(["lung"]) is None
+
+
+def test_trie_matches_from_first_token() -> None:
+    """Confirm that matches begin at the first token by default."""
+    trie = Trie([("left", "lung")])
+
+    assert list(trie.match_ends(["left", "lung"])) == [2]
+    assert trie.longest_match(["left", "lung"]) == 2
+
+
+def test_trie_negative_start() -> None:
+    """Confirm that a negative start is refused, rather than wrapping round to the first token."""
+    trie = Trie([("c", "a")])
+
+    with pytest.raises(ValueError, match="start is negative"):
+        list(trie.match_ends(["a", "b", "c"], start=-1))
+    with pytest.raises(ValueError, match="start is negative"):
+        trie.longest_match(["a", "b", "c"], start=-1)
+
+
+def test_trie_lookups_add_nothing() -> None:
+    """Confirm that looking for sequences that aren't stored doesn't add nodes."""
+    trie = Trie([("left", "lung")])
+    before = copy.deepcopy(trie)
+
+    trie.contains(("left", "kidney"))
+    trie.longest_match(["left", "kidney"])
+    list(trie.match_ends(["right", "lung"]))
+
+    assert trie == before

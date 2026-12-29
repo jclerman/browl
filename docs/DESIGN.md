@@ -4608,15 +4608,13 @@ Usage tab (U-26) lists only axioms. Matching has two tiers:
     "strasse"). A match's span runs from its first token's start to its last token's end, so it covers what lies
     between them as written, such as extra spaces, a line break or a hyphen.
   - **Finding matches: a word trie** of the names' tokens. From each token of the text, the walk extends the run one
-    token at a time while some name starts with it, and records _each_ run that is a whole name, not only the longest;
-    a run no name starts with ends the walk from that token. A run directly followed by a `-` or `+` token, with no
-    space between, isn't a match, as that sign can change the meaning: "CD4- cells" doesn't link to "CD4", but does to
-    "CD4-" if that's a name.
-  - **Choosing among overlapping matches:** the longest wins, in tokens; then the leftmost. The matches found are
-    sorted by length, longest first, then by start, and each is kept unless it overlaps one already kept. With the
-    names "a", "a b c" and "b c d e", the text "a b c d e" gives "a" and "b c d e". A single pass from the left, taking
-    the longest match at each token, gives only "a b c". The shorter runs are recorded because one may still fit
-    beside a longer match, as "a" does here.
+    token at a time while some name starts with it, and records _each_ run that is a whole name. A run directly followed
+    by a `-` or `+` token, with no space between, isn't a match, as that sign can change the meaning: "CD4- cells"
+    doesn't link to "CD4", but does to "CD4-" if that's a name.
+  - **Choosing among overlapping matches:** the longest wins, in tokens; then the leftmost. The matches are sorted by
+    length, longest first, then by start, and each is kept unless it overlaps one already kept. With the names "a",
+    "a b c" and "b c d e", the text "a b c d e" gives "a" and "b c d e"; a single pass from the left, taking the longest
+    match at each token, would give only "a b c".
   - **Names to values:** a separate mapping, as the trie holds only tokens. Its key is a name's tokens joined by
     spaces, so "T-cell" and "T cell" share one, and it gives the row id in `annotation_value` (2.5) of every value with
     that key. A row holds the value as written, its property, its language and its entity, so a match leads to the exact
@@ -4625,15 +4623,23 @@ Usage tab (U-26) lists only axioms. Matching has two tiers:
   - **Long names:** a name of more than 50 tokens is left out, so a freak label can't break or bloat the build.
   - **Plurals** ("T cells" for "T cell") aren't matched at first; the measurements below count what that misses.
   - **In memory or in SQLite** is to be decided by measuring. In SQLite, each step of the walk is a prefix seek in a
-    table of the names' keys, built by the search pre-caching hook (P-19), so nothing is held in memory; most walks end
-    after a word or two, so a value of _w_ words costs about _w_ to 2_w_ seeks. In memory, `browl.utils.Trie` took
-    45 MB for RadLex's 91,320 distinct labels, split at spaces, without the mapping to values. At that rate
-    NCBITaxon's 3.0 M values would take about 1.5 GB in each process, so large ontologies may need SQLite either way.
-  - **Not spaCy** (3.8.21, tried 2026-12-28), as browl would use little of it. Its English tokenizer splits differently
-    from the rules above ("1,3" is one token); it can be customized, but the rules to agree with search would still be
-    browl's to write. `filter_spans` applies the same rule to overlaps, in a few lines. `PhraseMatcher`, which finds
-    every match of a list of names, does what `Trie` does, in memory too. It adds about 130 MB of installed packages.
-    Reconsider it if matching needs more of what it offers, such as lemmas for plurals.
+    table of the names' keys, built by the search pre-caching hook (P-19); most walks end after a word or two, so a
+    value of _w_ words costs about _w_ to 2_w_ seeks. In memory, three tries were compared (2026-12-28, Apple M3 Pro),
+    without the mapping to values. They found the same matches:
+
+    | Trie | RadLex, 91 K names | NCBITaxon, 3.6 M names |
+    | --- | --- | --- |
+    | `browl.utils.Trie` | 58 MB, 0.31 µs a token | 1,331 MB, 0.42 µs a token |
+    | pygtrie 2.6.2 | 33 MB, 0.85 µs | 744 MB, 0.96 µs |
+    | marisa-trie 1.4.2 | 0.6 MB, 0.44 µs | 18 MB, 0.50 µs |
+
+    So `Trie` is the fastest, but too large for NCBITaxon. marisa-trie is nearly as fast, and its file can be built at
+    pre-caching and memory-mapped, so that processes share it. It holds strings, so its keys are the tokens joined by
+    spaces, with one at the end so that only whole tokens match. It can't be changed once built, as the derived data
+    isn't either.
+  - **Not spaCy** (3.8.21, tried 2026-12-28): its tokenizer would still need browl's rules to agree with search, its
+    `PhraseMatcher` does what a trie does, and it adds about 130 MB of installed packages. Reconsider it if matching
+    needs more of what it offers, such as lemmas for plurals.
   - **Measured first:** the time of each option on HPO's and Uberon's prose (about 35 K values each, P-46) against
     N-3's page budget, its memory, the guards' false links on a sample, and the plurals missed.
 - **The route:** `POST api/v1/mentions`, access as for the other entity routes (2.13). It's read-only, but takes the
