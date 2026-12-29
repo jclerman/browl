@@ -20,6 +20,7 @@ BUILTIN_PREFIXES = {
     "obo": "http://purl.obolibrary.org/obo/",
     "dc": DC,
     "dcterms": DCTERMS,
+    "oboInOwl": "http://www.geneontology.org/formats/oboInOwl#",
 }
 """The built-in CURIE prefixes (§2.7), which `EXTRA_PREFIXES` overrides."""
 
@@ -73,20 +74,29 @@ def curie(iri: str, prefixes: Iterable[tuple[str, str]]) -> str | None:
     return None
 
 
-def name_properties(settings: Settings) -> dict[str, str]:
-    """Return the name properties (`NAME_PROPERTIES`, O-4), best first, by IRI, each with the first name given for it.
+def properties_by_iri(listed: Iterable[str], settings: Settings) -> dict[str, str]:
+    """Return the properties a setting lists, in its order, by IRI, each with the first name given for it.
 
     A CURIE is expanded with the built-in prefixes and `EXTRA_PREFIXES`, not the ontology's own, so a setting means the
     same whatever is loaded. A name that's still not an IRI is left out, with a warning.
+
+    Args:
+        listed: The setting's value: IRIs and CURIEs.
+        settings: The settings, for `EXTRA_PREFIXES`.
     """
     prefixes = BUILTIN_PREFIXES | settings.extra_prefixes
     names: dict[str, str] = {}
-    for name in settings.name_properties:
+    for name in listed:
         try:
             names.setdefault(IRI(expand_curie(name, prefixes)), name)
         except RDFSyntaxError:
-            logger.warning("The name property %r isn't an IRI or a known CURIE; it's left out", name)
+            logger.warning("The property %r isn't an IRI or a known CURIE; it's left out", name)
     return names
+
+
+def name_properties(settings: Settings) -> dict[str, str]:
+    """Return the name properties (`NAME_PROPERTIES`, O-4), best first (`properties_by_iri`)."""
+    return properties_by_iri(settings.name_properties, settings)
 
 
 def name_property_iris(settings: Settings) -> list[str]:
@@ -114,8 +124,14 @@ def fold(text: str) -> str:
         return text.lower()
     # Unicode's compatibility caseless matching (D146) normalizes again after folding, as folding can leave a string
     # unnormalized (U+0345, a combining mark, folds to a letter that may need reordering against the marks around it).
-    folded = unicodedata.normalize("NFKD", unicodedata.normalize("NFKD", text).casefold())
-    return "".join(char for char in folded if not unicodedata.combining(char))
+    return without_accents(unicodedata.normalize("NFKD", text).casefold())
+
+
+def without_accents(text: str) -> str:
+    """Return a text in NFKD, without accents, its case kept."""
+    if text.isascii():
+        return text
+    return "".join(char for char in unicodedata.normalize("NFKD", text) if not unicodedata.combining(char))
 
 
 def word_starts(normalized: str) -> list[int]:

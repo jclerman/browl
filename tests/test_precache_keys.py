@@ -327,10 +327,21 @@ def test_build_keys_independent_of_process(data_dir: Path, tmp_path: Path) -> No
         ({"RESERVED_PREFIX": "_other"}, {"entities"}),
         ({"NAME_PROPERTIES": ["skos:prefLabel"]}, {"meta", "names", "annotation_values"}),
         ({"LANGUAGE_RANKING": ["fr"]}, {"meta", "names", "search"}),
-        ({"EXTRA_PREFIXES": {"ex": EX}}, {"meta", "names", "annotation_values"}),
+        ({"EXTRA_PREFIXES": {"ex": EX}}, {"meta", "names", "annotation_values", "mentions"}),
+        ({"ID_PROPERTIES": []}, {"mentions"}),
         ({"OIDC_CLIENT_SECRET": "rotated", "FUSEKI_URL": "http://other:3030"}, set()),
+        ({"UNLINKED_NAME_PROPERTIES": []}, set()),  # it's applied at lookup
     ],
-    ids=["base url", "reserved prefix", "name properties", "language ranking", "extra prefixes", "undeclared"],
+    ids=[
+        "base url",
+        "reserved prefix",
+        "name properties",
+        "language ranking",
+        "extra prefixes",
+        "ID properties",
+        "undeclared",
+        "unlinked",
+    ],
 )
 def test_keys_follow_settings(settings: Settings, overrides: dict[str, object], changed: set[str]) -> None:
     """Check that a setting changes the key of each component that declares it, and only those."""

@@ -271,6 +271,8 @@ at startup and refuses to start, naming the variable, if one is missing or inval
 | `AUTH_DISABLED` | `false` | `true` turns sign-in off and makes everyone an admin. For local development only; **never in production**. The JSON API then needs no token, so it allows no other origin (no CORS), and browl answers only to requests for `BASE_URL`'s host, `localhost`, `127.0.0.1` or `[::1]` |
 | `RESERVED_PREFIX` | `_browl` | The first path segment of browl's own pages (search, trees, admin). Must start with `_`. Change it only if your ontology's IRIs use `_browl` |
 | `NAME_PROPERTIES` | `["rdfs:label"]` | The annotation properties that name entities, best first, as CURIEs or IRIs, e.g. `'["rdfs:label", "skos:prefLabel"]'`. Used for display names and search |
+| `ID_PROPERTIES` | `["oboInOwl:id"]` | The annotation properties, with their sub-properties, whose values are entities' IDs, as CURIEs or IRIs. They're for finding the entities a text mentions, besides by IRI, by CURIE and by IDs at the end of IRIs such as `HP_0001250`, so set it if your ontology keeps its IDs elsewhere, e.g. `'["http://www.radlex.org/RID/RadLexID"]'`. Nothing on the site uses it yet |
+| `UNLINKED_NAME_PROPERTIES` | `["oboInOwl:hasBroadSynonym", "oboInOwl:hasNarrowSynonym", "oboInOwl:hasRelatedSynonym"]` | The annotation properties, with their sub-properties, whose values don't count as names when finding the entities a text mentions, as CURIEs or IRIs; `[]` for none. Search still covers them. Nothing on the site uses it yet |
 | `LANGUAGE_RANKING` | `["en"]` | Preferred languages for names, best first, as language tags such as `en`, `en-GB` or `zh-Hant`, whose languages must be registered with IANA (for the forms supported, see [Language tags](admin.md#language-tags)). `none` stands for values with no language tag, last unless listed |
 | `EXTRA_PREFIXES` | `{}` | CURIE prefixes to show, overriding the ontology's own and browl's built-in ones, e.g. `'{"ex": "http://example.org/"}'` |
 | `REASONER_TIMEOUT_S` | `3600` | Time limit for a reasoner run, in seconds |
@@ -307,11 +309,11 @@ the images, or are set by the compose file; change them only when deploying anot
 [DESIGN.md §2.12](../DESIGN.md#212-configuration) lists them all.
 
 After changing `.env`, run `docker compose up -d` to recreate the containers with the new settings. **Don't do it while
-a load runs**: recreating the app fails the load ("interrupted by restart"). A change to `BASE_URL`,
-`RESERVED_PREFIX`, `NAME_PROPERTIES`, `LANGUAGE_RANKING` or `EXTRA_PREFIXES` makes the app rebuild its derived data
-from the served ontology at startup, with the site on its "loading" page meanwhile; no upload is needed. Don't restart
-the app during that rebuild either: an interrupted rebuild isn't retried, and the site stays unavailable until an
-admin uploads the ontology again. The reasoner settings and `MATERIALIZE_PROPERTIES` take effect from the next upload.
+a load runs**: recreating the app fails the load ("interrupted by restart"). A change to `BASE_URL`, `RESERVED_PREFIX`,
+`NAME_PROPERTIES`, `ID_PROPERTIES`, `LANGUAGE_RANKING` or `EXTRA_PREFIXES` makes the app rebuild its derived data from
+the served ontology at startup, with the site on its "loading" page meanwhile; no upload is needed. Don't restart the
+app during that rebuild either: an interrupted rebuild isn't retried, and the site stays unavailable until an admin
+uploads the ontology again. The reasoner settings and `MATERIALIZE_PROPERTIES` take effect from the next upload.
 
 ## HTTPS and reverse proxies
 

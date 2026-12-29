@@ -6,7 +6,7 @@ import sys
 import pytest
 
 from browl.names import fold
-from browl.tokenizer import tokenize, words
+from browl.tokenizer import cased_words, tokenize, words
 
 EVERY_CHAR = [chr(code) for code in range(sys.maxunicode + 1) if not 0xD800 <= code <= 0xDFFF]
 
@@ -27,7 +27,7 @@ EVERY_CHAR = [chr(code) for code in range(sys.maxunicode + 1) if not 0xD800 <= c
         ("the cell\u2014death", ["the", "cell", "\u2014", "death"]),
         ("the cell. Death", ["the", "cell", ".", "death"]),
         ("Crohn\u2019s Crohn\u2018s Crohn\u02bcs Crohn's", ["crohn", "'", "s"] * 4),
-        ("HP:0001250 HP_0001250", ["hp", ":", "0001250", "hp", "_", "0001250"]),
+        ("HP:0001250 HP_0001250", ["hp", ":", "0001250"] * 2),
         ("H2O", ["h2o"]),
         ("cœur Âge", ["cœur", "age"]),
         ("", []),
@@ -56,6 +56,14 @@ def test_words(text: str, expected: list[str]) -> None:
 def test_spans(text: str, expected: list[tuple[str, int, int]]) -> None:
     """Check that spans are in the text as given, though folding it changes its length."""
     assert [tuple(token) for token in tokenize(text)] == expected
+
+
+@pytest.mark.parametrize("text", ["T-cell", "CD4-", "Crohn\u2019s", "HP_0001250", "Caf\u00e9 \u2160"])
+def test_cased_words(text: str) -> None:
+    """Check that tokens with their case kept are otherwise the same."""
+    cased = cased_words(text)
+    assert cased != words(text)
+    assert [word.lower() for word in cased] == words(text)
 
 
 def test_fold_by_character() -> None:

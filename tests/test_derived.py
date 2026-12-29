@@ -110,6 +110,7 @@ COLUMNS = {
     ],
     "mention_trie": [("id", "INTEGER", 0, 1), ("trie", "BLOB", 1, 0)],
     "mention_name": [("name", "INTEGER", 1, 1), ("property", "INTEGER", 1, 2), ("value", "INTEGER", 1, 3)],
+    "mention_namespace": [("namespace", "TEXT", 1, 1)],
     "search_lane": [
         ("type", "TEXT", 1, 1),
         ("property", "INTEGER", 1, 2),

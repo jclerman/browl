@@ -204,7 +204,8 @@ class MentionMatchedBy(StrEnum):
     Attributes:
         NAME: By a name-like value.
         CURIE: By the entity's CURIE (`entity.curie`), exactly.
-        ID: By the end of the entity's IRI, exactly, e.g. `HP_0001250` (`browl.precache.mentions.identifiers`).
+        ID: By another ID of its own (`browl.mentions`): the end of its IRI, e.g. `HP_0001250`, or a value of an ID
+            property; or by its CURIE, or one of these, with the other of `_` and `:` as its separator.
         IRI: By the entity's IRI, exactly.
     """
 

@@ -77,6 +77,10 @@ class Settings(BaseSettings):
             compare IRIs with it in URL form (DESIGN.md §2.3).
         reserved_prefix: First path segment of the service's own pages (O-3).
         name_properties: Annotation properties for display names and search, best first; CURIEs or IRIs (O-4).
+        id_properties: Annotation properties, sub-properties included, whose values are an entity's own IDs, by which a
+            text can mention it (`browl.mentions`), besides its IRI, CURIE and the end of its IRI; CURIEs or IRIs.
+        unlinked_name_properties: Annotation properties, sub-properties included, whose values aren't names a text's
+            mentions are linked by; CURIEs or IRIs.
         language_ranking: Language tags, best first, lowercased; `UNTAGGED` is appended when not listed (O-5).
         extra_prefixes: CURIE prefix → namespace, overriding the ontology's own and the built-in ones (O-11).
         page_cache_size: Rendered pages kept in memory; 0 turns the cache off (O-10).
@@ -126,6 +130,12 @@ class Settings(BaseSettings):
     base_url: HttpUrl
     reserved_prefix: str = DEFAULT_RESERVED_PREFIX
     name_properties: list[CurieOrIRI] = Field(default=["rdfs:label"], min_length=1)
+    id_properties: list[CurieOrIRI] = ["oboInOwl:id"]
+    unlinked_name_properties: list[CurieOrIRI] = [
+        "oboInOwl:hasBroadSynonym",
+        "oboInOwl:hasNarrowSynonym",
+        "oboInOwl:hasRelatedSynonym",
+    ]
     language_ranking: list[str] = ["en"]
     extra_prefixes: dict[PrefixName, IRI] = {}
     page_cache_size: int = Field(default=2000, ge=0)
@@ -245,7 +255,14 @@ class Settings(BaseSettings):
 
     # After the validators above: pydantic runs a field's validators in the order they're defined, so this sees the
     # normalized values, and e.g. "EN" and "en" count as duplicates.
-    @field_validator("name_properties", "materialize_properties", "language_ranking", "seed_admins")
+    @field_validator(
+        "name_properties",
+        "id_properties",
+        "unlinked_name_properties",
+        "materialize_properties",
+        "language_ranking",
+        "seed_admins",
+    )
     @classmethod
     def check_unique(cls, value: list[str]) -> list[str]:
         """Reject duplicate entries."""

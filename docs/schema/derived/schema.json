@@ -1343,7 +1343,7 @@
     {
       "name": "mention_trie",
       "type": "table",
-      "comment": "What finds names in a text (DESIGN.md 3, Entity mentions in prose), in one row: a trie of the tokens of every name a search reads by default, and of the entities' CURIEs and IDs. Filled by the mentions hook, and loaded once per generation (browl.mentions.MentionIndex).",
+      "comment": "What finds names in a text (DESIGN.md 3, Entity mentions in prose), in one row: a trie of the tokens of every name a search reads by default, of the values of the ID properties (ID_PROPERTIES), and of the entities' IRIs, CURIEs and the IDs their IRIs end with. Filled by the mentions hook, and loaded once per generation (browl.mentions.MentionIndex).",
       "columns": [
         {
           "name": "id",
@@ -1383,7 +1383,7 @@
     {
       "name": "mention_name",
       "type": "table",
-      "comment": "From each name in mention_trie to the annotation values with its tokens, stored in key order. CURIEs and IDs have no rows, unless a name has the same tokens, as entity resolves them.",
+      "comment": "From each name in mention_trie to the annotation values with its tokens, stored in key order. IRIs, CURIEs and the IDs that IRIs end with have no rows, unless a value has the same tokens, as entity resolves them.",
       "columns": [
         {
           "name": "name",
@@ -1457,6 +1457,50 @@
         }
       ],
       "def": "CREATE TABLE mention_name (\n    name INTEGER NOT NULL,\n    property INTEGER NOT NULL,\n    value INTEGER NOT NULL,\n    PRIMARY KEY (name, property, value)\n) WITHOUT ROWID"
+    },
+    {
+      "name": "mention_namespace",
+      "type": "table",
+      "comment": "The namespaces of the entities whose IRIs end with an ID, such as HP_0001250, so the entity an ID is of can be found by its IRI: at most 100, those of the most entities (browl.precache.mentions.MAX_NAMESPACES).",
+      "columns": [
+        {
+          "name": "namespace",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "The IRIs' start, up to the ID."
+        }
+      ],
+      "indexes": [
+        {
+          "name": "sqlite_autoindex_mention_namespace_1",
+          "def": "PRIMARY KEY (namespace)",
+          "table": "mention_namespace",
+          "columns": [
+            "namespace"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "namespace",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (namespace)",
+          "table": "mention_namespace",
+          "columns": [
+            "namespace"
+          ]
+        },
+        {
+          "name": "sqlite_autoindex_mention_namespace_1",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (namespace)",
+          "table": "mention_namespace",
+          "columns": [
+            "namespace"
+          ]
+        }
+      ],
+      "def": "CREATE TABLE mention_namespace (\n    namespace TEXT PRIMARY KEY\n) WITHOUT ROWID"
     },
     {
       "name": "edge",

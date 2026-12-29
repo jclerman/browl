@@ -792,7 +792,7 @@ def test_common_value_note(monkeypatch: pytest.MonkeyPatch) -> None:
     assert response.status_code == 200
     notes = re.findall(r'<ul class="common-values">(.*?)</ul>', response.text, re.DOTALL)
     assert [" ".join(re.sub("<[^>]+>", "", note).split()) for note in notes] == [
-        f"GC_ID:1 ({XREF}) is on 15 classes (75%): too common to list."  # undeclared, so labelled by IRI
+        "GC_ID:1 (oboInOwl:hasDbXref) is on 15 classes (75%): too common to list."  # undeclared, so by its CURIE
     ]
     assert [hit.term or hit.name for hit in Hits(response.text).hits] == ["GC_ID:2"]
     assert "common-values" not in default.text

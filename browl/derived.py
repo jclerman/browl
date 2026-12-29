@@ -193,6 +193,9 @@ CREATE TABLE mention_name (
     value INTEGER NOT NULL,
     PRIMARY KEY (name, property, value)
 ) WITHOUT ROWID;
+CREATE TABLE mention_namespace (
+    namespace TEXT PRIMARY KEY
+) WITHOUT ROWID;
 CREATE TABLE edge (
     hierarchy TEXT NOT NULL,
     parent INTEGER NOT NULL,

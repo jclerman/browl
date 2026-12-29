@@ -2,7 +2,7 @@
 
 ## Description
 
-What finds names in a text (DESIGN.md 3, Entity mentions in prose), in one row: a trie of the tokens of every name a search reads by default, and of the entities' CURIEs and IDs. Filled by the mentions hook, and loaded once per generation (browl.mentions.MentionIndex).
+What finds names in a text (DESIGN.md 3, Entity mentions in prose), in one row: a trie of the tokens of every name a search reads by default, of the values of the ID properties (ID_PROPERTIES), and of the entities' IRIs, CURIEs and the IDs their IRIs end with. Filled by the mentions hook, and loaded once per generation (browl.mentions.MentionIndex).
 
 <details>
 <summary><strong>Table Definition</strong></summary>

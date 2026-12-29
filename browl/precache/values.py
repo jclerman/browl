@@ -23,20 +23,15 @@ IAO = "http://purl.obolibrary.org/obo/IAO_"
 SKOS = "http://www.w3.org/2004/02/skos/core#"
 OBO_IN_OWL = "http://www.geneontology.org/formats/oboInOwl#"
 
-LOOSE_SYNONYMS = (
-    f"{OBO_IN_OWL}hasRelatedSynonym",
-    f"{OBO_IN_OWL}hasBroadSynonym",
-    f"{OBO_IN_OWL}hasNarrowSynonym",
-)
-"""The built-in properties of synonyms that needn't mean the same as the entity, so often name something else."""
-
 LABEL_PROPERTIES = (
     f"{RDFS}label",
     f"{SKOS}prefLabel",
     f"{SKOS}altLabel",
     f"{SKOS}hiddenLabel",
     f"{OBO_IN_OWL}hasExactSynonym",
-    *LOOSE_SYNONYMS,
+    f"{OBO_IN_OWL}hasRelatedSynonym",
+    f"{OBO_IN_OWL}hasBroadSynonym",
+    f"{OBO_IN_OWL}hasNarrowSynonym",
     f"{IAO}0000111",  # editor preferred term
     f"{IAO}0000118",  # alternative label
 )

@@ -1187,7 +1187,7 @@ def derived_stage(
                 prefixes = curie_prefixes(context.prefixes, settings.extra_prefixes)
                 values.fill_staged(name_property_iris(settings), words, prefixes, connection)
                 search.fill_index(connection, settings.language_ranking)
-            mentions.fill_mentions(connection)
+            mentions.fill_mentions(mentions.id_property_iris(settings), connection)
 
     async def stage(context: JobContext) -> None:
         await asyncio.to_thread(build, context)
