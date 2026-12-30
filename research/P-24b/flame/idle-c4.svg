@@ -1,0 +1,2138 @@
+<?xml version="1.0" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg version="1.1" width="1800" height="2454" onload="init(evt)" viewBox="0 0 1800 2454" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<!-- Flame graph stack visualization. See https://github.com/brendangregg/FlameGraph for latest version, and http://www.brendangregg.com/flamegraphs.html for examples. -->
+<!-- NOTES:  -->
+<defs>
+	<linearGradient id="background" y1="0" y2="1" x1="0" x2="0" >
+		<stop stop-color="#eeeeee" offset="5%" />
+		<stop stop-color="#eeeeb0" offset="95%" />
+	</linearGradient>
+</defs>
+<style type="text/css">
+	text { font-family:Verdana; font-size:12px; fill:rgb(0,0,0); }
+	#search, #ignorecase { opacity:0.1; cursor:pointer; }
+	#search:hover, #search.show, #ignorecase:hover, #ignorecase.show { opacity:1; }
+	#subtitle { text-anchor:middle; font-color:rgb(160,160,160); }
+	#title { text-anchor:middle; font-size:17px}
+	#unzoom { cursor:pointer; }
+	#frames > *:hover { stroke:black; stroke-width:0.5; cursor:pointer; }
+	.hide { display:none; }
+	.parent { opacity:0.5; }
+</style>
+<script type="text/ecmascript">
+<![CDATA[
+	"use strict";
+	var details, searchbtn, unzoombtn, matchedtxt, svg, searching, currentSearchTerm, ignorecase, ignorecaseBtn;
+	function init(evt) {
+		details = document.getElementById("details").firstChild;
+		searchbtn = document.getElementById("search");
+		ignorecaseBtn = document.getElementById("ignorecase");
+		unzoombtn = document.getElementById("unzoom");
+		matchedtxt = document.getElementById("matched");
+		svg = document.getElementsByTagName("svg")[0];
+		searching = 0;
+		currentSearchTerm = null;
+
+		// use GET parameters to restore a flamegraphs state.
+		var params = get_params();
+		if (params.x && params.y)
+			zoom(find_group(document.querySelector('[x="' + params.x + '"][y="' + params.y + '"]')));
+                if (params.s) search(params.s);
+	}
+
+	// event listeners
+	window.addEventListener("click", function(e) {
+		var target = find_group(e.target);
+		if (target) {
+			if (target.nodeName == "a") {
+				if (e.ctrlKey === false) return;
+				e.preventDefault();
+			}
+			if (target.classList.contains("parent")) unzoom(true);
+			zoom(target);
+			if (!document.querySelector('.parent')) {
+				// we have basically done a clearzoom so clear the url
+				var params = get_params();
+				if (params.x) delete params.x;
+				if (params.y) delete params.y;
+				history.replaceState(null, null, parse_params(params));
+				unzoombtn.classList.add("hide");
+				return;
+			}
+
+			// set parameters for zoom state
+			var el = target.querySelector("rect");
+			if (el && el.attributes && el.attributes.y && el.attributes._orig_x) {
+				var params = get_params()
+				params.x = el.attributes._orig_x.value;
+				params.y = el.attributes.y.value;
+				history.replaceState(null, null, parse_params(params));
+			}
+		}
+		else if (e.target.id == "unzoom") clearzoom();
+		else if (e.target.id == "search") search_prompt();
+		else if (e.target.id == "ignorecase") toggle_ignorecase();
+	}, false)
+
+	// mouse-over for info
+	// show
+	window.addEventListener("mouseover", function(e) {
+		var target = find_group(e.target);
+		if (target) details.nodeValue = "Function: " + g_to_text(target);
+	}, false)
+
+	// clear
+	window.addEventListener("mouseout", function(e) {
+		var target = find_group(e.target);
+		if (target) details.nodeValue = ' ';
+	}, false)
+
+	// ctrl-F for search
+	// ctrl-I to toggle case-sensitive search
+	window.addEventListener("keydown",function (e) {
+		if (e.keyCode === 114 || (e.ctrlKey && e.keyCode === 70)) {
+			e.preventDefault();
+			search_prompt();
+		}
+		else if (e.ctrlKey && e.keyCode === 73) {
+			e.preventDefault();
+			toggle_ignorecase();
+		}
+	}, false)
+
+	// functions
+	function get_params() {
+		var params = {};
+		var paramsarr = window.location.search.substr(1).split('&');
+		for (var i = 0; i < paramsarr.length; ++i) {
+			var tmp = paramsarr[i].split("=");
+			if (!tmp[0] || !tmp[1]) continue;
+			params[tmp[0]]  = decodeURIComponent(tmp[1]);
+		}
+		return params;
+	}
+	function parse_params(params) {
+		var uri = "?";
+		for (var key in params) {
+			uri += key + '=' + encodeURIComponent(params[key]) + '&';
+		}
+		if (uri.slice(-1) == "&")
+			uri = uri.substring(0, uri.length - 1);
+		if (uri == '?')
+			uri = window.location.href.split('?')[0];
+		return uri;
+	}
+	function find_child(node, selector) {
+		var children = node.querySelectorAll(selector);
+		if (children.length) return children[0];
+	}
+	function find_group(node) {
+		var parent = node.parentElement;
+		if (!parent) return;
+		if (parent.id == "frames") return node;
+		return find_group(parent);
+	}
+	function orig_save(e, attr, val) {
+		if (e.attributes["_orig_" + attr] != undefined) return;
+		if (e.attributes[attr] == undefined) return;
+		if (val == undefined) val = e.attributes[attr].value;
+		e.setAttribute("_orig_" + attr, val);
+	}
+	function orig_load(e, attr) {
+		if (e.attributes["_orig_"+attr] == undefined) return;
+		e.attributes[attr].value = e.attributes["_orig_" + attr].value;
+		e.removeAttribute("_orig_"+attr);
+	}
+	function g_to_text(e) {
+		var text = find_child(e, "title").firstChild.nodeValue;
+		return (text)
+	}
+	function g_to_func(e) {
+		var func = g_to_text(e);
+		// if there's any manipulation we want to do to the function
+		// name before it's searched, do it here before returning.
+		return (func);
+	}
+	function update_text(e) {
+		var r = find_child(e, "rect");
+		var t = find_child(e, "text");
+		var w = parseFloat(r.attributes.width.value) -3;
+		var txt = find_child(e, "title").textContent.replace(/\([^(]*\)$/,"");
+		t.attributes.x.value = parseFloat(r.attributes.x.value) + 3;
+
+		// Smaller than this size won't fit anything
+		if (w < 2 * 12 * 0.59) {
+			t.textContent = "";
+			return;
+		}
+
+		t.textContent = txt;
+		var sl = t.getSubStringLength(0, txt.length);
+		// check if only whitespace or if we can fit the entire string into width w
+		if (/^ *$/.test(txt) || sl < w)
+			return;
+
+		// this isn't perfect, but gives a good starting point
+		// and avoids calling getSubStringLength too often
+		var start = Math.floor((w/sl) * txt.length);
+		for (var x = start; x > 0; x = x-2) {
+			if (t.getSubStringLength(0, x + 2) <= w) {
+				t.textContent = txt.substring(0, x) + "..";
+				return;
+			}
+		}
+		t.textContent = "";
+	}
+
+	// zoom
+	function zoom_reset(e) {
+		if (e.attributes != undefined) {
+			orig_load(e, "x");
+			orig_load(e, "width");
+		}
+		if (e.childNodes == undefined) return;
+		for (var i = 0, c = e.childNodes; i < c.length; i++) {
+			zoom_reset(c[i]);
+		}
+	}
+	function zoom_child(e, x, ratio) {
+		if (e.attributes != undefined) {
+			if (e.attributes.x != undefined) {
+				orig_save(e, "x");
+				e.attributes.x.value = (parseFloat(e.attributes.x.value) - x - 10) * ratio + 10;
+				if (e.tagName == "text")
+					e.attributes.x.value = find_child(e.parentNode, "rect[x]").attributes.x.value + 3;
+			}
+			if (e.attributes.width != undefined) {
+				orig_save(e, "width");
+				e.attributes.width.value = parseFloat(e.attributes.width.value) * ratio;
+			}
+		}
+
+		if (e.childNodes == undefined) return;
+		for (var i = 0, c = e.childNodes; i < c.length; i++) {
+			zoom_child(c[i], x - 10, ratio);
+		}
+	}
+	function zoom_parent(e) {
+		if (e.attributes) {
+			if (e.attributes.x != undefined) {
+				orig_save(e, "x");
+				e.attributes.x.value = 10;
+			}
+			if (e.attributes.width != undefined) {
+				orig_save(e, "width");
+				e.attributes.width.value = parseInt(svg.width.baseVal.value) - (10 * 2);
+			}
+		}
+		if (e.childNodes == undefined) return;
+		for (var i = 0, c = e.childNodes; i < c.length; i++) {
+			zoom_parent(c[i]);
+		}
+	}
+	function zoom(node) {
+		var attr = find_child(node, "rect").attributes;
+		var width = parseFloat(attr.width.value);
+		var xmin = parseFloat(attr.x.value);
+		var xmax = parseFloat(xmin + width);
+		var ymin = parseFloat(attr.y.value);
+		var ratio = (svg.width.baseVal.value - 2 * 10) / width;
+
+		// XXX: Workaround for JavaScript float issues (fix me)
+		var fudge = 0.0001;
+
+		unzoombtn.classList.remove("hide");
+
+		var el = document.getElementById("frames").children;
+		for (var i = 0; i < el.length; i++) {
+			var e = el[i];
+			var a = find_child(e, "rect").attributes;
+			var ex = parseFloat(a.x.value);
+			var ew = parseFloat(a.width.value);
+			var upstack;
+			// Is it an ancestor
+			if (0 == 0) {
+				upstack = parseFloat(a.y.value) > ymin;
+			} else {
+				upstack = parseFloat(a.y.value) < ymin;
+			}
+			if (upstack) {
+				// Direct ancestor
+				if (ex <= xmin && (ex+ew+fudge) >= xmax) {
+					e.classList.add("parent");
+					zoom_parent(e);
+					update_text(e);
+				}
+				// not in current path
+				else
+					e.classList.add("hide");
+			}
+			// Children maybe
+			else {
+				// no common path
+				if (ex < xmin || ex + fudge >= xmax) {
+					e.classList.add("hide");
+				}
+				else {
+					zoom_child(e, xmin, ratio);
+					update_text(e);
+				}
+			}
+		}
+		search();
+	}
+	function unzoom(dont_update_text) {
+		unzoombtn.classList.add("hide");
+		var el = document.getElementById("frames").children;
+		for(var i = 0; i < el.length; i++) {
+			el[i].classList.remove("parent");
+			el[i].classList.remove("hide");
+			zoom_reset(el[i]);
+			if(!dont_update_text) update_text(el[i]);
+		}
+		search();
+	}
+	function clearzoom() {
+		unzoom();
+
+		// remove zoom state
+		var params = get_params();
+		if (params.x) delete params.x;
+		if (params.y) delete params.y;
+		history.replaceState(null, null, parse_params(params));
+	}
+
+	// search
+	function toggle_ignorecase() {
+		ignorecase = !ignorecase;
+		if (ignorecase) {
+			ignorecaseBtn.classList.add("show");
+		} else {
+			ignorecaseBtn.classList.remove("show");
+		}
+		reset_search();
+		search();
+	}
+	function reset_search() {
+		var el = document.querySelectorAll("#frames rect");
+		for (var i = 0; i < el.length; i++) {
+			orig_load(el[i], "fill")
+		}
+		var params = get_params();
+		delete params.s;
+		history.replaceState(null, null, parse_params(params));
+	}
+	function search_prompt() {
+		if (!searching) {
+			var term = prompt("Enter a search term (regexp " +
+			    "allowed, eg: ^ext4_)"
+			    + (ignorecase ? ", ignoring case" : "")
+			    + "\nPress Ctrl-i to toggle case sensitivity", "");
+			if (term != null) search(term);
+		} else {
+			reset_search();
+			searching = 0;
+			currentSearchTerm = null;
+			searchbtn.classList.remove("show");
+			searchbtn.firstChild.nodeValue = "Search"
+			matchedtxt.classList.add("hide");
+			matchedtxt.firstChild.nodeValue = ""
+		}
+	}
+	function search(term) {
+		if (term) currentSearchTerm = term;
+		if (currentSearchTerm === null) return;
+
+		var re = new RegExp(currentSearchTerm, ignorecase ? 'i' : '');
+		var el = document.getElementById("frames").children;
+		var matches = new Object();
+		var maxwidth = 0;
+		for (var i = 0; i < el.length; i++) {
+			var e = el[i];
+			var func = g_to_func(e);
+			var rect = find_child(e, "rect");
+			if (func == null || rect == null)
+				continue;
+
+			// Save max width. Only works as we have a root frame
+			var w = parseFloat(rect.attributes.width.value);
+			if (w > maxwidth)
+				maxwidth = w;
+
+			if (func.match(re)) {
+				// highlight
+				var x = parseFloat(rect.attributes.x.value);
+				orig_save(rect, "fill");
+				rect.attributes.fill.value = "rgb(230,0,230)";
+
+				// remember matches
+				if (matches[x] == undefined) {
+					matches[x] = w;
+				} else {
+					if (w > matches[x]) {
+						// overwrite with parent
+						matches[x] = w;
+					}
+				}
+				searching = 1;
+			}
+		}
+		if (!searching)
+			return;
+		var params = get_params();
+		params.s = currentSearchTerm;
+		history.replaceState(null, null, parse_params(params));
+
+		searchbtn.classList.add("show");
+		searchbtn.firstChild.nodeValue = "Reset Search";
+
+		// calculate percent matched, excluding vertical overlap
+		var count = 0;
+		var lastx = -1;
+		var lastw = 0;
+		var keys = Array();
+		for (k in matches) {
+			if (matches.hasOwnProperty(k))
+				keys.push(k);
+		}
+		// sort the matched frames by their x location
+		// ascending, then width descending
+		keys.sort(function(a, b){
+			return a - b;
+		});
+		// Step through frames saving only the biggest bottom-up frames
+		// thanks to the sort order. This relies on the tree property
+		// where children are always smaller than their parents.
+		var fudge = 0.0001;	// JavaScript floating point
+		for (var k in keys) {
+			var x = parseFloat(keys[k]);
+			var w = matches[keys[k]];
+			if (x >= lastx + lastw - fudge) {
+				count += w;
+				lastx = x;
+				lastw = w;
+			}
+		}
+		// display matched percent
+		matchedtxt.classList.remove("hide");
+		var pct = 100 * count / maxwidth;
+		if (pct != 100) pct = pct.toFixed(1)
+		matchedtxt.firstChild.nodeValue = "Matched: " + pct + "%";
+	}
+]]>
+</script>
+<rect x="0.0" y="0" width="1800.0" height="2454.0" fill="url(#background)"  />
+<text id="title" x="900.00" y="24" >browl, idle-c4: py-spy, one core a container</text>
+<text id="details" x="10.00" y="2437" > </text>
+<text id="unzoom" x="10.00" y="24" class="hide">Reset Zoom</text>
+<text id="search" x="1690.00" y="24" >Search</text>
+<text id="ignorecase" x="1774.00" y="24" >ic</text>
+<text id="matched" x="1690.00" y="2437" > </text>
+<g id="frames">
+<g >
+<title>Template.render (jinja2/environment.py) (1,043 samples, 0.78%)</title><rect x="342.0" y="1605" width="13.8" height="15.0" fill="rgb(205,1,0)" rx="2" ry="2" />
+<text  x="345.02" y="1615.5" ></text>
+</g>
+<g >
+<title>AnyIOStream.write (httpcore2/_backends/anyio.py) (48 samples, 0.04%)</title><rect x="379.6" y="1877" width="0.6" height="15.0" fill="rgb(209,22,5)" rx="2" ry="2" />
+<text  x="382.61" y="1887.5" ></text>
+</g>
+<g >
+<title>root.&lt;locals&gt;.macro (tree_nodes.html) (50 samples, 0.04%)</title><rect x="352.1" y="213" width="0.7" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="355.12" y="223.5" ></text>
+</g>
+<g >
+<title>AsyncHTTPTransport.handle_async_request (httpx2/_transports/default.py) (94 samples, 0.07%)</title><rect x="365.7" y="1957" width="1.2" height="15.0" fill="rgb(248,201,48)" rx="2" ry="2" />
+<text  x="368.66" y="1967.5" ></text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (93 samples, 0.07%)</title><rect x="351.6" y="613" width="1.3" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="354.63" y="623.5" ></text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (120 samples, 0.09%)</title><rect x="351.3" y="837" width="1.6" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="354.32" y="847.5" ></text>
+</g>
+<g >
+<title>AsyncHTTP11Connection._send_request_headers (httpcore2/_async/http11.py) (43 samples, 0.03%)</title><rect x="369.5" y="1893" width="0.6" height="15.0" fill="rgb(218,61,14)" rx="2" ry="2" />
+<text  x="372.48" y="1903.5" ></text>
+</g>
+<g >
+<title>_IncludedRouter._match (fastapi/routing.py) (63 samples, 0.05%)</title><rect x="360.0" y="1813" width="0.9" height="15.0" fill="rgb(232,125,30)" rx="2" ry="2" />
+<text  x="363.05" y="1823.5" ></text>
+</g>
+<g >
+<title>Response.aiter_bytes (httpx2/_models.py) (51 samples, 0.04%)</title><rect x="377.0" y="2069" width="0.7" height="15.0" fill="rgb(226,99,23)" rx="2" ry="2" />
+<text  x="379.98" y="2079.5" ></text>
+</g>
+<g >
+<title>AsyncClient._send_handling_auth (httpx2/_client.py) (208 samples, 0.15%)</title><rect x="378.1" y="2021" width="2.7" height="15.0" fill="rgb(227,103,24)" rx="2" ry="2" />
+<text  x="381.09" y="2031.5" ></text>
+</g>
+<g >
+<title>_WorkItem.run (concurrent/futures/thread.py) (87 samples, 0.06%)</title><rect x="1788.8" y="2293" width="1.2" height="15.0" fill="rgb(244,180,43)" rx="2" ry="2" />
+<text  x="1791.85" y="2303.5" ></text>
+</g>
+<g >
+<title>Handle._run (asyncio/events.py) (3,507 samples, 2.61%)</title><rect x="335.4" y="2149" width="46.4" height="15.0" fill="rgb(248,202,48)" rx="2" ry="2" />
+<text  x="338.41" y="2159.5" >Hand..</text>
+</g>
+<g >
+<title>ServerErrorMiddleware.__call__.&lt;locals&gt;._send (starlette/middleware/errors.py) (50 samples, 0.04%)</title><rect x="339.3" y="1653" width="0.6" height="15.0" fill="rgb(254,225,53)" rx="2" ry="2" />
+<text  x="342.27" y="1663.5" ></text>
+</g>
+<g >
+<title>wrap_app_handling_exceptions.&lt;locals&gt;.wrapped_app.&lt;locals&gt;.sender (starlette/_exception_handler.py) (52 samples, 0.04%)</title><rect x="339.2" y="1701" width="0.7" height="15.0" fill="rgb(222,81,19)" rx="2" ry="2" />
+<text  x="342.24" y="1711.5" ></text>
+</g>
+<g >
+<title>AsyncHTTP11Connection.handle_async_request (httpcore2/_async/http11.py) (88 samples, 0.07%)</title><rect x="372.9" y="1909" width="1.2" height="15.0" fill="rgb(206,5,1)" rx="2" ry="2" />
+<text  x="375.90" y="1919.5" ></text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (138 samples, 0.10%)</title><rect x="351.1" y="1093" width="1.9" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="354.14" y="1103.5" ></text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (155 samples, 0.12%)</title><rect x="351.0" y="1253" width="2.1" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="354.01" y="1263.5" ></text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (127 samples, 0.09%)</title><rect x="351.2" y="933" width="1.7" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="354.24" y="943.5" ></text>
+</g>
+<g >
+<title>AsyncHTTPConnection.handle_async_request (httpcore2/_async/connection.py) (47 samples, 0.03%)</title><rect x="357.8" y="1413" width="0.6" height="15.0" fill="rgb(241,167,40)" rx="2" ry="2" />
+<text  x="360.78" y="1423.5" ></text>
+</g>
+<g >
+<title>root (entity_panel.html) (82 samples, 0.06%)</title><rect x="353.2" y="1413" width="1.1" height="15.0" fill="rgb(247,195,46)" rx="2" ry="2" />
+<text  x="356.20" y="1423.5" ></text>
+</g>
+<g >
+<title>_AsyncGeneratorContextManager.__aenter__ (contextlib.py) (264 samples, 0.20%)</title><rect x="378.0" y="2069" width="3.5" height="15.0" fill="rgb(248,200,47)" rx="2" ry="2" />
+<text  x="380.98" y="2079.5" ></text>
+</g>
+<g >
+<title>root.&lt;locals&gt;.macro (tree_nodes.html) (80 samples, 0.06%)</title><rect x="351.8" y="533" width="1.1" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="354.80" y="543.5" ></text>
+</g>
+<g >
+<title>_group_members (browl/hierarchy.py) (39 samples, 0.03%)</title><rect x="1700.5" y="2181" width="0.5" height="15.0" fill="rgb(228,108,25)" rx="2" ry="2" />
+<text  x="1703.51" y="2191.5" ></text>
+</g>
+<g >
+<title>PageFrame.__call__ (browl/pages.py) (1,675 samples, 1.25%)</title><rect x="338.8" y="1957" width="22.2" height="15.0" fill="rgb(217,57,13)" rx="2" ry="2" />
+<text  x="341.83" y="1967.5" >P..</text>
+</g>
+<g >
+<title>fetch_annotations (browl/annotations.py) (263 samples, 0.20%)</title><rect x="367.6" y="2117" width="3.5" height="15.0" fill="rgb(211,27,6)" rx="2" ry="2" />
+<text  x="370.64" y="2127.5" ></text>
+</g>
+<g >
+<title>_OnlyDocumentFactory.loadOWLOntology (browl/owlapi.py) (212 samples, 0.16%)</title><rect x="12.9" y="2229" width="2.8" height="15.0" fill="rgb(231,120,28)" rx="2" ry="2" />
+<text  x="15.93" y="2239.5" ></text>
+</g>
+<g >
+<title>entities_at (browl/derived.py) (103 samples, 0.08%)</title><rect x="1704.6" y="2229" width="1.3" height="15.0" fill="rgb(247,195,46)" rx="2" ry="2" />
+<text  x="1707.56" y="2239.5" ></text>
+</g>
+<g >
+<title>read_usage_tab (browl/usage_tab.py) (169 samples, 0.13%)</title><rect x="356.7" y="1637" width="2.3" height="15.0" fill="rgb(217,59,14)" rx="2" ry="2" />
+<text  x="359.72" y="1647.5" ></text>
+</g>
+<g >
+<title>root.&lt;locals&gt;.macro (usage.html) (73 samples, 0.05%)</title><rect x="354.5" y="1525" width="1.0" height="15.0" fill="rgb(222,82,19)" rx="2" ry="2" />
+<text  x="357.53" y="1535.5" ></text>
+</g>
+<g >
+<title>is_hash_prefix (browl/derived.py) (47 samples, 0.03%)</title><rect x="1705.9" y="2229" width="0.6" height="15.0" fill="rgb(214,43,10)" rx="2" ry="2" />
+<text  x="1708.92" y="2239.5" ></text>
+</g>
+<g >
+<title>TrustedHostMiddleware.__call__ (starlette/middleware/trustedhost.py) (1,688 samples, 1.26%)</title><rect x="338.7" y="2021" width="22.4" height="15.0" fill="rgb(230,115,27)" rx="2" ry="2" />
+<text  x="341.71" y="2031.5" >T..</text>
+</g>
+<g >
+<title>AppBodyLimitMiddleware.__call__ (fastapi/_body_limit.py) (1,688 samples, 1.26%)</title><rect x="338.7" y="2037" width="22.4" height="15.0" fill="rgb(254,226,54)" rx="2" ry="2" />
+<text  x="341.71" y="2047.5" >A..</text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (98 samples, 0.07%)</title><rect x="351.6" y="629" width="1.3" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="354.56" y="639.5" ></text>
+</g>
+<g >
+<title>_render_page (browl/lookup.py) (1,309 samples, 0.97%)</title><rect x="341.7" y="1653" width="17.3" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="344.70" y="1663.5" ></text>
+</g>
+<g >
+<title>AsyncClient._send_handling_auth (httpx2/_client.py) (64 samples, 0.05%)</title><rect x="371.3" y="2005" width="0.8" height="15.0" fill="rgb(227,103,24)" rx="2" ry="2" />
+<text  x="374.30" y="2015.5" ></text>
+</g>
+<g >
+<title>FusekiClient._query (browl/fuseki.py) (194 samples, 0.14%)</title><rect x="368.2" y="2037" width="2.6" height="15.0" fill="rgb(234,133,31)" rx="2" ry="2" />
+<text  x="371.19" y="2047.5" ></text>
+</g>
+<g >
+<title>Logger.info (logging/__init__.py) (39 samples, 0.03%)</title><rect x="340.3" y="1605" width="0.5" height="15.0" fill="rgb(217,55,13)" rx="2" ry="2" />
+<text  x="343.30" y="1615.5" ></text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (44 samples, 0.03%)</title><rect x="352.2" y="117" width="0.6" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="355.17" y="127.5" ></text>
+</g>
+<g >
+<title>entity_axioms (browl/axioms.py) (374 samples, 0.28%)</title><rect x="11.8" y="2277" width="4.9" height="15.0" fill="rgb(251,211,50)" rx="2" ry="2" />
+<text  x="14.76" y="2287.5" ></text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (138 samples, 0.10%)</title><rect x="351.1" y="1077" width="1.9" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="354.14" y="1087.5" ></text>
+</g>
+<g >
+<title>APIRouter.handle (fastapi/routing.py) (1,584 samples, 1.18%)</title><rect x="339.0" y="1829" width="21.0" height="15.0" fill="rgb(207,10,2)" rx="2" ry="2" />
+<text  x="342.04" y="1839.5" ></text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (144 samples, 0.11%)</title><rect x="351.1" y="1157" width="1.9" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="354.09" y="1167.5" ></text>
+</g>
+<g >
+<title>_run_module_as_main (&lt;frozen runpy&gt;) (16,797 samples, 12.49%)</title><rect x="11.4" y="2357" width="222.3" height="15.0" fill="rgb(247,195,46)" rx="2" ry="2" />
+<text  x="14.36" y="2367.5" >_run_module_as_main (&lt;frozen ..</text>
+</g>
+<g >
+<title>_AsyncGeneratorContextManager.__aenter__ (contextlib.py) (83 samples, 0.06%)</title><rect x="371.3" y="2085" width="1.1" height="15.0" fill="rgb(248,200,47)" rx="2" ry="2" />
+<text  x="374.28" y="2095.5" ></text>
+</g>
+<g >
+<title>root.&lt;locals&gt;.macro (tree_nodes.html) (167 samples, 0.12%)</title><rect x="350.9" y="1365" width="2.2" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="353.91" y="1375.5" ></text>
+</g>
+<g >
+<title>? (103 samples, 0.08%)</title><rect x="10.0" y="2373" width="1.4" height="15.0" fill="rgb(206,7,1)" rx="2" ry="2" />
+<text  x="13.00" y="2383.5" ></text>
+</g>
+<g >
+<title>AsyncHTTP11Connection.handle_async_request (httpcore2/_async/http11.py) (74 samples, 0.06%)</title><rect x="375.2" y="1909" width="1.0" height="15.0" fill="rgb(206,5,1)" rx="2" ry="2" />
+<text  x="378.19" y="1919.5" ></text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (66 samples, 0.05%)</title><rect x="351.9" y="389" width="0.9" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="354.95" y="399.5" ></text>
+</g>
+<g >
+<title>AsyncClient._send_handling_redirects (httpx2/_client.py) (140 samples, 0.10%)</title><rect x="368.3" y="1989" width="1.8" height="15.0" fill="rgb(247,194,46)" rx="2" ry="2" />
+<text  x="371.29" y="1999.5" ></text>
+</g>
+<g >
+<title>RenderPool.call (browl/render.py) (134 samples, 0.10%)</title><rect x="336.8" y="2117" width="1.7" height="15.0" fill="rgb(205,2,0)" rx="2" ry="2" />
+<text  x="339.76" y="2127.5" ></text>
+</g>
+<g >
+<title>Router.__call__ (starlette/routing.py) (1,655 samples, 1.23%)</title><rect x="339.0" y="1877" width="21.9" height="15.0" fill="rgb(254,225,53)" rx="2" ry="2" />
+<text  x="342.01" y="1887.5" >R..</text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (44 samples, 0.03%)</title><rect x="352.2" y="133" width="0.6" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="355.17" y="143.5" ></text>
+</g>
+<g >
+<title>AsyncClient._send_handling_redirects (httpx2/_client.py) (205 samples, 0.15%)</title><rect x="378.1" y="2005" width="2.7" height="15.0" fill="rgb(247,194,46)" rx="2" ry="2" />
+<text  x="381.10" y="2015.5" ></text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (130 samples, 0.10%)</title><rect x="351.2" y="965" width="1.7" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="354.22" y="975.5" ></text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (86 samples, 0.06%)</title><rect x="353.2" y="1461" width="1.1" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="356.15" y="1471.5" ></text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (46 samples, 0.03%)</title><rect x="352.2" y="165" width="0.6" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="355.16" y="175.5" ></text>
+</g>
+<g >
+<title>Command.main (click/core.py) (5,594 samples, 4.16%)</title><rect x="307.8" y="2325" width="74.0" height="15.0" fill="rgb(227,105,25)" rx="2" ry="2" />
+<text  x="310.80" y="2335.5" >Command...</text>
+</g>
+<g >
+<title>root.&lt;locals&gt;.macro (usage.html) (58 samples, 0.04%)</title><rect x="354.7" y="1461" width="0.8" height="15.0" fill="rgb(222,82,19)" rx="2" ry="2" />
+<text  x="357.70" y="1471.5" ></text>
+</g>
+<g >
+<title>AsyncHTTP11Connection._receive_event (httpcore2/_async/http11.py) (58 samples, 0.04%)</title><rect x="378.6" y="1893" width="0.8" height="15.0" fill="rgb(230,119,28)" rx="2" ry="2" />
+<text  x="381.60" y="1903.5" ></text>
+</g>
+<g >
+<title>AsyncHTTPConnection.handle_async_request (httpcore2/_async/connection.py) (161 samples, 0.12%)</title><rect x="378.4" y="1941" width="2.1" height="15.0" fill="rgb(241,167,40)" rx="2" ry="2" />
+<text  x="381.39" y="1951.5" ></text>
+</g>
+<g >
+<title>AsyncHTTP11Connection.handle_async_request (httpcore2/_async/http11.py) (120 samples, 0.09%)</title><rect x="368.5" y="1909" width="1.6" height="15.0" fill="rgb(206,5,1)" rx="2" ry="2" />
+<text  x="371.49" y="1919.5" ></text>
+</g>
+<g >
+<title>APIRouter.matches (fastapi/routing.py) (63 samples, 0.05%)</title><rect x="360.0" y="1829" width="0.9" height="15.0" fill="rgb(225,95,22)" rx="2" ry="2" />
+<text  x="363.05" y="1839.5" ></text>
+</g>
+<g >
+<title>read_column (browl/hierarchy_column.py) (760 samples, 0.57%)</title><rect x="1694.1" y="2245" width="10.0" height="15.0" fill="rgb(241,167,39)" rx="2" ry="2" />
+<text  x="1697.09" y="2255.5" ></text>
+</g>
+<g >
+<title>read_nodes (browl/hierarchy.py) (394 samples, 0.29%)</title><rect x="1698.9" y="2213" width="5.2" height="15.0" fill="rgb(235,140,33)" rx="2" ry="2" />
+<text  x="1701.93" y="2223.5" ></text>
+</g>
+<g >
+<title>FusekiClient.construct_stream (browl/fuseki.py) (128 samples, 0.10%)</title><rect x="365.6" y="2069" width="1.7" height="15.0" fill="rgb(237,151,36)" rx="2" ry="2" />
+<text  x="368.63" y="2079.5" ></text>
+</g>
+<g >
+<title>all (134,479 samples, 100%)</title><rect x="10.0" y="2405" width="1780.0" height="15.0" fill="rgb(213,39,9)" rx="2" ry="2" />
+<text  x="13.00" y="2415.5" ></text>
+</g>
+<g >
+<title>_AsyncGeneratorContextManager.__aenter__ (contextlib.py) (125 samples, 0.09%)</title><rect x="363.2" y="2101" width="1.7" height="15.0" fill="rgb(248,200,47)" rx="2" ry="2" />
+<text  x="366.24" y="2111.5" ></text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (58 samples, 0.04%)</title><rect x="352.0" y="325" width="0.8" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="355.01" y="335.5" ></text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (124 samples, 0.09%)</title><rect x="351.3" y="869" width="1.6" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="354.27" y="879.5" ></text>
+</g>
+<g >
+<title>_by_id (browl/usages.py) (65 samples, 0.05%)</title><rect x="1711.3" y="2229" width="0.9" height="15.0" fill="rgb(222,79,19)" rx="2" ry="2" />
+<text  x="1714.30" y="2239.5" ></text>
+</g>
+<g >
+<title>root.&lt;locals&gt;.macro (tree_nodes.html) (126 samples, 0.09%)</title><rect x="351.3" y="917" width="1.6" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="354.26" y="927.5" ></text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (149 samples, 0.11%)</title><rect x="351.0" y="1221" width="2.0" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="354.05" y="1231.5" ></text>
+</g>
+<g >
+<title>_AsyncGeneratorContextManager.__aenter__ (contextlib.py) (209 samples, 0.16%)</title><rect x="368.1" y="2085" width="2.8" height="15.0" fill="rgb(248,200,47)" rx="2" ry="2" />
+<text  x="371.15" y="2095.5" ></text>
+</g>
+<g >
+<title>APIRouter.app (fastapi/routing.py) (1,654 samples, 1.23%)</title><rect x="339.0" y="1861" width="21.9" height="15.0" fill="rgb(238,155,37)" rx="2" ry="2" />
+<text  x="342.03" y="1871.5" >A..</text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (86 samples, 0.06%)</title><rect x="351.7" y="549" width="1.2" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="354.72" y="559.5" ></text>
+</g>
+<g >
+<title>ServerErrorMiddleware.__call__ (starlette/middleware/errors.py) (1,690 samples, 1.26%)</title><rect x="338.7" y="2069" width="22.4" height="15.0" fill="rgb(223,85,20)" rx="2" ry="2" />
+<text  x="341.68" y="2079.5" >S..</text>
+</g>
+<g >
+<title>AsyncClient._send_handling_redirects (httpx2/_client.py) (64 samples, 0.05%)</title><rect x="371.3" y="1989" width="0.8" height="15.0" fill="rgb(247,194,46)" rx="2" ry="2" />
+<text  x="374.30" y="1999.5" ></text>
+</g>
+<g >
+<title>BaseEventLoop.run_until_complete (asyncio/base_events.py) (5,594 samples, 4.16%)</title><rect x="307.8" y="2197" width="74.0" height="15.0" fill="rgb(219,68,16)" rx="2" ry="2" />
+<text  x="310.80" y="2207.5" >BaseEven..</text>
+</g>
+<g >
+<title>_table_rows (browl/usages.py) (61 samples, 0.05%)</title><rect x="1789.2" y="2245" width="0.8" height="15.0" fill="rgb(237,147,35)" rx="2" ry="2" />
+<text  x="1792.19" y="2255.5" ></text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (265 samples, 0.20%)</title><rect x="350.8" y="1525" width="3.6" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="353.85" y="1535.5" ></text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (71 samples, 0.05%)</title><rect x="351.9" y="421" width="0.9" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="354.91" y="431.5" ></text>
+</g>
+<g >
+<title>FusekiClient.construct (browl/fuseki.py) (108 samples, 0.08%)</title><rect x="357.3" y="1589" width="1.5" height="15.0" fill="rgb(213,39,9)" rx="2" ry="2" />
+<text  x="360.35" y="1599.5" ></text>
+</g>
+<g >
+<title>fetch_fragment (browl/axioms.py) (187 samples, 0.14%)</title><rect x="365.1" y="2117" width="2.5" height="15.0" fill="rgb(241,165,39)" rx="2" ry="2" />
+<text  x="368.09" y="2127.5" ></text>
+</g>
+<g >
+<title>Thread._bootstrap_inner (threading.py) (100,782 samples, 74.94%)</title><rect x="381.9" y="2341" width="1334.0" height="15.0" fill="rgb(210,24,5)" rx="2" ry="2" />
+<text  x="384.91" y="2351.5" >Thread._bootstrap_inner (threading.py)</text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (108 samples, 0.08%)</title><rect x="351.4" y="693" width="1.5" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="354.44" y="703.5" ></text>
+</g>
+<g >
+<title>root.&lt;locals&gt;.macro (tree_nodes.html) (153 samples, 0.11%)</title><rect x="351.0" y="1237" width="2.1" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="354.03" y="1247.5" ></text>
+</g>
+<g >
+<title>AsyncClient.send (httpx2/_client.py) (97 samples, 0.07%)</title><rect x="365.6" y="2021" width="1.3" height="15.0" fill="rgb(229,111,26)" rx="2" ry="2" />
+<text  x="368.65" y="2031.5" ></text>
+</g>
+<g >
+<title>FusekiClient.construct (browl/fuseki.py) (159 samples, 0.12%)</title><rect x="362.8" y="2117" width="2.1" height="15.0" fill="rgb(213,39,9)" rx="2" ry="2" />
+<text  x="365.81" y="2127.5" ></text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (168 samples, 0.12%)</title><rect x="350.9" y="1477" width="2.2" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="353.91" y="1487.5" ></text>
+</g>
+<g >
+<title>_usage_nodes (browl/usage_axioms.py) (39 samples, 0.03%)</title><rect x="20.1" y="2261" width="0.5" height="15.0" fill="rgb(234,134,32)" rx="2" ry="2" />
+<text  x="23.07" y="2271.5" ></text>
+</g>
+<g >
+<title>run (asyncio/runners.py) (5,594 samples, 4.16%)</title><rect x="307.8" y="2229" width="74.0" height="15.0" fill="rgb(233,129,30)" rx="2" ry="2" />
+<text  x="310.80" y="2239.5" >run (asy..</text>
+</g>
+<g >
+<title>fetch_fragment.&lt;locals&gt;.construct (browl/axioms.py) (369 samples, 0.27%)</title><rect x="376.8" y="2133" width="4.9" height="15.0" fill="rgb(246,191,45)" rx="2" ry="2" />
+<text  x="379.84" y="2143.5" ></text>
+</g>
+<g >
+<title>Path.resolve (pathlib.py) (226 samples, 0.17%)</title><rect x="347.0" y="1525" width="3.0" height="15.0" fill="rgb(228,105,25)" rx="2" ry="2" />
+<text  x="350.01" y="1535.5" ></text>
+</g>
+<g >
+<title>BaseSelectorEventLoop._read_from_self (asyncio/selector_events.py) (68 samples, 0.05%)</title><rect x="335.8" y="2133" width="0.9" height="15.0" fill="rgb(243,175,41)" rx="2" ry="2" />
+<text  x="338.84" y="2143.5" ></text>
+</g>
+<g >
+<title>entity_page (browl/lookup.py) (1,337 samples, 0.99%)</title><rect x="341.6" y="1701" width="17.7" height="15.0" fill="rgb(219,65,15)" rx="2" ry="2" />
+<text  x="344.58" y="1711.5" ></text>
+</g>
+<g >
+<title>main (uvicorn/main.py) (5,594 samples, 4.16%)</title><rect x="307.8" y="2277" width="74.0" height="15.0" fill="rgb(238,154,36)" rx="2" ry="2" />
+<text  x="310.80" y="2287.5" >main (uv..</text>
+</g>
+<g >
+<title>Condition.wait (threading.py) (5,599 samples, 4.16%)</title><rect x="233.7" y="2293" width="74.1" height="15.0" fill="rgb(234,134,32)" rx="2" ry="2" />
+<text  x="236.69" y="2303.5" >Conditio..</text>
+</g>
+<g >
+<title>Logger._log (logging/__init__.py) (39 samples, 0.03%)</title><rect x="340.3" y="1589" width="0.5" height="15.0" fill="rgb(238,152,36)" rx="2" ry="2" />
+<text  x="343.30" y="1599.5" ></text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (73 samples, 0.05%)</title><rect x="354.5" y="1541" width="1.0" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="357.53" y="1551.5" ></text>
+</g>
+<g >
+<title>RequestResponseCycle.send (uvicorn/protocols/http/h11_impl.py) (49 samples, 0.04%)</title><rect x="339.3" y="1637" width="0.6" height="15.0" fill="rgb(226,98,23)" rx="2" ry="2" />
+<text  x="342.28" y="1647.5" ></text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (160 samples, 0.12%)</title><rect x="351.0" y="1349" width="2.1" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="353.95" y="1359.5" ></text>
+</g>
+<g >
+<title>AnyIO worker thread (5,599 samples, 4.16%)</title><rect x="233.7" y="2373" width="74.1" height="15.0" fill="rgb(221,74,17)" rx="2" ry="2" />
+<text  x="236.69" y="2383.5" >AnyIO wo..</text>
+</g>
+<g >
+<title>FusekiClient.construct_stream (browl/fuseki.py) (81 samples, 0.06%)</title><rect x="371.3" y="2069" width="1.1" height="15.0" fill="rgb(237,151,36)" rx="2" ry="2" />
+<text  x="374.28" y="2079.5" ></text>
+</g>
+<g >
+<title>read_entity_links (browl/links.py) (236 samples, 0.18%)</title><rect x="1701.0" y="2181" width="3.1" height="15.0" fill="rgb(222,82,19)" rx="2" ry="2" />
+<text  x="1704.03" y="2191.5" ></text>
+</g>
+<g >
+<title>_OnlyDocumentFactory.loadOWLOntology (browl/owlapi.py) (123 samples, 0.09%)</title><rect x="17.8" y="2229" width="1.6" height="15.0" fill="rgb(231,120,28)" rx="2" ry="2" />
+<text  x="20.80" y="2239.5" ></text>
+</g>
+<g >
+<title>AsyncConnectionPool.handle_async_request (httpcore2/_async/connection_pool.py) (82 samples, 0.06%)</title><rect x="375.1" y="1941" width="1.1" height="15.0" fill="rgb(241,165,39)" rx="2" ry="2" />
+<text  x="378.10" y="1951.5" ></text>
+</g>
+<g >
+<title>HTTPConnection.url_for (starlette/requests.py) (292 samples, 0.22%)</title><rect x="342.9" y="1525" width="3.9" height="15.0" fill="rgb(210,24,5)" rx="2" ry="2" />
+<text  x="345.89" y="1535.5" ></text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (167 samples, 0.12%)</title><rect x="350.9" y="1397" width="2.2" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="353.91" y="1407.5" ></text>
+</g>
+<g >
+<title>AsyncHTTPConnection.handle_async_request (httpcore2/_async/connection.py) (74 samples, 0.06%)</title><rect x="363.5" y="1941" width="1.0" height="15.0" fill="rgb(241,167,40)" rx="2" ry="2" />
+<text  x="366.51" y="1951.5" ></text>
+</g>
+<g >
+<title>root (entity.html) (928 samples, 0.69%)</title><rect x="342.2" y="1589" width="12.3" height="15.0" fill="rgb(221,77,18)" rx="2" ry="2" />
+<text  x="345.22" y="1599.5" ></text>
+</g>
+<g >
+<title>BaseEventLoop._run_once (asyncio/base_events.py) (5,593 samples, 4.16%)</title><rect x="307.8" y="2165" width="74.0" height="15.0" fill="rgb(228,106,25)" rx="2" ry="2" />
+<text  x="310.82" y="2175.5" >BaseEven..</text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (167 samples, 0.12%)</title><rect x="350.9" y="1381" width="2.2" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="353.91" y="1391.5" ></text>
+</g>
+<g >
+<title>AsyncClient._send_handling_redirects (httpx2/_client.py) (115 samples, 0.09%)</title><rect x="372.7" y="1989" width="1.5" height="15.0" fill="rgb(247,194,46)" rx="2" ry="2" />
+<text  x="375.71" y="1999.5" ></text>
+</g>
+<g >
+<title>root.&lt;locals&gt;.macro (tree_nodes.html) (120 samples, 0.09%)</title><rect x="351.3" y="789" width="1.6" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="354.32" y="799.5" ></text>
+</g>
+<g >
+<title>AsyncClient._send_single_request (httpx2/_client.py) (83 samples, 0.06%)</title><rect x="375.1" y="1973" width="1.1" height="15.0" fill="rgb(221,75,18)" rx="2" ry="2" />
+<text  x="378.10" y="1983.5" ></text>
+</g>
+<g >
+<title>block_content.&lt;locals&gt;.macro (entity.html) (86 samples, 0.06%)</title><rect x="353.2" y="1429" width="1.1" height="15.0" fill="rgb(243,175,41)" rx="2" ry="2" />
+<text  x="356.15" y="1439.5" ></text>
+</g>
+<g >
+<title>AsyncHTTP11Connection._receive_response_headers (httpcore2/_async/http11.py) (60 samples, 0.04%)</title><rect x="378.6" y="1909" width="0.8" height="15.0" fill="rgb(237,149,35)" rx="2" ry="2" />
+<text  x="381.58" y="1919.5" ></text>
+</g>
+<g >
+<title>_AsyncGeneratorContextManager.__aenter__ (contextlib.py) (123 samples, 0.09%)</title><rect x="363.3" y="2069" width="1.6" height="15.0" fill="rgb(248,200,47)" rx="2" ry="2" />
+<text  x="366.26" y="2079.5" ></text>
+</g>
+<g >
+<title>read_table_page.&lt;locals&gt;.&lt;lambda&gt; (browl/usages.py) (61 samples, 0.05%)</title><rect x="1789.2" y="2261" width="0.8" height="15.0" fill="rgb(246,192,45)" rx="2" ry="2" />
+<text  x="1792.19" y="2271.5" ></text>
+</g>
+<g >
+<title>root.&lt;locals&gt;.macro (tree_nodes.html) (61 samples, 0.05%)</title><rect x="352.0" y="341" width="0.8" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="355.00" y="351.5" ></text>
+</g>
+<g >
+<title>root.&lt;locals&gt;.macro (tree_nodes.html) (111 samples, 0.08%)</title><rect x="351.4" y="725" width="1.5" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="354.43" y="735.5" ></text>
+</g>
+<g >
+<title>AsyncClient._send_single_request (httpx2/_client.py) (115 samples, 0.09%)</title><rect x="372.7" y="1973" width="1.5" height="15.0" fill="rgb(221,75,18)" rx="2" ry="2" />
+<text  x="375.71" y="1983.5" ></text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (125 samples, 0.09%)</title><rect x="351.3" y="901" width="1.6" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="354.26" y="911.5" ></text>
+</g>
+<g >
+<title>AsyncClient._send_handling_redirects (httpx2/_client.py) (84 samples, 0.06%)</title><rect x="375.1" y="1989" width="1.1" height="15.0" fill="rgb(247,194,46)" rx="2" ry="2" />
+<text  x="378.08" y="1999.5" ></text>
+</g>
+<g >
+<title>FusekiClient._query (browl/fuseki.py) (123 samples, 0.09%)</title><rect x="363.3" y="2053" width="1.6" height="15.0" fill="rgb(234,133,31)" rx="2" ry="2" />
+<text  x="366.26" y="2063.5" ></text>
+</g>
+<g >
+<title>_worker (concurrent/futures/thread.py) (5,599 samples, 4.16%)</title><rect x="1715.9" y="2309" width="74.1" height="15.0" fill="rgb(226,96,23)" rx="2" ry="2" />
+<text  x="1718.89" y="2319.5" >_worker ..</text>
+</g>
+<g >
+<title>_AsyncGeneratorContextManager.__aenter__ (contextlib.py) (81 samples, 0.06%)</title><rect x="357.7" y="1541" width="1.0" height="15.0" fill="rgb(248,200,47)" rx="2" ry="2" />
+<text  x="360.66" y="1551.5" ></text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (131 samples, 0.10%)</title><rect x="351.2" y="997" width="1.8" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="354.22" y="1007.5" ></text>
+</g>
+<g >
+<title>ntriples_ontology (browl/owlapi.py) (300 samples, 0.22%)</title><rect x="11.8" y="2245" width="4.0" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="14.79" y="2255.5" ></text>
+</g>
+<g >
+<title>AsyncClient._send_single_request (httpx2/_client.py) (64 samples, 0.05%)</title><rect x="371.3" y="1973" width="0.8" height="15.0" fill="rgb(221,75,18)" rx="2" ry="2" />
+<text  x="374.30" y="1983.5" ></text>
+</g>
+<g >
+<title>run (uvicorn/main.py) (5,594 samples, 4.16%)</title><rect x="307.8" y="2261" width="74.0" height="15.0" fill="rgb(205,1,0)" rx="2" ry="2" />
+<text  x="310.80" y="2271.5" >run (uvi..</text>
+</g>
+<g >
+<title>Starlette.__call__ (starlette/applications.py) (1,690 samples, 1.26%)</title><rect x="338.7" y="2085" width="22.4" height="15.0" fill="rgb(244,179,42)" rx="2" ry="2" />
+<text  x="341.68" y="2095.5" >S..</text>
+</g>
+<g >
+<title>FusekiClient._query (browl/fuseki.py) (264 samples, 0.20%)</title><rect x="378.0" y="2053" width="3.5" height="15.0" fill="rgb(234,133,31)" rx="2" ry="2" />
+<text  x="380.98" y="2063.5" ></text>
+</g>
+<g >
+<title>root.&lt;locals&gt;.macro (hierarchy_column.html) (169 samples, 0.13%)</title><rect x="350.9" y="1493" width="2.2" height="15.0" fill="rgb(232,126,30)" rx="2" ry="2" />
+<text  x="353.90" y="1503.5" ></text>
+</g>
+<g >
+<title>AsyncHTTPTransport.handle_async_request (httpx2/_transports/default.py) (83 samples, 0.06%)</title><rect x="375.1" y="1957" width="1.1" height="15.0" fill="rgb(248,201,48)" rx="2" ry="2" />
+<text  x="378.10" y="1967.5" ></text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (58 samples, 0.04%)</title><rect x="353.2" y="1381" width="0.8" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="356.24" y="1391.5" ></text>
+</g>
+<g >
+<title>root.&lt;locals&gt;.macro (tree_nodes.html) (156 samples, 0.12%)</title><rect x="351.0" y="1301" width="2.1" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="353.99" y="1311.5" ></text>
+</g>
+<g >
+<title>AsyncHTTP11Connection._send_event (httpcore2/_async/http11.py) (39 samples, 0.03%)</title><rect x="369.5" y="1877" width="0.5" height="15.0" fill="rgb(252,220,52)" rx="2" ry="2" />
+<text  x="372.48" y="1887.5" ></text>
+</g>
+<g >
+<title>_WorkItem.run (concurrent/futures/thread.py) (1,694 samples, 1.26%)</title><rect x="1693.5" y="2293" width="22.4" height="15.0" fill="rgb(244,180,43)" rx="2" ry="2" />
+<text  x="1696.47" y="2303.5" >_..</text>
+</g>
+<g >
+<title>AsyncClient._send_handling_redirects (httpx2/_client.py) (95 samples, 0.07%)</title><rect x="365.7" y="1989" width="1.2" height="15.0" fill="rgb(247,194,46)" rx="2" ry="2" />
+<text  x="368.66" y="1999.5" ></text>
+</g>
+<g >
+<title>wrap_app_handling_exceptions.&lt;locals&gt;.wrapped_app.&lt;locals&gt;.sender (starlette/_exception_handler.py) (103 samples, 0.08%)</title><rect x="340.0" y="1685" width="1.3" height="15.0" fill="rgb(222,81,19)" rx="2" ry="2" />
+<text  x="342.98" y="1695.5" ></text>
+</g>
+<g >
+<title>_TemplateResponse.__call__ (starlette/templating.py) (106 samples, 0.08%)</title><rect x="339.9" y="1733" width="1.4" height="15.0" fill="rgb(216,52,12)" rx="2" ry="2" />
+<text  x="342.94" y="1743.5" ></text>
+</g>
+<g >
+<title>AsyncConnectionPool.handle_async_request (httpcore2/_async/connection_pool.py) (53 samples, 0.04%)</title><rect x="357.7" y="1429" width="0.7" height="15.0" fill="rgb(241,165,39)" rx="2" ry="2" />
+<text  x="360.70" y="1439.5" ></text>
+</g>
+<g >
+<title>convert_axioms (browl/axioms.py) (39 samples, 0.03%)</title><rect x="20.1" y="2245" width="0.5" height="15.0" fill="rgb(205,0,0)" rx="2" ry="2" />
+<text  x="23.07" y="2255.5" ></text>
+</g>
+<g >
+<title>_AsyncGeneratorContextManager.__aenter__ (contextlib.py) (278 samples, 0.21%)</title><rect x="377.9" y="2101" width="3.7" height="15.0" fill="rgb(248,200,47)" rx="2" ry="2" />
+<text  x="380.89" y="2111.5" ></text>
+</g>
+<g >
+<title>Thread.run (threading.py) (100,782 samples, 74.94%)</title><rect x="381.9" y="2325" width="1334.0" height="15.0" fill="rgb(218,61,14)" rx="2" ry="2" />
+<text  x="384.91" y="2335.5" >Thread.run (threading.py)</text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (128 samples, 0.10%)</title><rect x="351.2" y="949" width="1.7" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="354.23" y="959.5" ></text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (79 samples, 0.06%)</title><rect x="351.8" y="517" width="1.1" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="354.81" y="527.5" ></text>
+</g>
+<g >
+<title>_AsyncGeneratorContextManager.__aenter__ (contextlib.py) (129 samples, 0.10%)</title><rect x="365.6" y="2085" width="1.7" height="15.0" fill="rgb(248,200,47)" rx="2" ry="2" />
+<text  x="368.62" y="2095.5" ></text>
+</g>
+<g >
+<title>AsyncClient.send (httpx2/_client.py) (208 samples, 0.15%)</title><rect x="378.1" y="2037" width="2.7" height="15.0" fill="rgb(229,111,26)" rx="2" ry="2" />
+<text  x="381.09" y="2047.5" ></text>
+</g>
+<g >
+<title>PageFrame.__call__.&lt;locals&gt;.send_with_headers (browl/pages.py) (52 samples, 0.04%)</title><rect x="339.2" y="1685" width="0.7" height="15.0" fill="rgb(237,149,35)" rx="2" ry="2" />
+<text  x="342.24" y="1695.5" ></text>
+</g>
+<g >
+<title>BaseEventLoop.call_soon_threadsafe (asyncio/base_events.py) (86 samples, 0.06%)</title><rect x="1714.7" y="2229" width="1.2" height="15.0" fill="rgb(238,152,36)" rx="2" ry="2" />
+<text  x="1717.73" y="2239.5" ></text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (167 samples, 0.12%)</title><rect x="350.9" y="1413" width="2.2" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="353.91" y="1423.5" ></text>
+</g>
+<g >
+<title>_drawn.&lt;locals&gt;.shown (browl/hierarchy_column.py) (52 samples, 0.04%)</title><rect x="1694.6" y="2117" width="0.6" height="15.0" fill="rgb(224,88,21)" rx="2" ry="2" />
+<text  x="1697.55" y="2127.5" ></text>
+</g>
+<g >
+<title>Thread._bootstrap (threading.py) (5,599 samples, 4.16%)</title><rect x="1715.9" y="2357" width="74.1" height="15.0" fill="rgb(212,33,8)" rx="2" ry="2" />
+<text  x="1718.89" y="2367.5" >Thread._..</text>
+</g>
+<g >
+<title>_IncludedRouter.handle (fastapi/routing.py) (1,585 samples, 1.18%)</title><rect x="339.0" y="1845" width="21.0" height="15.0" fill="rgb(232,125,30)" rx="2" ry="2" />
+<text  x="342.04" y="1855.5" ></text>
+</g>
+<g >
+<title>AsyncHTTPTransport.handle_async_request (httpx2/_transports/default.py) (58 samples, 0.04%)</title><rect x="357.7" y="1445" width="0.8" height="15.0" fill="rgb(248,201,48)" rx="2" ry="2" />
+<text  x="360.69" y="1455.5" ></text>
+</g>
+<g >
+<title>Jinja2Templates.TemplateResponse (starlette/templating.py) (1,088 samples, 0.81%)</title><rect x="341.8" y="1637" width="14.4" height="15.0" fill="rgb(253,222,53)" rx="2" ry="2" />
+<text  x="344.78" y="1647.5" ></text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (119 samples, 0.09%)</title><rect x="351.3" y="757" width="1.6" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="354.32" y="767.5" ></text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (46 samples, 0.03%)</title><rect x="352.2" y="181" width="0.6" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="355.16" y="191.5" ></text>
+</g>
+<g >
+<title>read_frame (browl/render_worker.py) (16,090 samples, 11.96%)</title><rect x="20.6" y="2293" width="213.0" height="15.0" fill="rgb(220,72,17)" rx="2" ry="2" />
+<text  x="23.64" y="2303.5" >read_frame (browl/render_wor..</text>
+</g>
+<g >
+<title>request_response.&lt;locals&gt;.app (fastapi/routing.py) (1,582 samples, 1.18%)</title><rect x="339.1" y="1781" width="20.9" height="15.0" fill="rgb(219,68,16)" rx="2" ry="2" />
+<text  x="342.07" y="1791.5" ></text>
+</g>
+<g >
+<title>_drawn (browl/hierarchy_column.py) (89 samples, 0.07%)</title><rect x="1694.1" y="2213" width="1.2" height="15.0" fill="rgb(239,157,37)" rx="2" ry="2" />
+<text  x="1697.13" y="2223.5" ></text>
+</g>
+<g >
+<title>_GeneratorContextManager.__enter__ (contextlib.py) (301 samples, 0.22%)</title><rect x="11.8" y="2261" width="4.0" height="15.0" fill="rgb(219,67,16)" rx="2" ry="2" />
+<text  x="14.77" y="2271.5" ></text>
+</g>
+<g >
+<title>_AsyncGeneratorContextManager.__aenter__ (contextlib.py) (195 samples, 0.15%)</title><rect x="368.2" y="2053" width="2.6" height="15.0" fill="rgb(248,200,47)" rx="2" ry="2" />
+<text  x="371.17" y="2063.5" ></text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (64 samples, 0.05%)</title><rect x="352.0" y="373" width="0.8" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="354.96" y="383.5" ></text>
+</g>
+<g >
+<title>AsyncHTTPConnection.handle_async_request (httpcore2/_async/connection.py) (53 samples, 0.04%)</title><rect x="371.4" y="1925" width="0.7" height="15.0" fill="rgb(241,167,40)" rx="2" ry="2" />
+<text  x="374.36" y="1935.5" ></text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (118 samples, 0.09%)</title><rect x="351.3" y="741" width="1.6" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="354.34" y="751.5" ></text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (53 samples, 0.04%)</title><rect x="354.7" y="1445" width="0.7" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="357.74" y="1455.5" ></text>
+</g>
+<g >
+<title>AsyncHTTPTransport.handle_async_request (httpx2/_transports/default.py) (63 samples, 0.05%)</title><rect x="371.3" y="1957" width="0.8" height="15.0" fill="rgb(248,201,48)" rx="2" ry="2" />
+<text  x="374.30" y="1967.5" ></text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (73 samples, 0.05%)</title><rect x="354.5" y="1557" width="1.0" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="357.53" y="1567.5" ></text>
+</g>
+<g >
+<title>AsyncClient._send_single_request (httpx2/_client.py) (98 samples, 0.07%)</title><rect x="363.3" y="1989" width="1.3" height="15.0" fill="rgb(221,75,18)" rx="2" ry="2" />
+<text  x="366.30" y="1999.5" ></text>
+</g>
+<g >
+<title>root.&lt;locals&gt;.macro (tree_nodes.html) (131 samples, 0.10%)</title><rect x="351.2" y="981" width="1.8" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="354.22" y="991.5" ></text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (52 samples, 0.04%)</title><rect x="352.1" y="245" width="0.7" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="355.09" y="255.5" ></text>
+</g>
+<g >
+<title>usage_axioms (browl/usage_axioms.py) (297 samples, 0.22%)</title><rect x="16.7" y="2277" width="3.9" height="15.0" fill="rgb(222,81,19)" rx="2" ry="2" />
+<text  x="19.71" y="2287.5" ></text>
+</g>
+<g >
+<title>Command.__call__ (click/core.py) (5,594 samples, 4.16%)</title><rect x="307.8" y="2341" width="74.0" height="15.0" fill="rgb(231,120,28)" rx="2" ry="2" />
+<text  x="310.80" y="2351.5" >Command...</text>
+</g>
+<g >
+<title>WorkerThread.run (anyio/_backends/_asyncio.py) (5,599 samples, 4.16%)</title><rect x="233.7" y="2325" width="74.1" height="15.0" fill="rgb(222,78,18)" rx="2" ry="2" />
+<text  x="236.69" y="2335.5" >WorkerTh..</text>
+</g>
+<g >
+<title>_Reader._read (browl/usage_tables.py) (80 samples, 0.06%)</title><rect x="1788.9" y="2277" width="1.1" height="15.0" fill="rgb(236,143,34)" rx="2" ry="2" />
+<text  x="1791.94" y="2287.5" ></text>
+</g>
+<g >
+<title>Queue.get (queue.py) (5,599 samples, 4.16%)</title><rect x="233.7" y="2309" width="74.1" height="15.0" fill="rgb(230,118,28)" rx="2" ry="2" />
+<text  x="236.69" y="2319.5" >Queue.ge..</text>
+</g>
+<g >
+<title>read_ancestors_of (browl/hierarchy.py) (216 samples, 0.16%)</title><rect x="1696.1" y="2197" width="2.8" height="15.0" fill="rgb(247,193,46)" rx="2" ry="2" />
+<text  x="1699.08" y="2207.5" ></text>
+</g>
+<g >
+<title>_drawn.&lt;locals&gt;.shown (browl/hierarchy_column.py) (81 samples, 0.06%)</title><rect x="1694.2" y="2197" width="1.1" height="15.0" fill="rgb(224,88,21)" rx="2" ry="2" />
+<text  x="1697.24" y="2207.5" ></text>
+</g>
+<g >
+<title>entity_page.&lt;locals&gt;.&lt;lambda&gt; (browl/lookup.py) (181 samples, 0.13%)</title><rect x="1704.1" y="2261" width="2.4" height="15.0" fill="rgb(243,175,41)" rx="2" ry="2" />
+<text  x="1707.15" y="2271.5" ></text>
+</g>
+<g >
+<title>read_ancestors (browl/hierarchy.py) (216 samples, 0.16%)</title><rect x="1696.1" y="2213" width="2.8" height="15.0" fill="rgb(236,146,34)" rx="2" ry="2" />
+<text  x="1699.08" y="2223.5" ></text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (144 samples, 0.11%)</title><rect x="351.1" y="1125" width="1.9" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="354.09" y="1135.5" ></text>
+</g>
+<g >
+<title>SessionMiddleware.__call__ (starlette/middleware/sessions.py) (1,681 samples, 1.25%)</title><rect x="338.8" y="2005" width="22.2" height="15.0" fill="rgb(233,129,30)" rx="2" ry="2" />
+<text  x="341.76" y="2015.5" >S..</text>
+</g>
+<g >
+<title>node_ids (browl/hierarchy.py) (58 samples, 0.04%)</title><rect x="1695.3" y="2213" width="0.8" height="15.0" fill="rgb(222,81,19)" rx="2" ry="2" />
+<text  x="1698.31" y="2223.5" ></text>
+</g>
+<g >
+<title>render workers (3) (16,900 samples, 12.57%)</title><rect x="10.0" y="2389" width="223.7" height="15.0" fill="rgb(217,59,14)" rx="2" ry="2" />
+<text  x="13.00" y="2399.5" >render workers (3)</text>
+</g>
+<g >
+<title>caught (browl/tasks.py) (432 samples, 0.32%)</title><rect x="371.1" y="2133" width="5.7" height="15.0" fill="rgb(213,38,9)" rx="2" ry="2" />
+<text  x="374.13" y="2143.5" ></text>
+</g>
+<g >
+<title>MainThread (event loop) (5,599 samples, 4.16%)</title><rect x="307.8" y="2373" width="74.1" height="15.0" fill="rgb(205,3,0)" rx="2" ry="2" />
+<text  x="310.80" y="2383.5" >MainThre..</text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (52 samples, 0.04%)</title><rect x="352.1" y="229" width="0.7" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="355.09" y="239.5" ></text>
+</g>
+<g >
+<title>ExceptionMiddleware.__call__ (starlette/middleware/exceptions.py) (1,666 samples, 1.24%)</title><rect x="338.9" y="1925" width="22.0" height="15.0" fill="rgb(210,25,6)" rx="2" ry="2" />
+<text  x="341.87" y="1935.5" >E..</text>
+</g>
+<g >
+<title>_GeneratorContextManager.__enter__ (contextlib.py) (205 samples, 0.15%)</title><rect x="16.7" y="2261" width="2.8" height="15.0" fill="rgb(219,67,16)" rx="2" ry="2" />
+<text  x="19.74" y="2271.5" ></text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (41 samples, 0.03%)</title><rect x="352.2" y="69" width="0.6" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="355.21" y="79.5" ></text>
+</g>
+<g >
+<title>AsyncClient._send_handling_auth (httpx2/_client.py) (95 samples, 0.07%)</title><rect x="365.7" y="2005" width="1.2" height="15.0" fill="rgb(227,103,24)" rx="2" ry="2" />
+<text  x="368.66" y="2015.5" ></text>
+</g>
+<g >
+<title>fetch_value_annotations (browl/annotations.py) (154 samples, 0.11%)</title><rect x="374.8" y="2117" width="2.0" height="15.0" fill="rgb(252,218,52)" rx="2" ry="2" />
+<text  x="377.80" y="2127.5" ></text>
+</g>
+<g >
+<title>root (base.html) (899 samples, 0.67%)</title><rect x="342.6" y="1573" width="11.9" height="15.0" fill="rgb(238,154,36)" rx="2" ry="2" />
+<text  x="345.60" y="1583.5" ></text>
+</g>
+<g >
+<title>undeclared_logical (browl/overview.py) (46 samples, 0.03%)</title><rect x="1693.5" y="2245" width="0.6" height="15.0" fill="rgb(245,185,44)" rx="2" ry="2" />
+<text  x="1696.48" y="2255.5" ></text>
+</g>
+<g >
+<title>_find (browl/lookup.py) (181 samples, 0.13%)</title><rect x="1704.1" y="2245" width="2.4" height="15.0" fill="rgb(214,45,10)" rx="2" ry="2" />
+<text  x="1707.15" y="2255.5" ></text>
+</g>
+<g >
+<title>FusekiClient.construct_stream.&lt;locals&gt;.checked (browl/fuseki.py) (77 samples, 0.06%)</title><rect x="376.9" y="2101" width="1.0" height="15.0" fill="rgb(241,166,39)" rx="2" ry="2" />
+<text  x="379.87" y="2111.5" ></text>
+</g>
+<g >
+<title>FusekiClient._query (browl/fuseki.py) (121 samples, 0.09%)</title><rect x="375.0" y="2037" width="1.6" height="15.0" fill="rgb(234,133,31)" rx="2" ry="2" />
+<text  x="378.04" y="2047.5" ></text>
+</g>
+<g >
+<title>FusekiClient.construct_stream (browl/fuseki.py) (155 samples, 0.12%)</title><rect x="372.7" y="2069" width="2.0" height="15.0" fill="rgb(237,151,36)" rx="2" ry="2" />
+<text  x="375.66" y="2079.5" ></text>
+</g>
+<g >
+<title>APIRoute.handle (fastapi/routing.py) (1,583 samples, 1.18%)</title><rect x="339.1" y="1797" width="20.9" height="15.0" fill="rgb(243,178,42)" rx="2" ry="2" />
+<text  x="342.05" y="1807.5" ></text>
+</g>
+<g >
+<title>Thread._bootstrap (threading.py) (100,782 samples, 74.94%)</title><rect x="381.9" y="2357" width="1334.0" height="15.0" fill="rgb(212,33,8)" rx="2" ry="2" />
+<text  x="384.91" y="2367.5" >Thread._bootstrap (threading.py)</text>
+</g>
+<g >
+<title>read_usage_page (browl/usage_tab.py) (135 samples, 0.10%)</title><rect x="357.1" y="1621" width="1.8" height="15.0" fill="rgb(208,18,4)" rx="2" ry="2" />
+<text  x="360.11" y="1631.5" ></text>
+</g>
+<g >
+<title>FusekiClient.select_stream (browl/fuseki.py) (207 samples, 0.15%)</title><rect x="368.1" y="2069" width="2.8" height="15.0" fill="rgb(244,180,43)" rx="2" ry="2" />
+<text  x="371.15" y="2079.5" ></text>
+</g>
+<g >
+<title>Response.__call__ (starlette/responses.py) (52 samples, 0.04%)</title><rect x="339.2" y="1733" width="0.7" height="15.0" fill="rgb(215,46,11)" rx="2" ry="2" />
+<text  x="342.24" y="1743.5" ></text>
+</g>
+<g >
+<title>_worker (concurrent/futures/thread.py) (100,782 samples, 74.94%)</title><rect x="381.9" y="2309" width="1334.0" height="15.0" fill="rgb(226,96,23)" rx="2" ry="2" />
+<text  x="384.91" y="2319.5" >_worker (concurrent/futures/thread.py)</text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (109 samples, 0.08%)</title><rect x="351.4" y="709" width="1.5" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="354.43" y="719.5" ></text>
+</g>
+<g >
+<title>read_entity_links (browl/links.py) (106 samples, 0.08%)</title><rect x="1712.2" y="2245" width="1.4" height="15.0" fill="rgb(222,82,19)" rx="2" ry="2" />
+<text  x="1715.16" y="2255.5" ></text>
+</g>
+<g >
+<title>ApiCors.__call__ (browl/api.py) (1,680 samples, 1.25%)</title><rect x="338.8" y="1989" width="22.2" height="15.0" fill="rgb(232,124,29)" rx="2" ry="2" />
+<text  x="341.76" y="1999.5" >A..</text>
+</g>
+<g >
+<title>fetch_fragment.&lt;locals&gt;.construct (browl/axioms.py) (181 samples, 0.13%)</title><rect x="372.4" y="2117" width="2.4" height="15.0" fill="rgb(246,191,45)" rx="2" ry="2" />
+<text  x="375.41" y="2127.5" ></text>
+</g>
+<g >
+<title>AsyncConnectionPool.handle_async_request (httpcore2/_async/connection_pool.py) (107 samples, 0.08%)</title><rect x="372.7" y="1941" width="1.5" height="15.0" fill="rgb(241,165,39)" rx="2" ry="2" />
+<text  x="375.74" y="1951.5" ></text>
+</g>
+<g >
+<title>read_table_page.&lt;locals&gt;.&lt;lambda&gt; (browl/usages.py) (85 samples, 0.06%)</title><rect x="1711.0" y="2261" width="1.2" height="15.0" fill="rgb(246,192,45)" rx="2" ry="2" />
+<text  x="1714.03" y="2271.5" ></text>
+</g>
+<g >
+<title>run_endpoint_function (fastapi/routing.py) (1,360 samples, 1.01%)</title><rect x="341.6" y="1717" width="18.0" height="15.0" fill="rgb(220,71,17)" rx="2" ry="2" />
+<text  x="344.57" y="1727.5" ></text>
+</g>
+<g >
+<title>SessionMiddleware.__call__.&lt;locals&gt;.send_wrapper (starlette/middleware/sessions.py) (51 samples, 0.04%)</title><rect x="339.3" y="1669" width="0.6" height="15.0" fill="rgb(246,189,45)" rx="2" ry="2" />
+<text  x="342.25" y="1679.5" ></text>
+</g>
+<g >
+<title>_read_axioms (browl/overview.py) (205 samples, 0.15%)</title><rect x="364.9" y="2133" width="2.7" height="15.0" fill="rgb(211,31,7)" rx="2" ry="2" />
+<text  x="367.92" y="2143.5" ></text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (70 samples, 0.05%)</title><rect x="354.5" y="1493" width="1.0" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="357.54" y="1503.5" ></text>
+</g>
+<g >
+<title>AsyncHTTPConnection.handle_async_request (httpcore2/_async/connection.py) (120 samples, 0.09%)</title><rect x="368.5" y="1925" width="1.6" height="15.0" fill="rgb(241,167,40)" rx="2" ry="2" />
+<text  x="371.49" y="1935.5" ></text>
+</g>
+<g >
+<title>AsyncHTTP11Connection.handle_async_request (httpcore2/_async/http11.py) (157 samples, 0.12%)</title><rect x="378.4" y="1925" width="2.1" height="15.0" fill="rgb(206,5,1)" rx="2" ry="2" />
+<text  x="381.39" y="1935.5" ></text>
+</g>
+<g >
+<title>AsyncClient._send_single_request (httpx2/_client.py) (139 samples, 0.10%)</title><rect x="368.3" y="1973" width="1.8" height="15.0" fill="rgb(221,75,18)" rx="2" ry="2" />
+<text  x="371.31" y="1983.5" ></text>
+</g>
+<g >
+<title>Future._invoke_callbacks (concurrent/futures/_base.py) (87 samples, 0.06%)</title><rect x="1714.7" y="2261" width="1.2" height="15.0" fill="rgb(222,81,19)" rx="2" ry="2" />
+<text  x="1717.71" y="2271.5" ></text>
+</g>
+<g >
+<title>uvicorn (117,579 samples, 87.43%)</title><rect x="233.7" y="2389" width="1556.3" height="15.0" fill="rgb(213,39,9)" rx="2" ry="2" />
+<text  x="236.69" y="2399.5" >uvicorn</text>
+</g>
+<g >
+<title>AsyncHTTP11Connection._receive_event (httpcore2/_async/http11.py) (45 samples, 0.03%)</title><rect x="368.6" y="1877" width="0.6" height="15.0" fill="rgb(230,119,28)" rx="2" ry="2" />
+<text  x="371.57" y="1887.5" ></text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (86 samples, 0.06%)</title><rect x="351.7" y="565" width="1.2" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="354.72" y="575.5" ></text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (44 samples, 0.03%)</title><rect x="352.2" y="101" width="0.6" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="355.17" y="111.5" ></text>
+</g>
+<g >
+<title>AsyncClient._send_single_request (httpx2/_client.py) (95 samples, 0.07%)</title><rect x="365.7" y="1973" width="1.2" height="15.0" fill="rgb(221,75,18)" rx="2" ry="2" />
+<text  x="368.66" y="1983.5" ></text>
+</g>
+<g >
+<title>_AsyncGeneratorContextManager.__aenter__ (contextlib.py) (83 samples, 0.06%)</title><rect x="357.7" y="1573" width="1.1" height="15.0" fill="rgb(248,200,47)" rx="2" ry="2" />
+<text  x="360.66" y="1583.5" ></text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (75 samples, 0.06%)</title><rect x="354.5" y="1573" width="1.0" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="357.51" y="1583.5" ></text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (267 samples, 0.20%)</title><rect x="350.8" y="1541" width="3.6" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="353.83" y="1551.5" ></text>
+</g>
+<g >
+<title>root.&lt;locals&gt;.macro (tree_nodes.html) (52 samples, 0.04%)</title><rect x="352.1" y="277" width="0.7" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="355.09" y="287.5" ></text>
+</g>
+<g >
+<title>root.&lt;locals&gt;.macro (tree_nodes.html) (168 samples, 0.12%)</title><rect x="350.9" y="1429" width="2.2" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="353.91" y="1439.5" ></text>
+</g>
+<g >
+<title>convert_axioms (browl/axioms.py) (47 samples, 0.03%)</title><rect x="15.8" y="2261" width="0.6" height="15.0" fill="rgb(205,0,0)" rx="2" ry="2" />
+<text  x="18.81" y="2271.5" ></text>
+</g>
+<g >
+<title>_EffectiveRouteContext.url_path_for (fastapi/routing.py) (103 samples, 0.08%)</title><rect x="344.8" y="1477" width="1.3" height="15.0" fill="rgb(207,12,3)" rx="2" ry="2" />
+<text  x="347.76" y="1487.5" ></text>
+</g>
+<g >
+<title>AsyncConnectionPool.handle_async_request (httpcore2/_async/connection_pool.py) (93 samples, 0.07%)</title><rect x="365.7" y="1941" width="1.2" height="15.0" fill="rgb(241,165,39)" rx="2" ry="2" />
+<text  x="368.67" y="1951.5" ></text>
+</g>
+<g >
+<title>_joinrealpath (&lt;frozen posixpath&gt;) (164 samples, 0.12%)</title><rect x="347.8" y="1493" width="2.2" height="15.0" fill="rgb(228,106,25)" rx="2" ry="2" />
+<text  x="350.83" y="1503.5" ></text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (52 samples, 0.04%)</title><rect x="352.1" y="261" width="0.7" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="355.09" y="271.5" ></text>
+</g>
+<g >
+<title>FusekiClient.construct_stream (browl/fuseki.py) (268 samples, 0.20%)</title><rect x="378.0" y="2085" width="3.5" height="15.0" fill="rgb(237,151,36)" rx="2" ry="2" />
+<text  x="380.95" y="2095.5" ></text>
+</g>
+<g >
+<title>AsyncHTTPTransport.handle_async_request (httpx2/_transports/default.py) (114 samples, 0.08%)</title><rect x="372.7" y="1957" width="1.5" height="15.0" fill="rgb(248,201,48)" rx="2" ry="2" />
+<text  x="375.71" y="1967.5" ></text>
+</g>
+<g >
+<title>_IncludedRouter._handle_selected (fastapi/routing.py) (1,584 samples, 1.18%)</title><rect x="339.0" y="1813" width="21.0" height="15.0" fill="rgb(222,78,18)" rx="2" ry="2" />
+<text  x="342.04" y="1823.5" ></text>
+</g>
+<g >
+<title>FusekiClient.select (browl/fuseki.py) (149 samples, 0.11%)</title><rect x="374.8" y="2101" width="2.0" height="15.0" fill="rgb(219,67,16)" rx="2" ry="2" />
+<text  x="377.82" y="2111.5" ></text>
+</g>
+<g >
+<title>main (browl/render_worker.py) (16,797 samples, 12.49%)</title><rect x="11.4" y="2309" width="222.3" height="15.0" fill="rgb(254,229,54)" rx="2" ry="2" />
+<text  x="14.36" y="2319.5" >main (browl/render_worker.py)</text>
+</g>
+<g >
+<title>RequestResponseCycle.send (uvicorn/protocols/http/h11_impl.py) (99 samples, 0.07%)</title><rect x="340.0" y="1621" width="1.3" height="15.0" fill="rgb(226,98,23)" rx="2" ry="2" />
+<text  x="343.03" y="1631.5" ></text>
+</g>
+<g >
+<title>cached_page (browl/page_cache.py) (1,311 samples, 0.97%)</title><rect x="341.7" y="1669" width="17.3" height="15.0" fill="rgb(205,2,0)" rx="2" ry="2" />
+<text  x="344.67" y="1679.5" ></text>
+</g>
+<g >
+<title>_construct (browl/usage_tab.py) (159 samples, 0.12%)</title><rect x="362.8" y="2133" width="2.1" height="15.0" fill="rgb(254,228,54)" rx="2" ry="2" />
+<text  x="365.81" y="2143.5" ></text>
+</g>
+<g >
+<title>_run_code (&lt;frozen runpy&gt;) (16,797 samples, 12.49%)</title><rect x="11.4" y="2341" width="222.3" height="15.0" fill="rgb(232,124,29)" rx="2" ry="2" />
+<text  x="14.36" y="2351.5" >_run_code (&lt;frozen runpy&gt;)</text>
+</g>
+<g >
+<title>_drawn.&lt;locals&gt;.shown (browl/hierarchy_column.py) (80 samples, 0.06%)</title><rect x="1694.2" y="2181" width="1.1" height="15.0" fill="rgb(224,88,21)" rx="2" ry="2" />
+<text  x="1697.24" y="2191.5" ></text>
+</g>
+<g >
+<title>wrap_app_handling_exceptions.&lt;locals&gt;.wrapped_app.&lt;locals&gt;.sender (starlette/_exception_handler.py) (52 samples, 0.04%)</title><rect x="339.2" y="1717" width="0.7" height="15.0" fill="rgb(222,81,19)" rx="2" ry="2" />
+<text  x="342.24" y="1727.5" ></text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (57 samples, 0.04%)</title><rect x="352.0" y="293" width="0.8" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="355.03" y="303.5" ></text>
+</g>
+<g >
+<title>FusekiClient._query (browl/fuseki.py) (80 samples, 0.06%)</title><rect x="371.3" y="2037" width="1.1" height="15.0" fill="rgb(234,133,31)" rx="2" ry="2" />
+<text  x="374.30" y="2047.5" ></text>
+</g>
+<g >
+<title>root.&lt;locals&gt;.macro (tree_nodes.html) (75 samples, 0.06%)</title><rect x="351.9" y="469" width="1.0" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="354.87" y="479.5" ></text>
+</g>
+<g >
+<title>root.&lt;locals&gt;.macro (tree_nodes.html) (132 samples, 0.10%)</title><rect x="351.2" y="1045" width="1.8" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="354.22" y="1055.5" ></text>
+</g>
+<g >
+<title>AsyncHTTP11Connection.handle_async_request (httpcore2/_async/http11.py) (47 samples, 0.03%)</title><rect x="357.8" y="1397" width="0.6" height="15.0" fill="rgb(206,5,1)" rx="2" ry="2" />
+<text  x="360.78" y="1407.5" ></text>
+</g>
+<g >
+<title>AsyncClient._send_single_request (httpx2/_client.py) (204 samples, 0.15%)</title><rect x="378.1" y="1989" width="2.7" height="15.0" fill="rgb(221,75,18)" rx="2" ry="2" />
+<text  x="381.10" y="1999.5" ></text>
+</g>
+<g >
+<title>asyncio (to_thread pool) (100,782 samples, 74.94%)</title><rect x="381.9" y="2373" width="1334.0" height="15.0" fill="rgb(212,33,7)" rx="2" ry="2" />
+<text  x="384.91" y="2383.5" >asyncio (to_thread pool)</text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (155 samples, 0.12%)</title><rect x="351.0" y="1285" width="2.1" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="354.01" y="1295.5" ></text>
+</g>
+<g >
+<title>root.&lt;locals&gt;.macro (tree_nodes.html) (45 samples, 0.03%)</title><rect x="352.2" y="149" width="0.6" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="355.17" y="159.5" ></text>
+</g>
+<g >
+<title>Router.url_path_for (starlette/routing.py) (270 samples, 0.20%)</title><rect x="343.0" y="1509" width="3.5" height="15.0" fill="rgb(219,66,15)" rx="2" ry="2" />
+<text  x="345.96" y="1519.5" ></text>
+</g>
+<g >
+<title>AsyncConnectionPool.handle_async_request (httpcore2/_async/connection_pool.py) (132 samples, 0.10%)</title><rect x="368.4" y="1941" width="1.7" height="15.0" fill="rgb(241,165,39)" rx="2" ry="2" />
+<text  x="371.36" y="1951.5" ></text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (41 samples, 0.03%)</title><rect x="354.9" y="1413" width="0.5" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="357.88" y="1423.5" ></text>
+</g>
+<g >
+<title>_IncludedRouter.url_path_for (fastapi/routing.py) (237 samples, 0.18%)</title><rect x="343.4" y="1493" width="3.1" height="15.0" fill="rgb(236,144,34)" rx="2" ry="2" />
+<text  x="346.40" y="1503.5" ></text>
+</g>
+<g >
+<title>_IncludedRouter.matches (fastapi/routing.py) (68 samples, 0.05%)</title><rect x="360.0" y="1845" width="0.9" height="15.0" fill="rgb(250,209,50)" rx="2" ry="2" />
+<text  x="363.02" y="1855.5" ></text>
+</g>
+<g >
+<title>FusekiClient.construct (browl/fuseki.py) (95 samples, 0.07%)</title><rect x="371.1" y="2101" width="1.3" height="15.0" fill="rgb(213,39,9)" rx="2" ry="2" />
+<text  x="374.13" y="2111.5" ></text>
+</g>
+<g >
+<title>FusekiClient.construct (browl/fuseki.py) (172 samples, 0.13%)</title><rect x="365.1" y="2101" width="2.3" height="15.0" fill="rgb(213,39,9)" rx="2" ry="2" />
+<text  x="368.13" y="2111.5" ></text>
+</g>
+<g >
+<title>BaseSelectorEventLoop._write_to_self (asyncio/selector_events.py) (83 samples, 0.06%)</title><rect x="1714.8" y="2213" width="1.1" height="15.0" fill="rgb(219,66,15)" rx="2" ry="2" />
+<text  x="1717.77" y="2223.5" ></text>
+</g>
+<g >
+<title>_render_page.&lt;locals&gt;.&lt;lambda&gt; (browl/lookup.py) (760 samples, 0.57%)</title><rect x="1694.1" y="2261" width="10.0" height="15.0" fill="rgb(216,54,12)" rx="2" ry="2" />
+<text  x="1697.09" y="2271.5" ></text>
+</g>
+<g >
+<title>AsyncHTTPTransport.handle_async_request (httpx2/_transports/default.py) (134 samples, 0.10%)</title><rect x="368.3" y="1957" width="1.8" height="15.0" fill="rgb(248,201,48)" rx="2" ry="2" />
+<text  x="371.35" y="1967.5" ></text>
+</g>
+<g >
+<title>AsyncClient.send (httpx2/_client.py) (102 samples, 0.08%)</title><rect x="363.3" y="2037" width="1.3" height="15.0" fill="rgb(229,111,26)" rx="2" ry="2" />
+<text  x="366.26" y="2047.5" ></text>
+</g>
+<g >
+<title>BaseEventLoop.run_forever (asyncio/base_events.py) (5,594 samples, 4.16%)</title><rect x="307.8" y="2181" width="74.0" height="15.0" fill="rgb(245,186,44)" rx="2" ry="2" />
+<text  x="310.80" y="2191.5" >BaseEven..</text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (155 samples, 0.12%)</title><rect x="351.0" y="1269" width="2.1" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="354.01" y="1279.5" ></text>
+</g>
+<g >
+<title>AsyncConnectionPool.handle_async_request (httpcore2/_async/connection_pool.py) (62 samples, 0.05%)</title><rect x="371.3" y="1941" width="0.8" height="15.0" fill="rgb(241,165,39)" rx="2" ry="2" />
+<text  x="374.30" y="1951.5" ></text>
+</g>
+<g >
+<title>Path.stat (pathlib.py) (45 samples, 0.03%)</title><rect x="347.0" y="1509" width="0.6" height="15.0" fill="rgb(221,73,17)" rx="2" ry="2" />
+<text  x="350.04" y="1519.5" ></text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (41 samples, 0.03%)</title><rect x="354.9" y="1429" width="0.5" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="357.88" y="1439.5" ></text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (64 samples, 0.05%)</title><rect x="352.0" y="357" width="0.8" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="354.96" y="367.5" ></text>
+</g>
+<g >
+<title>SiteGate.__call__ (browl/pages.py) (1,668 samples, 1.24%)</title><rect x="338.8" y="1941" width="22.1" height="15.0" fill="rgb(247,194,46)" rx="2" ry="2" />
+<text  x="341.84" y="1951.5" >S..</text>
+</g>
+<g >
+<title>Renderer._rendered (browl/render.py) (140 samples, 0.10%)</title><rect x="336.7" y="2133" width="1.9" height="15.0" fill="rgb(230,116,27)" rx="2" ry="2" />
+<text  x="339.74" y="2143.5" ></text>
+</g>
+<g >
+<title>_read_pairs (browl/overview.py) (264 samples, 0.20%)</title><rect x="367.6" y="2133" width="3.5" height="15.0" fill="rgb(248,198,47)" rx="2" ry="2" />
+<text  x="370.63" y="2143.5" ></text>
+</g>
+<g >
+<title>AdminMark.__call__ (browl/auth.py) (1,680 samples, 1.25%)</title><rect x="338.8" y="1973" width="22.2" height="15.0" fill="rgb(247,194,46)" rx="2" ry="2" />
+<text  x="341.76" y="1983.5" >A..</text>
+</g>
+<g >
+<title>SessionMiddleware.__call__.&lt;locals&gt;.send_wrapper (starlette/middleware/sessions.py) (100 samples, 0.07%)</title><rect x="340.0" y="1653" width="1.3" height="15.0" fill="rgb(246,189,45)" rx="2" ry="2" />
+<text  x="343.02" y="1663.5" ></text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (60 samples, 0.04%)</title><rect x="353.2" y="1397" width="0.8" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="356.23" y="1407.5" ></text>
+</g>
+<g >
+<title>Command.invoke (click/core.py) (5,594 samples, 4.16%)</title><rect x="307.8" y="2309" width="74.0" height="15.0" fill="rgb(235,141,33)" rx="2" ry="2" />
+<text  x="310.80" y="2319.5" >Command...</text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (131 samples, 0.10%)</title><rect x="351.2" y="1029" width="1.8" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="354.22" y="1039.5" ></text>
+</g>
+<g >
+<title>MainThread (16,797 samples, 12.49%)</title><rect x="11.4" y="2373" width="222.3" height="15.0" fill="rgb(224,90,21)" rx="2" ry="2" />
+<text  x="14.36" y="2383.5" >MainThread</text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (158 samples, 0.12%)</title><rect x="351.0" y="1333" width="2.1" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="353.97" y="1343.5" ></text>
+</g>
+<g >
+<title>AsyncHTTPConnection.handle_async_request (httpcore2/_async/connection.py) (84 samples, 0.06%)</title><rect x="365.8" y="1925" width="1.1" height="15.0" fill="rgb(241,167,40)" rx="2" ry="2" />
+<text  x="368.78" y="1935.5" ></text>
+</g>
+<g >
+<title>request_response.&lt;locals&gt;.app.&lt;locals&gt;.app (fastapi/routing.py) (1,574 samples, 1.17%)</title><rect x="339.2" y="1749" width="20.8" height="15.0" fill="rgb(242,172,41)" rx="2" ry="2" />
+<text  x="342.17" y="1759.5" ></text>
+</g>
+<g >
+<title>_drawn.&lt;locals&gt;.shown (browl/hierarchy_column.py) (57 samples, 0.04%)</title><rect x="1694.5" y="2149" width="0.8" height="15.0" fill="rgb(224,88,21)" rx="2" ry="2" />
+<text  x="1697.53" y="2159.5" ></text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (78 samples, 0.06%)</title><rect x="351.8" y="485" width="1.1" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="354.83" y="495.5" ></text>
+</g>
+<g >
+<title>EpollSelector.select (selectors.py) (2,060 samples, 1.53%)</title><rect x="308.1" y="2149" width="27.3" height="15.0" fill="rgb(206,6,1)" rx="2" ry="2" />
+<text  x="311.15" y="2159.5" >E..</text>
+</g>
+<g >
+<title>AsyncClient.send (httpx2/_client.py) (64 samples, 0.05%)</title><rect x="371.3" y="2021" width="0.8" height="15.0" fill="rgb(229,111,26)" rx="2" ry="2" />
+<text  x="374.30" y="2031.5" ></text>
+</g>
+<g >
+<title>AsyncClient._send_handling_redirects (httpx2/_client.py) (98 samples, 0.07%)</title><rect x="363.3" y="2005" width="1.3" height="15.0" fill="rgb(247,194,46)" rx="2" ry="2" />
+<text  x="366.30" y="2015.5" ></text>
+</g>
+<g >
+<title>_drawn.&lt;locals&gt;.shown (browl/hierarchy_column.py) (78 samples, 0.06%)</title><rect x="1694.2" y="2165" width="1.1" height="15.0" fill="rgb(224,88,21)" rx="2" ry="2" />
+<text  x="1697.25" y="2175.5" ></text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (78 samples, 0.06%)</title><rect x="351.8" y="501" width="1.1" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="354.83" y="511.5" ></text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (144 samples, 0.11%)</title><rect x="351.1" y="1141" width="1.9" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="354.09" y="1151.5" ></text>
+</g>
+<g >
+<title>AsyncHTTP11Connection._send_request_headers (httpcore2/_async/http11.py) (60 samples, 0.04%)</title><rect x="379.6" y="1909" width="0.8" height="15.0" fill="rgb(218,61,14)" rx="2" ry="2" />
+<text  x="382.61" y="1919.5" ></text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (120 samples, 0.09%)</title><rect x="351.3" y="805" width="1.6" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="354.32" y="815.5" ></text>
+</g>
+<g >
+<title>Thread.run (threading.py) (5,599 samples, 4.16%)</title><rect x="1715.9" y="2325" width="74.1" height="15.0" fill="rgb(218,61,14)" rx="2" ry="2" />
+<text  x="1718.89" y="2335.5" >Thread.r..</text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (168 samples, 0.12%)</title><rect x="350.9" y="1461" width="2.2" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="353.91" y="1471.5" ></text>
+</g>
+<g >
+<title>_page (browl/lookup.py) (1,314 samples, 0.98%)</title><rect x="341.6" y="1685" width="17.4" height="15.0" fill="rgb(240,164,39)" rx="2" ry="2" />
+<text  x="344.63" y="1695.5" ></text>
+</g>
+<g >
+<title>_frame (browl/overview.py) (238 samples, 0.18%)</title><rect x="1706.5" y="2245" width="3.2" height="15.0" fill="rgb(252,218,52)" rx="2" ry="2" />
+<text  x="1709.55" y="2255.5" ></text>
+</g>
+<g >
+<title>FastAPI.__call__ (fastapi/applications.py) (1,696 samples, 1.26%)</title><rect x="338.6" y="2101" width="22.5" height="15.0" fill="rgb(214,45,10)" rx="2" ry="2" />
+<text  x="341.60" y="2111.5" >F..</text>
+</g>
+<g >
+<title>root.&lt;locals&gt;.macro (tree_nodes.html) (103 samples, 0.08%)</title><rect x="351.5" y="661" width="1.4" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="354.51" y="671.5" ></text>
+</g>
+<g >
+<title>ExceptionTelemetryMiddleware.__call__ (fastapi/telemetry/_asgi.py) (1,689 samples, 1.26%)</title><rect x="338.7" y="2053" width="22.4" height="15.0" fill="rgb(238,155,37)" rx="2" ry="2" />
+<text  x="341.70" y="2063.5" >E..</text>
+</g>
+<g >
+<title>root.&lt;locals&gt;.macro (tree_nodes.html) (121 samples, 0.09%)</title><rect x="351.3" y="853" width="1.6" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="354.31" y="863.5" ></text>
+</g>
+<g >
+<title>&lt;module&gt; (uvicorn) (5,594 samples, 4.16%)</title><rect x="307.8" y="2357" width="74.0" height="15.0" fill="rgb(222,80,19)" rx="2" ry="2" />
+<text  x="310.80" y="2367.5" >&lt;module&gt;..</text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (86 samples, 0.06%)</title><rect x="353.2" y="1477" width="1.1" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="356.15" y="1487.5" ></text>
+</g>
+<g >
+<title>AsyncHTTP11Connection._send_event (httpcore2/_async/http11.py) (53 samples, 0.04%)</title><rect x="379.6" y="1893" width="0.7" height="15.0" fill="rgb(252,220,52)" rx="2" ry="2" />
+<text  x="382.61" y="1903.5" ></text>
+</g>
+<g >
+<title>_drawn.&lt;locals&gt;.shown (browl/hierarchy_column.py) (57 samples, 0.04%)</title><rect x="1694.5" y="2133" width="0.8" height="15.0" fill="rgb(224,88,21)" rx="2" ry="2" />
+<text  x="1697.53" y="2143.5" ></text>
+</g>
+<g >
+<title>root.&lt;locals&gt;.macro (tree_nodes.html) (68 samples, 0.05%)</title><rect x="351.9" y="405" width="0.9" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="354.95" y="415.5" ></text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (131 samples, 0.10%)</title><rect x="351.2" y="1013" width="1.8" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="354.22" y="1023.5" ></text>
+</g>
+<g >
+<title>_drawn.&lt;locals&gt;.shown (browl/hierarchy_column.py) (49 samples, 0.04%)</title><rect x="1694.6" y="2101" width="0.6" height="15.0" fill="rgb(224,88,21)" rx="2" ry="2" />
+<text  x="1697.55" y="2111.5" ></text>
+</g>
+<g >
+<title>FusekiClient._query (browl/fuseki.py) (81 samples, 0.06%)</title><rect x="357.7" y="1525" width="1.0" height="15.0" fill="rgb(234,133,31)" rx="2" ry="2" />
+<text  x="360.66" y="1535.5" ></text>
+</g>
+<g >
+<title>Server.run (uvicorn/server.py) (5,594 samples, 4.16%)</title><rect x="307.8" y="2245" width="74.0" height="15.0" fill="rgb(218,62,14)" rx="2" ry="2" />
+<text  x="310.80" y="2255.5" >Server.r..</text>
+</g>
+<g >
+<title>FusekiClient.select (browl/fuseki.py) (252 samples, 0.19%)</title><rect x="367.7" y="2101" width="3.3" height="15.0" fill="rgb(219,67,16)" rx="2" ry="2" />
+<text  x="370.67" y="2111.5" ></text>
+</g>
+<g >
+<title>AsyncHTTPConnection.handle_async_request (httpcore2/_async/connection.py) (75 samples, 0.06%)</title><rect x="375.2" y="1925" width="1.0" height="15.0" fill="rgb(241,167,40)" rx="2" ry="2" />
+<text  x="378.19" y="1935.5" ></text>
+</g>
+<g >
+<title>_drawn.&lt;locals&gt;.shown (browl/hierarchy_column.py) (39 samples, 0.03%)</title><rect x="1694.6" y="2069" width="0.5" height="15.0" fill="rgb(224,88,21)" rx="2" ry="2" />
+<text  x="1697.58" y="2079.5" ></text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (119 samples, 0.09%)</title><rect x="351.3" y="773" width="1.6" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="354.32" y="783.5" ></text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (89 samples, 0.07%)</title><rect x="351.7" y="581" width="1.2" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="354.68" y="591.5" ></text>
+</g>
+<g >
+<title>AsyncClient._send_handling_auth (httpx2/_client.py) (117 samples, 0.09%)</title><rect x="372.7" y="2005" width="1.5" height="15.0" fill="rgb(227,103,24)" rx="2" ry="2" />
+<text  x="375.69" y="2015.5" ></text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (71 samples, 0.05%)</title><rect x="354.5" y="1509" width="1.0" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="357.54" y="1519.5" ></text>
+</g>
+<g >
+<title>wrap_app_handling_exceptions.&lt;locals&gt;.wrapped_app (starlette/_exception_handler.py) (1,663 samples, 1.24%)</title><rect x="338.9" y="1909" width="22.0" height="15.0" fill="rgb(217,56,13)" rx="2" ry="2" />
+<text  x="341.91" y="1919.5" >w..</text>
+</g>
+<g >
+<title>AsyncHTTPConnection.handle_async_request (httpcore2/_async/connection.py) (92 samples, 0.07%)</title><rect x="372.9" y="1925" width="1.2" height="15.0" fill="rgb(241,167,40)" rx="2" ry="2" />
+<text  x="375.87" y="1935.5" ></text>
+</g>
+<g >
+<title>Context.invoke (click/core.py) (5,594 samples, 4.16%)</title><rect x="307.8" y="2293" width="74.0" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="310.80" y="2303.5" >Context...</text>
+</g>
+<g >
+<title>ProxyHeadersMiddleware.__call__ (uvicorn/middleware/proxy_headers.py) (1,697 samples, 1.26%)</title><rect x="338.6" y="2117" width="22.5" height="15.0" fill="rgb(224,91,21)" rx="2" ry="2" />
+<text  x="341.60" y="2127.5" >P..</text>
+</g>
+<g >
+<title>PageFrame.__call__.&lt;locals&gt;.send_with_headers (browl/pages.py) (103 samples, 0.08%)</title><rect x="340.0" y="1669" width="1.3" height="15.0" fill="rgb(237,149,35)" rx="2" ry="2" />
+<text  x="342.98" y="1679.5" ></text>
+</g>
+<g >
+<title>AsyncClient._send_handling_auth (httpx2/_client.py) (85 samples, 0.06%)</title><rect x="375.1" y="2005" width="1.1" height="15.0" fill="rgb(227,103,24)" rx="2" ry="2" />
+<text  x="378.08" y="2015.5" ></text>
+</g>
+<g >
+<title>FusekiClient.construct_stream (browl/fuseki.py) (81 samples, 0.06%)</title><rect x="357.7" y="1557" width="1.0" height="15.0" fill="rgb(237,151,36)" rx="2" ry="2" />
+<text  x="360.66" y="1567.5" ></text>
+</g>
+<g >
+<title>read_usage_tab.&lt;locals&gt;.&lt;lambda&gt; (browl/usage_tab.py) (106 samples, 0.08%)</title><rect x="1712.2" y="2261" width="1.4" height="15.0" fill="rgb(241,169,40)" rx="2" ry="2" />
+<text  x="1715.16" y="2271.5" ></text>
+</g>
+<g >
+<title>BaseClient.build_request (httpx2/_client.py) (45 samples, 0.03%)</title><rect x="370.2" y="2021" width="0.6" height="15.0" fill="rgb(233,130,31)" rx="2" ry="2" />
+<text  x="373.16" y="2031.5" ></text>
+</g>
+<g >
+<title>ServerErrorMiddleware.__call__.&lt;locals&gt;._send (starlette/middleware/errors.py) (99 samples, 0.07%)</title><rect x="340.0" y="1637" width="1.3" height="15.0" fill="rgb(254,225,53)" rx="2" ry="2" />
+<text  x="343.03" y="1647.5" ></text>
+</g>
+<g >
+<title>_read_axioms.&lt;locals&gt;.&lt;lambda&gt; (browl/overview.py) (46 samples, 0.03%)</title><rect x="1693.5" y="2261" width="0.6" height="15.0" fill="rgb(235,141,33)" rx="2" ry="2" />
+<text  x="1696.48" y="2271.5" ></text>
+</g>
+<g >
+<title>AsyncHTTP11Connection.handle_async_request (httpcore2/_async/http11.py) (53 samples, 0.04%)</title><rect x="371.4" y="1909" width="0.7" height="15.0" fill="rgb(206,5,1)" rx="2" ry="2" />
+<text  x="374.36" y="1919.5" ></text>
+</g>
+<g >
+<title>AsyncExitStackMiddleware.__call__ (fastapi/middleware/asyncexitstack.py) (1,659 samples, 1.23%)</title><rect x="339.0" y="1893" width="21.9" height="15.0" fill="rgb(251,214,51)" rx="2" ry="2" />
+<text  x="341.96" y="1903.5" >A..</text>
+</g>
+<g >
+<title>AsyncClient._send_handling_auth (httpx2/_client.py) (61 samples, 0.05%)</title><rect x="357.7" y="1493" width="0.8" height="15.0" fill="rgb(227,103,24)" rx="2" ry="2" />
+<text  x="360.66" y="1503.5" ></text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (158 samples, 0.12%)</title><rect x="351.0" y="1317" width="2.1" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="353.97" y="1327.5" ></text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (124 samples, 0.09%)</title><rect x="351.3" y="885" width="1.6" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="354.27" y="895.5" ></text>
+</g>
+<g >
+<title>Path.read_text (pathlib.py) (64 samples, 0.05%)</title><rect x="337.7" y="2085" width="0.8" height="15.0" fill="rgb(237,150,36)" rx="2" ry="2" />
+<text  x="340.65" y="2095.5" ></text>
+</g>
+<g >
+<title>usage-read (5,599 samples, 4.16%)</title><rect x="1715.9" y="2373" width="74.1" height="15.0" fill="rgb(218,60,14)" rx="2" ry="2" />
+<text  x="1718.89" y="2383.5" >usage-read</text>
+</g>
+<g >
+<title>read_overview.&lt;locals&gt;.read_links (browl/overview.py) (303 samples, 0.23%)</title><rect x="1706.5" y="2261" width="4.1" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="1709.55" y="2271.5" ></text>
+</g>
+<g >
+<title>_chain_future.&lt;locals&gt;._call_set_state (asyncio/futures.py) (87 samples, 0.06%)</title><rect x="1714.7" y="2245" width="1.2" height="15.0" fill="rgb(244,183,43)" rx="2" ry="2" />
+<text  x="1717.71" y="2255.5" ></text>
+</g>
+<g >
+<title>FusekiClient._query (browl/fuseki.py) (150 samples, 0.11%)</title><rect x="372.7" y="2037" width="2.0" height="15.0" fill="rgb(234,133,31)" rx="2" ry="2" />
+<text  x="375.69" y="2047.5" ></text>
+</g>
+<g >
+<title>_batches (browl/fuseki.py) (56 samples, 0.04%)</title><rect x="376.9" y="2085" width="0.8" height="15.0" fill="rgb(215,49,11)" rx="2" ry="2" />
+<text  x="379.92" y="2095.5" ></text>
+</g>
+<g >
+<title>_AsyncGeneratorContextManager.__aenter__ (contextlib.py) (132 samples, 0.10%)</title><rect x="375.0" y="2085" width="1.8" height="15.0" fill="rgb(248,200,47)" rx="2" ry="2" />
+<text  x="378.02" y="2095.5" ></text>
+</g>
+<g >
+<title>handle (browl/render_worker.py) (675 samples, 0.50%)</title><rect x="11.7" y="2293" width="8.9" height="15.0" fill="rgb(219,65,15)" rx="2" ry="2" />
+<text  x="14.71" y="2303.5" ></text>
+</g>
+<g >
+<title>_SelectorSocketTransport._read_ready (asyncio/selector_events.py) (106 samples, 0.08%)</title><rect x="361.1" y="2133" width="1.4" height="15.0" fill="rgb(214,43,10)" rx="2" ry="2" />
+<text  x="364.12" y="2143.5" ></text>
+</g>
+<g >
+<title>AsyncClient.send (httpx2/_client.py) (87 samples, 0.06%)</title><rect x="375.1" y="2021" width="1.1" height="15.0" fill="rgb(229,111,26)" rx="2" ry="2" />
+<text  x="378.07" y="2031.5" ></text>
+</g>
+<g >
+<title>FusekiClient.select_stream (browl/fuseki.py) (131 samples, 0.10%)</title><rect x="375.0" y="2069" width="1.8" height="15.0" fill="rgb(244,180,43)" rx="2" ry="2" />
+<text  x="378.03" y="2079.5" ></text>
+</g>
+<g >
+<title>Thread._bootstrap_inner (threading.py) (5,599 samples, 4.16%)</title><rect x="233.7" y="2341" width="74.1" height="15.0" fill="rgb(210,24,5)" rx="2" ry="2" />
+<text  x="236.69" y="2351.5" >Thread._..</text>
+</g>
+<g >
+<title>AsyncClient._send_handling_auth (httpx2/_client.py) (143 samples, 0.11%)</title><rect x="368.3" y="2005" width="1.9" height="15.0" fill="rgb(227,103,24)" rx="2" ry="2" />
+<text  x="371.27" y="2015.5" ></text>
+</g>
+<g >
+<title>&lt;module&gt; (browl/render_worker.py) (16,797 samples, 12.49%)</title><rect x="11.4" y="2325" width="222.3" height="15.0" fill="rgb(213,37,9)" rx="2" ry="2" />
+<text  x="14.36" y="2335.5" >&lt;module&gt; (browl/render_worker..</text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (72 samples, 0.05%)</title><rect x="351.9" y="453" width="0.9" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="354.89" y="463.5" ></text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (57 samples, 0.04%)</title><rect x="353.3" y="1365" width="0.7" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="356.26" y="1375.5" ></text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (107 samples, 0.08%)</title><rect x="351.5" y="677" width="1.4" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="354.46" y="687.5" ></text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (40 samples, 0.03%)</title><rect x="352.2" y="37" width="0.5" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="355.21" y="47.5" ></text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (86 samples, 0.06%)</title><rect x="353.2" y="1445" width="1.1" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="356.15" y="1455.5" ></text>
+</g>
+<g >
+<title>ntriples_ontology (browl/owlapi.py) (205 samples, 0.15%)</title><rect x="16.7" y="2245" width="2.8" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="19.74" y="2255.5" ></text>
+</g>
+<g >
+<title>_merged_tree (browl/hierarchy_column.py) (757 samples, 0.56%)</title><rect x="1694.1" y="2229" width="10.0" height="15.0" fill="rgb(216,52,12)" rx="2" ry="2" />
+<text  x="1697.13" y="2239.5" ></text>
+</g>
+<g >
+<title>AsyncClient.send (httpx2/_client.py) (61 samples, 0.05%)</title><rect x="357.7" y="1509" width="0.8" height="15.0" fill="rgb(229,111,26)" rx="2" ry="2" />
+<text  x="360.66" y="1519.5" ></text>
+</g>
+<g >
+<title>_AsyncGeneratorContextManager.__aenter__ (contextlib.py) (80 samples, 0.06%)</title><rect x="371.3" y="2053" width="1.1" height="15.0" fill="rgb(248,200,47)" rx="2" ry="2" />
+<text  x="374.30" y="2063.5" ></text>
+</g>
+<g >
+<title>NoMatchFound.__init__ (starlette/routing.py) (40 samples, 0.03%)</title><rect x="345.6" y="1461" width="0.5" height="15.0" fill="rgb(252,218,52)" rx="2" ry="2" />
+<text  x="348.59" y="1471.5" ></text>
+</g>
+<g >
+<title>Runner.run (asyncio/runners.py) (5,594 samples, 4.16%)</title><rect x="307.8" y="2213" width="74.0" height="15.0" fill="rgb(240,162,38)" rx="2" ry="2" />
+<text  x="310.80" y="2223.5" >Runner.r..</text>
+</g>
+<g >
+<title>root.&lt;locals&gt;.macro (tabs.html) (92 samples, 0.07%)</title><rect x="353.1" y="1493" width="1.3" height="15.0" fill="rgb(214,41,10)" rx="2" ry="2" />
+<text  x="356.14" y="1503.5" ></text>
+</g>
+<g >
+<title>FusekiClient.construct_stream (browl/fuseki.py) (124 samples, 0.09%)</title><rect x="363.2" y="2085" width="1.7" height="15.0" fill="rgb(237,151,36)" rx="2" ry="2" />
+<text  x="366.25" y="2095.5" ></text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (120 samples, 0.09%)</title><rect x="351.3" y="821" width="1.6" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="354.32" y="831.5" ></text>
+</g>
+<g >
+<title>block_content (entity.html) (273 samples, 0.20%)</title><rect x="350.8" y="1557" width="3.6" height="15.0" fill="rgb(220,72,17)" rx="2" ry="2" />
+<text  x="353.79" y="1567.5" ></text>
+</g>
+<g >
+<title>Future.set_result (concurrent/futures/_base.py) (88 samples, 0.07%)</title><rect x="1714.7" y="2277" width="1.2" height="15.0" fill="rgb(213,40,9)" rx="2" ry="2" />
+<text  x="1717.70" y="2287.5" ></text>
+</g>
+<g >
+<title>AsyncClient.send (httpx2/_client.py) (145 samples, 0.11%)</title><rect x="368.2" y="2021" width="2.0" height="15.0" fill="rgb(229,111,26)" rx="2" ry="2" />
+<text  x="371.24" y="2031.5" ></text>
+</g>
+<g >
+<title>DerivedReader._read (browl/derived.py) (1,604 samples, 1.19%)</title><rect x="1693.5" y="2277" width="21.2" height="15.0" fill="rgb(217,58,14)" rx="2" ry="2" />
+<text  x="1696.47" y="2287.5" ></text>
+</g>
+<g >
+<title>root.&lt;locals&gt;.macro (tree_nodes.html) (142 samples, 0.11%)</title><rect x="351.1" y="1109" width="1.9" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="354.11" y="1119.5" ></text>
+</g>
+<g >
+<title>RequestResponseCycle.run_asgi (uvicorn/protocols/http/h11_impl.py) (1,698 samples, 1.26%)</title><rect x="338.6" y="2133" width="22.5" height="15.0" fill="rgb(248,201,48)" rx="2" ry="2" />
+<text  x="341.59" y="2143.5" >R..</text>
+</g>
+<g >
+<title>root (entity_panel.html) (100 samples, 0.07%)</title><rect x="354.5" y="1589" width="1.3" height="15.0" fill="rgb(247,195,46)" rx="2" ry="2" />
+<text  x="357.50" y="1599.5" ></text>
+</g>
+<g >
+<title>FusekiClient.construct (browl/fuseki.py) (367 samples, 0.27%)</title><rect x="376.8" y="2117" width="4.9" height="15.0" fill="rgb(213,39,9)" rx="2" ry="2" />
+<text  x="379.84" y="2127.5" ></text>
+</g>
+<g >
+<title>root.&lt;locals&gt;.macro (tree_nodes.html) (41 samples, 0.03%)</title><rect x="352.2" y="85" width="0.6" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="355.21" y="95.5" ></text>
+</g>
+<g >
+<title>AsyncHTTP11Connection._receive_response_headers (httpcore2/_async/http11.py) (45 samples, 0.03%)</title><rect x="368.6" y="1893" width="0.6" height="15.0" fill="rgb(237,149,35)" rx="2" ry="2" />
+<text  x="371.57" y="1903.5" ></text>
+</g>
+<g >
+<title>AsyncConnectionPool.handle_async_request (httpcore2/_async/connection_pool.py) (82 samples, 0.06%)</title><rect x="363.4" y="1957" width="1.1" height="15.0" fill="rgb(241,165,39)" rx="2" ry="2" />
+<text  x="366.42" y="1967.5" ></text>
+</g>
+<g >
+<title>_assign (browl/usage_axioms.py) (47 samples, 0.03%)</title><rect x="19.5" y="2261" width="0.6" height="15.0" fill="rgb(243,176,42)" rx="2" ry="2" />
+<text  x="22.45" y="2271.5" ></text>
+</g>
+<g >
+<title>_construct (browl/usage_tab.py) (97 samples, 0.07%)</title><rect x="371.1" y="2117" width="1.3" height="15.0" fill="rgb(254,228,54)" rx="2" ry="2" />
+<text  x="374.13" y="2127.5" ></text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (47 samples, 0.03%)</title><rect x="352.1" y="197" width="0.7" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="355.14" y="207.5" ></text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (265 samples, 0.20%)</title><rect x="350.8" y="1509" width="3.6" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="353.85" y="1519.5" ></text>
+</g>
+<g >
+<title>_TemplateResponse.__init__ (starlette/templating.py) (1,047 samples, 0.78%)</title><rect x="342.0" y="1621" width="13.8" height="15.0" fill="rgb(211,29,7)" rx="2" ry="2" />
+<text  x="344.97" y="1631.5" ></text>
+</g>
+<g >
+<title>fetch_usage_fragments (browl/usage_tab.py) (124 samples, 0.09%)</title><rect x="357.3" y="1605" width="1.6" height="15.0" fill="rgb(219,67,16)" rx="2" ry="2" />
+<text  x="360.25" y="1615.5" ></text>
+</g>
+<g >
+<title>Thread._bootstrap_inner (threading.py) (5,599 samples, 4.16%)</title><rect x="1715.9" y="2341" width="74.1" height="15.0" fill="rgb(210,24,5)" rx="2" ry="2" />
+<text  x="1718.89" y="2351.5" >Thread._..</text>
+</g>
+<g >
+<title>_drawn.&lt;locals&gt;.shown (browl/hierarchy_column.py) (40 samples, 0.03%)</title><rect x="1694.6" y="2085" width="0.5" height="15.0" fill="rgb(224,88,21)" rx="2" ry="2" />
+<text  x="1697.58" y="2095.5" ></text>
+</g>
+<g >
+<title>process_rss (browl/render.py) (79 samples, 0.06%)</title><rect x="337.5" y="2101" width="1.0" height="15.0" fill="rgb(249,205,49)" rx="2" ry="2" />
+<text  x="340.48" y="2111.5" ></text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (70 samples, 0.05%)</title><rect x="354.5" y="1477" width="1.0" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="357.54" y="1487.5" ></text>
+</g>
+<g >
+<title>AsyncHTTP11Connection.handle_async_request (httpcore2/_async/http11.py) (72 samples, 0.05%)</title><rect x="363.5" y="1925" width="1.0" height="15.0" fill="rgb(206,5,1)" rx="2" ry="2" />
+<text  x="366.53" y="1935.5" ></text>
+</g>
+<g >
+<title>wrap_app_handling_exceptions.&lt;locals&gt;.wrapped_app.&lt;locals&gt;.sender (starlette/_exception_handler.py) (103 samples, 0.08%)</title><rect x="340.0" y="1701" width="1.3" height="15.0" fill="rgb(222,81,19)" rx="2" ry="2" />
+<text  x="342.98" y="1711.5" ></text>
+</g>
+<g >
+<title>realpath (&lt;frozen posixpath&gt;) (177 samples, 0.13%)</title><rect x="347.7" y="1509" width="2.3" height="15.0" fill="rgb(232,126,30)" rx="2" ry="2" />
+<text  x="350.66" y="1519.5" ></text>
+</g>
+<g >
+<title>entities_with_iri (browl/derived.py) (86 samples, 0.06%)</title><rect x="1713.6" y="2245" width="1.1" height="15.0" fill="rgb(248,200,48)" rx="2" ry="2" />
+<text  x="1716.56" y="2255.5" ></text>
+</g>
+<g >
+<title>wrap_app_handling_exceptions.&lt;locals&gt;.wrapped_app (starlette/_exception_handler.py) (1,578 samples, 1.17%)</title><rect x="339.1" y="1765" width="20.9" height="15.0" fill="rgb(217,56,13)" rx="2" ry="2" />
+<text  x="342.12" y="1775.5" ></text>
+</g>
+<g >
+<title>AsyncHTTP11Connection.handle_async_request (httpcore2/_async/http11.py) (82 samples, 0.06%)</title><rect x="365.8" y="1909" width="1.1" height="15.0" fill="rgb(206,5,1)" rx="2" ry="2" />
+<text  x="368.78" y="1919.5" ></text>
+</g>
+<g >
+<title>_nodes (browl/hierarchy.py) (278 samples, 0.21%)</title><rect x="1700.5" y="2197" width="3.6" height="15.0" fill="rgb(247,193,46)" rx="2" ry="2" />
+<text  x="1703.47" y="2207.5" ></text>
+</g>
+<g >
+<title>root.&lt;locals&gt;.macro (tree_nodes.html) (89 samples, 0.07%)</title><rect x="351.7" y="597" width="1.2" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="354.68" y="607.5" ></text>
+</g>
+<g >
+<title>Response.__call__ (starlette/responses.py) (105 samples, 0.08%)</title><rect x="340.0" y="1717" width="1.3" height="15.0" fill="rgb(215,46,11)" rx="2" ry="2" />
+<text  x="342.95" y="1727.5" ></text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (40 samples, 0.03%)</title><rect x="352.2" y="53" width="0.5" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="355.21" y="63.5" ></text>
+</g>
+<g >
+<title>_AsyncGeneratorContextManager.__aenter__ (contextlib.py) (156 samples, 0.12%)</title><rect x="372.6" y="2085" width="2.1" height="15.0" fill="rgb(248,200,47)" rx="2" ry="2" />
+<text  x="375.65" y="2095.5" ></text>
+</g>
+<g >
+<title>AsyncHTTPTransport.handle_async_request (httpx2/_transports/default.py) (196 samples, 0.15%)</title><rect x="378.1" y="1973" width="2.6" height="15.0" fill="rgb(248,201,48)" rx="2" ry="2" />
+<text  x="381.11" y="1983.5" ></text>
+</g>
+<g >
+<title>axioms_about (browl/axioms.py) (39 samples, 0.03%)</title><rect x="19.6" y="2245" width="0.5" height="15.0" fill="rgb(240,164,39)" rx="2" ry="2" />
+<text  x="22.56" y="2255.5" ></text>
+</g>
+<g >
+<title>AsyncHTTPTransport.handle_async_request (httpx2/_transports/default.py) (91 samples, 0.07%)</title><rect x="363.3" y="1973" width="1.2" height="15.0" fill="rgb(248,201,48)" rx="2" ry="2" />
+<text  x="366.34" y="1983.5" ></text>
+</g>
+<g >
+<title>BaseClient.build_request (httpx2/_client.py) (47 samples, 0.03%)</title><rect x="380.8" y="2037" width="0.7" height="15.0" fill="rgb(233,130,31)" rx="2" ry="2" />
+<text  x="383.84" y="2047.5" ></text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (610 samples, 0.45%)</title><rect x="342.7" y="1557" width="8.1" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="345.68" y="1567.5" ></text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (149 samples, 0.11%)</title><rect x="351.0" y="1205" width="2.0" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="354.05" y="1215.5" ></text>
+</g>
+<g >
+<title>AsyncConnectionPool.handle_async_request (httpcore2/_async/connection_pool.py) (184 samples, 0.14%)</title><rect x="378.1" y="1957" width="2.5" height="15.0" fill="rgb(241,165,39)" rx="2" ry="2" />
+<text  x="381.14" y="1967.5" ></text>
+</g>
+<g >
+<title>get_request_handler.&lt;locals&gt;.app (fastapi/routing.py) (1,410 samples, 1.05%)</title><rect x="341.3" y="1733" width="18.7" height="15.0" fill="rgb(225,95,22)" rx="2" ry="2" />
+<text  x="344.34" y="1743.5" ></text>
+</g>
+<g >
+<title>_AsyncGeneratorContextManager.__aenter__ (contextlib.py) (150 samples, 0.11%)</title><rect x="372.7" y="2053" width="2.0" height="15.0" fill="rgb(248,200,47)" rx="2" ry="2" />
+<text  x="375.69" y="2063.5" ></text>
+</g>
+<g >
+<title>_AsyncGeneratorContextManager.__aenter__ (contextlib.py) (127 samples, 0.09%)</title><rect x="365.6" y="2053" width="1.7" height="15.0" fill="rgb(248,200,47)" rx="2" ry="2" />
+<text  x="368.65" y="2063.5" ></text>
+</g>
+<g >
+<title>static_url (browl/static.py) (598 samples, 0.44%)</title><rect x="342.8" y="1541" width="8.0" height="15.0" fill="rgb(249,202,48)" rx="2" ry="2" />
+<text  x="345.84" y="1551.5" ></text>
+</g>
+<g >
+<title>usage_count.&lt;locals&gt;.&lt;lambda&gt; (browl/lookup.py) (86 samples, 0.06%)</title><rect x="1713.6" y="2261" width="1.1" height="15.0" fill="rgb(217,56,13)" rx="2" ry="2" />
+<text  x="1716.56" y="2271.5" ></text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (168 samples, 0.12%)</title><rect x="350.9" y="1445" width="2.2" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="353.91" y="1455.5" ></text>
+</g>
+<g >
+<title>Context.call (jinja2/runtime.py) (102 samples, 0.08%)</title><rect x="351.5" y="645" width="1.4" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="354.51" y="655.5" ></text>
+</g>
+<g >
+<title>read_entity_links (browl/links.py) (202 samples, 0.15%)</title><rect x="1706.7" y="2229" width="2.6" height="15.0" fill="rgb(222,82,19)" rx="2" ry="2" />
+<text  x="1709.65" y="2239.5" ></text>
+</g>
+<g >
+<title>Thread._bootstrap (threading.py) (5,599 samples, 4.16%)</title><rect x="233.7" y="2357" width="74.1" height="15.0" fill="rgb(212,33,8)" rx="2" ry="2" />
+<text  x="236.69" y="2367.5" >Thread._..</text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (149 samples, 0.11%)</title><rect x="351.0" y="1189" width="2.0" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="354.05" y="1199.5" ></text>
+</g>
+<g >
+<title>annotation_properties_kept (browl/overview.py) (65 samples, 0.05%)</title><rect x="1709.7" y="2245" width="0.9" height="15.0" fill="rgb(242,172,41)" rx="2" ry="2" />
+<text  x="1712.70" y="2255.5" ></text>
+</g>
+<g >
+<title>_AsyncGeneratorContextManager.__aenter__ (contextlib.py) (121 samples, 0.09%)</title><rect x="375.0" y="2053" width="1.6" height="15.0" fill="rgb(248,200,47)" rx="2" ry="2" />
+<text  x="378.04" y="2063.5" ></text>
+</g>
+<g >
+<title>FusekiClient._query (browl/fuseki.py) (127 samples, 0.09%)</title><rect x="365.6" y="2037" width="1.7" height="15.0" fill="rgb(234,133,31)" rx="2" ry="2" />
+<text  x="368.65" y="2047.5" ></text>
+</g>
+<g >
+<title>AsyncClient._send_handling_auth (httpx2/_client.py) (101 samples, 0.08%)</title><rect x="363.3" y="2021" width="1.3" height="15.0" fill="rgb(227,103,24)" rx="2" ry="2" />
+<text  x="366.28" y="2031.5" ></text>
+</g>
+<g >
+<title>_SelectorSocketTransport._read_ready__data_received (asyncio/selector_events.py) (105 samples, 0.08%)</title><rect x="361.1" y="2117" width="1.4" height="15.0" fill="rgb(205,0,0)" rx="2" ry="2" />
+<text  x="364.13" y="2127.5" ></text>
+</g>
+<g >
+<title>FusekiClient.construct (browl/fuseki.py) (176 samples, 0.13%)</title><rect x="372.4" y="2101" width="2.3" height="15.0" fill="rgb(213,39,9)" rx="2" ry="2" />
+<text  x="375.41" y="2111.5" ></text>
+</g>
+<g >
+<title>AsyncClient._send_handling_redirects (httpx2/_client.py) (60 samples, 0.04%)</title><rect x="357.7" y="1477" width="0.8" height="15.0" fill="rgb(247,194,46)" rx="2" ry="2" />
+<text  x="360.68" y="1487.5" ></text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (57 samples, 0.04%)</title><rect x="352.0" y="309" width="0.8" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="355.03" y="319.5" ></text>
+</g>
+<g >
+<title>AsyncClient._send_single_request (httpx2/_client.py) (59 samples, 0.04%)</title><rect x="357.7" y="1461" width="0.8" height="15.0" fill="rgb(221,75,18)" rx="2" ry="2" />
+<text  x="360.69" y="1471.5" ></text>
+</g>
+<g >
+<title>Macro.__call__ (jinja2/runtime.py) (71 samples, 0.05%)</title><rect x="351.9" y="437" width="0.9" height="15.0" fill="rgb(252,217,51)" rx="2" ry="2" />
+<text  x="354.91" y="447.5" ></text>
+</g>
+<g >
+<title>root.&lt;locals&gt;.macro (tree_nodes.html) (146 samples, 0.11%)</title><rect x="351.1" y="1173" width="1.9" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="354.09" y="1183.5" ></text>
+</g>
+<g >
+<title>AsyncClient.send (httpx2/_client.py) (117 samples, 0.09%)</title><rect x="372.7" y="2021" width="1.5" height="15.0" fill="rgb(229,111,26)" rx="2" ry="2" />
+<text  x="375.69" y="2031.5" ></text>
+</g>
+<g >
+<title>Macro._invoke (jinja2/runtime.py) (137 samples, 0.10%)</title><rect x="351.2" y="1061" width="1.8" height="15.0" fill="rgb(242,174,41)" rx="2" ry="2" />
+<text  x="354.15" y="1071.5" ></text>
+</g>
+<g >
+<title>_table_usages (browl/usages.py) (65 samples, 0.05%)</title><rect x="1711.3" y="2245" width="0.9" height="15.0" fill="rgb(216,51,12)" rx="2" ry="2" />
+<text  x="1714.30" y="2255.5" ></text>
+</g>
+</g>
+</svg>
