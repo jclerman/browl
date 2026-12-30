@@ -42,12 +42,14 @@ def invoke(argv: list[str], input: str | None = None) -> Result:
     return CliRunner().invoke(cli.main, argv, prog_name="browl", input=input)
 
 
-CLI_MODULES = frozenset({"browl", "browl.cli", "browl.enums", "browl.routes"})
+CLI_MODULES = frozenset({"browl", "browl.cli", "browl.compose_models", "browl.enums", "browl.routes"})
 """The browl modules the command imports: none of the app's, which need its dependencies (#257)."""
+PYDANTIC = frozenset({"pydantic", "pydantic_core", "annotated_types", "typing_extensions", "typing_inspection"})
+"""Pydantic's package, and those it needs."""
 
 
 def test_importing_the_cli_imports_none_of_the_app() -> None:
-    """The command starts quickly, and imports only click and the standard library: not FastAPI, JPype or numpy.
+    """The command starts quickly, as it imports only click, Pydantic and the standard library: not FastAPI or numpy.
 
     Checked in a fresh process, counting only what importing `browl.cli` loads, not what loads at start-up, such as
     coverage under `make test`.
@@ -56,7 +58,8 @@ def test_importing_the_cli_imports_none_of_the_app() -> None:
     imported = json.loads(subprocess.run([sys.executable, "-c", code], check=True, capture_output=True).stdout)
     assert {name for name in imported if name.split(".")[0] == "browl"} == CLI_MODULES
     others = {name.split(".")[0] for name in imported} - {*sys.stdlib_module_names, "browl"}
-    assert others == {"click"}
+    others = {name for name in others if not name.startswith("_sysconfigdata_")}  # the standard library's, per platform
+    assert others == {"click", *PYDANTIC}
 
 
 def test_the_entry_point_is_installed() -> None:

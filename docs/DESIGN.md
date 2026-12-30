@@ -4013,8 +4013,9 @@ compose stop`, as removing the mount point breaks a running app's mount), remove
 browl_data:/old browl-app rm -rf /old/uploads` (for the Compose project `browl`).
 
 The `browl` command (`browl/cli.py`, #241; `[project.scripts]`) runs the packaged file, so a pip or pipx install of
-browl needs nothing but Docker. It imports none of the app, only click, the standard library, `browl.enums` and
-`browl.routes` (the paths it uses, from which the app's routes take theirs), so it needs none of the app's dependencies
+browl needs nothing but Docker. It imports none of the app, only click, Pydantic, the standard library, `browl.enums`,
+`browl.compose_models` (what it reads of Compose's and Docker's JSON, checked by Pydantic) and `browl.routes` (the paths
+it uses, from which the app's routes take theirs), so it needs none of the app's other dependencies
 (#257). Before
 starting anything it checks for Docker, a recent enough Compose and a running daemon, and that the images are a
 release's, so they're published. A deployment is the current directory, with its `.env` (or `--env-file`'s, which the

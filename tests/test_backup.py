@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 
 from browl import cli
+from browl.compose_models import Readiness, ServiceState
 from tests.conftest import ROOT, skip_or_fail
 from tests.helpers import serial, until_sync
 from tests.test_cli import invoke
@@ -716,14 +717,38 @@ def test_a_signal_ends_the_wait(
     deployment: Deployment, monkeypatch: pytest.MonkeyPatch, signum: signal.Signals, status: int, why: str
 ) -> None:
     """The backup is kept, and the message says so."""
-    monkeypatch.setattr(cli, "unhealthy_services", lambda *args: ({"app": "is running (starting)"}, False))
-    with monkeypatch.context() as patch:  # not for the fixture's cleanup, which sleeps too
-        patch.setattr(cli.time, "sleep", lambda seconds: signal.raise_signal(signum))
-        result = invoke(["backup", "--output-dir", str(deployment.backups)])
+    waiting = ServiceState("app", Readiness.WAITING, "is running (starting)")
+    monkeypatch.setattr(cli, "service_states", lambda *args: [waiting])
+    monkeypatch.setattr(cli, "WAIT_TIMEOUT_S", 5)
+    # Python's own handler, as a shell has a background job, such as a test run, ignore Ctrl-C.
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        with monkeypatch.context() as patch:  # not for the fixture's cleanup, which sleeps too
+            patch.setattr(cli.time, "sleep", lambda seconds: signal.raise_signal(signum))
+            result = invoke(["backup", "--output-dir", str(deployment.backups)])
+    finally:
+        signal.signal(signal.SIGINT, before)
     assert result.exit_code == status, result.output
     assert result.stderr == f"Error: the backup is complete, but the site isn't healthy: {why}\n"
     assert len(list(deployment.backups.iterdir())) == 1
     assert deployment.running() == {"app", "fuseki"}
+
+
+def test_a_config_browl_cant_read_stops_nothing(deployment: Deployment, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An error that says where, but shows none of the config, which holds the deployment's secrets."""
+    folder = deployment.backup()
+    composed = record_compose(monkeypatch)
+    printed = '{"name": "browl", "services": {"app": {"depends_on": {"fuseki": {"condition": "hunter2"}}}}}'
+    monkeypatch.setattr(cli, "compose_output", lambda stack, *args: printed)
+    for argv in (["backup", "--output-dir", str(deployment.backups / "refused")], ["restore", "--yes", str(folder)]):
+        result = invoke(argv)
+        assert result.exit_code == 1, result.output
+        assert result.stderr.startswith(
+            "Error: browl can't read what `docker compose config` printed: services.app.depends_on.fuseki.condition: "
+        )
+        assert "hunter2" not in result.output
+    assert not {"stop", "start"} & set(composed)
+    assert not (deployment.backups / "refused").exists()
 
 
 def test_a_failed_backup_whose_services_dont_start_says_both(

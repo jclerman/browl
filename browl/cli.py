@@ -2,8 +2,8 @@
 
 browl needs Java, ROBOT, Jena, Fuseki and the sandbox, so the command runs the compose file packaged with browl
 (`browl/deploy/docker-compose.yml`) rather than browl itself: a deployment in the current directory, or a demo of its
-own. It imports only click, the standard library and browl's modules that use only those (`browl.routes`,
-`browl.enums`), so it starts quickly and needs none of the app's dependencies (`tests/test_cli.py`).
+own. It imports only click, Pydantic, the standard library and browl's modules that use only those
+(`browl.compose_models`, `browl.enums`, `browl.routes`), so it starts quickly (`tests/test_cli.py`).
 """
 
 import csv
@@ -30,8 +30,16 @@ from pathlib import Path
 from typing import IO, Any
 
 import click
+from pydantic import ValidationError
 
 import browl
+from browl.compose_models import (
+    SERVICE_LABEL,
+    ComposeConfig,
+    Container,
+    ServiceState,
+    service_state,
+)
 from browl.enums import Reasoner
 from browl.routes import route_path
 
@@ -513,30 +521,43 @@ def compose_output(stack: ComposeStack, *args: str) -> str:
     return result.stdout
 
 
-def compose_config(stack: ComposeStack) -> dict[str, Any]:
+def unreadable(command: str, error: ValidationError) -> CliError:
+    """Return the error to report when what `command` printed isn't what browl expects, by Pydantic's `error`.
+
+    It says where, but doesn't quote what's there, as a deployment's config holds its secrets.
+    """
+    first = error.errors(include_url=False, include_context=False, include_input=False)[0]
+    where = ".".join(map(str, first["loc"]))
+    return CliError(f"browl can't read what `{command}` printed: {where + ': ' if where else ''}{first['msg']}")
+
+
+def compose_config(stack: ComposeStack) -> ComposeConfig:
     """Return the config Compose resolves for `stack`.
 
     Raises:
-        CliError: Compose failed.
+        CliError: Compose failed, or its config isn't what browl expects.
     """
-    config: dict[str, Any] = json.loads(compose_output(stack, "config", "--format", "json"))
-    return config
+    printed = compose_output(stack, "config", "--format", "json")
+    try:
+        return ComposeConfig.model_validate_json(printed)
+    except ValidationError as error:
+        raise unreadable("docker compose config", error) from None
 
 
-def backed_up_volumes(config: Mapping[str, Any]) -> dict[str, str]:
+def backed_up_volumes(config: ComposeConfig) -> dict[str, str]:
     """Return Docker's name for each of `BACKUP_VOLUMES`, by a deployment's `config`.
 
     Raises:
         CliError: The deployment uses no such volume, or it doesn't exist, so there's no such deployment here. Docker
             would create it, empty.
     """
-    project = config["name"]
-    if unused := [volume for volume in BACKUP_VOLUMES if volume not in config.get("volumes", {})]:
+    project = config.name
+    if unused := [volume for volume in BACKUP_VOLUMES if volume not in config.volumes]:
         raise CliError(
             f"the deployment {project} doesn't use the volume {' or '.join(unused)}, as when {OVERRIDE_FILE} puts a "
             "host directory in its place: browl backs up and restores only Docker volumes"
         )
-    volumes = {volume: config["volumes"][volume]["name"] for volume in BACKUP_VOLUMES}
+    volumes = {volume: config.volumes[volume].name for volume in BACKUP_VOLUMES}
     missing = [name for name in volumes.values() if _run(["docker", "volume", "inspect", name]).returncode]
     if missing:
         raise CliError(
@@ -547,22 +568,22 @@ def backed_up_volumes(config: Mapping[str, Any]) -> dict[str, str]:
     return volumes
 
 
-def created_services(config: Mapping[str, Any]) -> list[str]:
+def created_services(config: ComposeConfig) -> list[str]:
     """Return the services of a deployment's `config` that have a container, running or not.
 
     Raises:
         CliError: Docker couldn't list them.
     """
-    labels = (f"com.docker.compose.project={config['name']}", "com.docker.compose.oneoff=False")
+    labels = (f"com.docker.compose.project={config.name}", "com.docker.compose.oneoff=False")
     filters = [arg for label in labels for arg in ("--filter", f"label={label}")]
-    result = _run(["docker", "ps", "--all", *filters, "--format", '{{.Label "com.docker.compose.service"}}'])
+    result = _run(["docker", "ps", "--all", *filters, "--format", f'{{{{.Label "{SERVICE_LABEL}"}}}}'])
     if result.returncode:
         raise CliError(f"couldn't list the deployment's containers: {result.stderr.strip()}")
     created = result.stdout.split()
-    return [service for service in config["services"] if service in created]
+    return [service for service in config.services if service in created]
 
 
-def check_startable(config: Mapping[str, Any], services: Sequence[str], created: Sequence[str]) -> None:
+def check_startable(config: ComposeConfig, services: Sequence[str], created: Sequence[str]) -> None:
     """Check that all that Compose needs to start `services` again are `created`, before they're stopped.
 
     `jobs-init`, which has always exited, goes with `docker container prune`, and `start` creates no containers.
@@ -572,8 +593,8 @@ def check_startable(config: Mapping[str, Any], services: Sequence[str], created:
     """
     needed, found = list(services), set(services)
     for service in needed:  # grows meanwhile
-        dependencies = config["services"].get(service, {}).get("depends_on", {})
-        new = {name for name, how in dependencies.items() if how.get("required", True)} - found
+        dependencies = config.services[service].depends_on if service in config.services else {}
+        new = {name for name, dependency in dependencies.items() if dependency.required} - found
         needed += sorted(new)
         found |= new
     if missing := [service for service in needed if service not in created and service not in services]:
@@ -734,54 +755,28 @@ def start_again(stack: ComposeStack, services: Sequence[str]) -> list[str]:
     return [f"the services didn't start again: {HOW_TO_START}"]
 
 
-def unhealthy_services(
-    stack: ComposeStack, config: Mapping[str, Any], services: Sequence[str]
-) -> tuple[dict[str, str], bool]:
-    """Return those of `services` that aren't healthy yet, each with its state, and whether one of them has failed.
-
-    As for `up --wait`, a service without a health check need only run, and one that others need to have completed, such
-    as `jobs-init`, must exit with status 0. One that has exited otherwise, or that Docker calls unhealthy, has failed.
+def service_states(stack: ComposeStack, config: ComposeConfig, services: Sequence[str]) -> list[ServiceState]:
+    """Return how each of `services` is doing.
 
     Raises:
-        CliError: Compose failed.
+        CliError: Compose or Docker failed, or printed what browl doesn't expect.
     """
-    one_shot = {
-        name
-        for service in config["services"].values()
-        for name, how in service.get("depends_on", {}).items()
-        if how["condition"] == "service_completed_successfully"
-    }
     # Not the states `docker compose ps` prints: it may show one that keeps exiting as running, with no health.
     containers = {}
     if ids := compose_output(stack, "ps", "--all", "--quiet").split():
-        result = _run(["docker", "inspect", "--type", "container", *ids])
+        result = _run(["docker", "inspect", "--type", "container", "--format", "{{json .}}", *ids])
         if result.returncode:
             raise CliError(f"couldn't read the containers' states: {result.stderr.strip()}")
-        containers = {
-            container["Config"]["Labels"]["com.docker.compose.service"]: container
-            for container in json.loads(result.stdout)
-        }
-    waiting = {}
-    failed = False
-    for service in services:
-        if (container := containers.get(service)) is None:
-            waiting[service] = "has no container"
-            continue
-        state = container["State"]
-        status = state["Status"]
-        checked = (container["Config"].get("Healthcheck") or {}).get("Test", ["NONE"]) != ["NONE"]
-        health = (state.get("Health") or {}).get("Status") if checked else None
-        if status in ("exited", "dead"):
-            if service not in one_shot or state["ExitCode"]:
-                waiting[service] = f"exited with status {state['ExitCode']}"
-                failed = True
-        elif service in one_shot or status != "running" or (checked and health != "healthy"):
-            waiting[service] = f"is {status}" + (f" ({health})" if health else "")
-            failed = failed or health == "unhealthy"
-    return waiting, failed
+        try:
+            read = [Container.model_validate_json(line) for line in result.stdout.splitlines()]
+        except ValidationError as error:
+            raise unreadable("docker inspect", error) from None
+        containers = {container.config.labels.service: container for container in read}
+    one_shot = config.one_shot()
+    return [service_state(service, containers.get(service), service in one_shot) for service in services]
 
 
-def wait_until_healthy(stack: ComposeStack, config: Mapping[str, Any], services: Sequence[str], done: str) -> None:
+def wait_until_healthy(stack: ComposeStack, config: ComposeConfig, services: Sequence[str], done: str) -> None:
     """Wait until `services`, just started, are healthy, for at most `WAIT_TIMEOUT_S`.
 
     Compose's `start` has `--wait` only from 5.0.0, later than `MIN_COMPOSE`, and `up --wait` may recreate containers.
@@ -799,12 +794,14 @@ def wait_until_healthy(stack: ComposeStack, config: Mapping[str, Any], services:
     deadline = time.monotonic() + WAIT_TIMEOUT_S
     try:
         while True:
-            waiting, failed = unhealthy_services(stack, config, services)
-            if not waiting:
+            states = service_states(stack, config, services)
+            pending = [state for state in states if not state.ready]
+            if not pending:
                 return
-            if failed or time.monotonic() >= deadline:
-                states = ", ".join(f"{service} {state}" for service, state in sorted(waiting.items()))
-                raise CliError(f"{states}. See `browl status` and `browl logs {' '.join(sorted(waiting))}`")
+            if any(state.failed for state in pending) or time.monotonic() >= deadline:
+                described = ", ".join(f"{state.service} {state.description}" for state in pending)
+                names = " ".join(state.service for state in pending)
+                raise CliError(f"{described}. See `browl status` and `browl logs {names}`")
             with TERMINATION.raised():
                 time.sleep(POLL_S)
     except (CliError, KeyboardInterrupt) as error:
@@ -948,7 +945,7 @@ def backup(env_file: Path | None, output_dir: Path) -> None:
     pull_archiver()
     running = running_services(stack)
     check_startable(config, running, created_services(config))
-    folder = output_dir.expanduser().resolve() / f"{config['name']}-{datetime.now():%Y-%m-%d-%H%M%S}"
+    folder = output_dir.expanduser().resolve() / f"{config.name}-{datetime.now():%Y-%m-%d-%H%M%S}"
     partial = folder.with_name(folder.name + PARTIAL_SUFFIX)
     if folder.exists():
         raise CliError(f"there's a backup in {folder} already: try again")
@@ -1003,7 +1000,7 @@ def restore(env_file: Path | None, yes: bool, folder: Path) -> None:
     volumes = {volume: names[volume] for volume in check_archives(folder)}
     click.echo(
         f"This replaces everything on the volumes {' and '.join(volumes.values())} of the deployment "
-        f"{config['name']} with the backup in {folder}."
+        f"{config.name} with the backup in {folder}."
     )
     if JOBS_VOLUME not in volumes:
         click.echo(
