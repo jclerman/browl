@@ -139,6 +139,10 @@ class MentionFinder:
         self.reader = reader
         self._index = PerGeneration(lambda connection: MentionIndex.read(connection, settings))
 
+    def index(self, generation: int, connection: sqlite3.Connection) -> MentionIndex:
+        """Return what every lookup of a generation reads alike, for a caller with a connection to its database."""
+        return self._index.get(generation, connection)
+
     async def find(
         self,
         generation: int,
@@ -159,7 +163,7 @@ class MentionFinder:
             lambda connection: find_mentions(
                 connection,
                 text,
-                self._index.get(generation, connection),
+                self.index(generation, connection),
                 properties,
                 language,
                 types,

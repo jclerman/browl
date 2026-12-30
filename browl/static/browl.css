@@ -2113,6 +2113,72 @@ a.pager-arrow:focus-visible,
   font-size: var(--text-xs);
 }
 
+/* A mention in prose that can mean several entities (`annotations.html`): a button that looks like a link, but for its
+   dotted underline. */
+.mention {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-align: start;
+  text-indent: 0; /* not the value's hanging indent, as a button is a box of its own */
+  text-decoration: underline dotted 1px;
+  text-underline-offset: 0.2em;
+  white-space: inherit;
+  overflow-wrap: anywhere;
+  user-select: text; /* copied with the text around it */
+  cursor: pointer;
+}
+
+.mention:hover,
+.mention:focus-visible {
+  text-decoration-thickness: 2px;
+}
+
+/* The entities it can mean: under the mention, or above it if there's no room; in the window's middle in browsers
+   without anchor positioning, as they place a popover by default. */
+.mention-choices {
+  max-width: min(32rem, calc(100vw - 2 * var(--sp-4)));
+  max-height: min(24rem, 80vh);
+  padding: var(--sp-2) var(--sp-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 4px 8px rgb(0 0 0 / 15%);
+  overflow-wrap: anywhere;
+}
+
+@supports (position-area: block-end span-inline-end) {
+  .mention-choices {
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    margin: var(--sp-1) 0;
+  }
+}
+
+.mention-choices > p {
+  margin: 0 0 var(--sp-1);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.mention-choices > ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mention-choices li + li {
+  margin-top: var(--sp-1);
+}
+
+.mention-choices small {
+  color: var(--muted);
+}
+
 /* An entity's axioms (U-3): keywords and constructors apart from the names (DESIGN.md §2.8, Keyword styles); the
    page's entity highlighted, and bold, so it isn't marked by color alone. */
 

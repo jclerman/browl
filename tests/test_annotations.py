@@ -32,6 +32,7 @@ from browl.fuseki import UNION_GRAPHS, FusekiClient, SparqlError
 from browl.links import EntityLink, no_link
 from browl.owl import prefixed_name
 from browl.pages import MAX_IRI_CHARS, MAX_LANGUAGE_CHARS, MAX_LITERAL_CHARS, VALUE_FOLD, templates
+from browl.prose import LinkedProse
 from browl.rdf import IRI, OWL, RDF, RDFS, XSD, XSD_ANY_URI
 from tests.helpers import (
     TestClient,
@@ -585,9 +586,9 @@ def test_distinct_values() -> None:
     assert browl.overview.distinct_values(values, links)[1:] == [entity]
     panel = browl.overview.AnnotationsPanel(groups=[AnnotationGroup(property=IRI(f"{NS}p"), values=tuple(values))])
     template = templates.env.from_string(
-        '{% from "annotations.html" import annotation_list %}{{ annotation_list(panel, links) }}'
+        '{% from "annotations.html" import annotation_list %}{{ annotation_list(panel, links, prose) }}'
     )
-    html = template.render(panel=panel, links=links)
+    html = template.render(panel=panel, links=links, prose=LinkedProse())
     assert html.count('<a href="https://example.org/b"') == 1 and html.count('<a href="/b">') == 1
     assert "first" in html and "second" in html
 
@@ -626,10 +627,10 @@ def test_invisible_encoded_after_cut() -> None:
 def group_html(values: Iterable[AnnotationValue]) -> str:
     """Return the HTML of an annotations panel with one property, of these values."""
     template = templates.env.from_string(
-        '{% from "annotations.html" import annotation_list %}{{ annotation_list(panel, {}) }}'
+        '{% from "annotations.html" import annotation_list %}{{ annotation_list(panel, {}, prose) }}'
     )
     group = AnnotationGroup(property=IRI(f"{NS}note"), values=tuple(values))
-    return template.render(panel=browl.overview.AnnotationsPanel(groups=[group]))
+    return template.render(panel=browl.overview.AnnotationsPanel(groups=[group]), prose=LinkedProse())
 
 
 def panel_html(values: int) -> str:

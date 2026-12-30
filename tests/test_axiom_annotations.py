@@ -33,6 +33,7 @@ from browl.fuseki import CONSTRUCT_MAX_BYTES, FusekiClient, NamedQuery
 from browl.links import EntityLink
 from browl.nesting import annotation_sources
 from browl.pages import templates
+from browl.prose import LinkedProse
 from browl.rdf import IRI, OWL, RDF, RDFS, XSD, BlankNode, Literal, Term, parse_tsv_row
 from tests.helpers import (
     TestClient,
@@ -706,7 +707,7 @@ def render(source: str, **context: object) -> str:
 
 def test_left_out_notes() -> None:
     """Check each panel's note when its axiom annotations are left out, too many or failed."""
-    panel = '{% from "annotations.html" import annotation_list %}{{ annotation_list(panel, {}) }}'
+    panel = '{% from "annotations.html" import annotation_list %}{{ annotation_list(panel, {}, prose) }}'
     group = browl.annotations.AnnotationGroup(property=NOTE, values=(IRIValue(iri=BLADDER),))
     a, b = (owl.Entity(kind=EntityKind.CLASS, iri=IRI(f"{NS}{name}")) for name in "AB")
     lines = frames.frame_groups([owl.SubClassOf(sub=a, super=b)], a.iri, [], str)
@@ -714,7 +715,11 @@ def test_left_out_notes() -> None:
         (AnnotationsLeftOut.TOO_MANY, "are too many to show here"),
         (AnnotationsLeftOut.FAILED, "can't be shown just now"),
     ]:
-        shown = render(panel, panel=browl.overview.AnnotationsPanel(groups=[group], annotations_left_out=left_out))
+        shown = render(
+            panel,
+            panel=browl.overview.AnnotationsPanel(groups=[group], annotations_left_out=left_out),
+            prose=LinkedProse(),
+        )
         assert f"These annotations' own annotations {text}." in shown
         axioms_panel = browl.overview.AxiomsPanel(groups=lines, annotations_left_out=left_out)
         shown = render('{% from "axioms.html" import axiom_frame %}{{ axiom_frame(p, {}, "x") }}', p=axioms_panel)

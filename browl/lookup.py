@@ -66,6 +66,7 @@ from browl.pages import (
 )
 from browl.precache.core import logged_iri
 from browl.property_usages import read_property_usages, table_state
+from browl.prose import read_prose
 from browl.rdf import IRI, RDFSyntaxError
 from browl.rdf_formats import Alternate, link_header, negotiate
 from browl.tabs import (
@@ -417,7 +418,8 @@ async def _render_page(
         name = cut_name(meta.title or meta.ontology_iri or "")
         home = await read_home(request, state, meta)
         trees = [(tree_href(request, tree), tree) for tree in TREES]
-        home_context = {"home": home, "name": name, "trees": trees, "reasoners": REASONER_LABELS}
+        prose = await read_prose(request, state, home.annotations, home.page_links, meta.ontology_iri)
+        home_context = {"home": home, "prose": prose, "name": name, "trees": trees, "reasoners": REASONER_LABELS}
         return templates.TemplateResponse(request, "home.html", home_context | common)
     links = tab_links(tabs, tab, href(request, at.page), at.fragment, href(request, at.panel or at.page))
     entity = entities[0]
@@ -443,7 +445,9 @@ async def _render_page(
         count = None
         if tab.slug == OVERVIEW:
             is_individual = individual is not None
-            context["overview"] = await read_overview(request, state, entity.iri, individual=is_individual)
+            overview = await read_overview(request, state, entity.iri, individual=is_individual)
+            context["overview"] = overview
+            context["prose"] = await read_prose(request, state, overview.annotations, overview.page_links, entity.iri)
         elif tab.slug == USAGE:
             try:
                 usage = await read_usage_tab(request, state, entity.iri, page or 1)

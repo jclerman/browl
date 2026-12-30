@@ -8,6 +8,7 @@ from pydantic import AliasGenerator, Field, HttpUrl, SecretStr, ValidationInfo, 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from browl.emails import canonical_email, parse_email
+from browl.enums import EntityType
 from browl.language_tags import is_language_tag, is_registered
 from browl.rdf import IRI, IRI_SCHEME, CurieOrIRI, PrefixName
 from browl.routes import DEFAULT_RESERVED_PREFIX
@@ -82,6 +83,11 @@ class Settings(BaseSettings):
         low_confidence_name_properties: Annotation properties, sub-properties included, whose values often name
             something else than their entity, so by default a text's mentions aren't found by them (`browl.mentions`);
             CURIEs or IRIs.
+        link_names: Whether pages link the entities that prose mentions by name (`browl.prose`), not only those it
+            mentions by IRI, CURIE or ID.
+        link_stop_words: Whether those links include names made only of stop words (`browl.mentions.MatchedName`).
+        link_entity_types: The types of entity that prose links to.
+        link_deprecated: Whether prose links to a deprecated entity, if a mention names no current one.
         language_ranking: Language tags, best first, lowercased; `UNTAGGED` is appended when not listed (O-5).
         extra_prefixes: CURIE prefix → namespace, overriding the ontology's own and the built-in ones (O-11).
         page_cache_size: Rendered pages kept in memory; 0 turns the cache off (O-10).
@@ -137,6 +143,10 @@ class Settings(BaseSettings):
         "oboInOwl:hasNarrowSynonym",
         "oboInOwl:hasRelatedSynonym",
     ]
+    link_names: bool = True
+    link_stop_words: bool = True
+    link_entity_types: list[EntityType] = list(EntityType)
+    link_deprecated: bool = False
     language_ranking: list[str] = ["en"]
     extra_prefixes: dict[PrefixName, IRI] = {}
     page_cache_size: int = Field(default=2000, ge=0)
@@ -260,6 +270,7 @@ class Settings(BaseSettings):
         "name_properties",
         "id_properties",
         "low_confidence_name_properties",
+        "link_entity_types",
         "materialize_properties",
         "language_ranking",
         "seed_admins",

@@ -12,9 +12,9 @@
 {%- endmacro %}
 
 {# An entity a page mentions (`browl.links.EntityLink`): a link to its page, labeled with its name (`link_name`), or
-   text if it has none. #}
-{% macro entity_link(link) -%}
-{% if link.href is not none %}<a href="{{ link.href }}">{{ link_name(link) }}</a>
+   text if it has none. With `autofocus`, it takes the focus when the popover it's in opens. #}
+{% macro entity_link(link, autofocus=false) -%}
+{% if link.href is not none %}<a href="{{ link.href }}"{% if autofocus %} autofocus{% endif %}>{{ link_name(link) }}</a>
 {%- else %}{{ link_name(link) }}{% endif %}
 {%- endmacro %}
 
