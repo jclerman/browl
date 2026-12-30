@@ -11,9 +11,10 @@ from typing import Any
 
 import pytest
 
+import browl.mentions
 from browl.derived import PROPERTY_TYPES, DerivedReader, NotCurrentError
 from browl.enums import EntityType, MentionMatchedBy, NameConfidence
-from browl.mentions import MAX_NAMES, Mention, MentionFinder, MentionIndex
+from browl.mentions import MAX_NAMES, Mention, MentionFinder, MentionIndex, MentionLookup
 from browl.mentions import find_mentions as find_with_index
 from browl.precache.keys import build_keys
 from browl.precache.mentions import MAX_NAME_TOKENS, MAX_VALUE_CHARS
@@ -30,6 +31,7 @@ LABEL = f"{RDFS}label"
 EXACT = f"{OBO_IN_OWL}hasExactSynonym"
 RELATED = f"{OBO_IN_OWL}hasRelatedSynonym"
 ALTERNATIVE = f"{OBO_IN_OWL}hasAlternativeId"
+OWN = f"{OBO_IN_OWL}id"
 ACRONYM = f"{EX}acronym"  # under the related synonyms
 DEFAULT = "http://example.net/"
 PREFIXES = {"ex": EX, "HP": f"{OBO}HP_", "": f"{DEFAULT}default#"}
@@ -73,19 +75,22 @@ async def build_async(
     values: Sequence[Value],
     generation: int = 1,
     sub_properties: Sequence[tuple[str, str]] = ((ACRONYM, RELATED),),
+    deprecated: Collection[str] = (),
 ) -> None:
     """Build a derived database of the values, on classes but for `RELATIONS`; the seizure is also an individual."""
     entities = [(iri, RELATION if iri in RELATIONS else CLASS) for iri in dict.fromkeys(iri for iri, *_ in values)]
     entities += [(iri, INDIVIDUAL) for iri, _ in entities if iri.endswith("HP_0001250")]
     context = job(settings, generation)
     context.prefixes = PREFIXES
-    stage = derived_stage(entities, annotation_values=values, sub_properties=sub_properties, curies=True)
+    stage = derived_stage(
+        entities, annotation_values=values, sub_properties=sub_properties, curies=True, deprecated=deprecated
+    )
     await stage(context)
 
 
-def build(settings: Settings, values: Sequence[Value]) -> None:
+def build(settings: Settings, values: Sequence[Value], deprecated: Collection[str] = ()) -> None:
     """Build generation 1's derived database of the values (`build_async`)."""
-    asyncio.run(build_async(settings, values))
+    asyncio.run(build_async(settings, values, deprecated=deprecated))
 
 
 @pytest.fixture
@@ -104,13 +109,11 @@ def find_mentions(
     language: str | None = None,
     settings: Mapping[str, object] = {},
     types: Collection[EntityType] = tuple(EntityType),
-    include_low_confidence: bool = False,
+    **options: bool,
 ) -> list[Mention]:
     """Return the mentions in a text, reading the index with `make_settings(settings)`."""
     index = MentionIndex.read(connection, make_settings(settings))
-    return find_with_index(
-        connection, text, index, properties, language, types, include_low_confidence=include_low_confidence
-    )
+    return find_with_index(connection, text, index, properties, language, types, **options)
 
 
 def found(text: str, mentions: Sequence[Mention]) -> list[tuple[str, list[str]]]:
@@ -287,6 +290,67 @@ def test_stop_words(data_dir: Path, text: str, expected: list[tuple[str, bool]])
         mentions = find_mentions(connection, text)
     assert [(text[m.start : m.end], name.stop_word) for m in mentions for name in m.names] == expected
     assert {name.confidence for m in mentions for name in m.names} <= {NameConfidence.EXACT}
+
+
+def test_stop_words_left_out(data_dir: Path) -> None:
+    """Check that names tagged as stop words can be left out, so that they hide no others; IDs count anyway."""
+    settings = make_settings()
+    names = {"A": "with the", "B": "the heart", "C": "heart", "D": "US", "E": "of"}
+    build(settings, [*((f"{EX}{id_}", LABEL, name, None) for id_, name in names.items()), (f"{EX}F", OWN, "of", None)])
+    text = "with the heart of US"
+    with closing(connect(settings, 1)) as connection:
+        assert found(text, find_mentions(connection, text)) == [
+            ("with the", ["A"]),
+            ("heart", ["C"]),
+            ("of", ["F"]),
+            ("US", ["D"]),
+        ]
+        assert found(text, find_mentions(connection, text, stop_words=False)) == [
+            ("the heart", ["B"]),
+            ("of", ["F"]),
+            ("US", ["D"]),
+        ]
+
+
+def test_current_first(data_dir: Path) -> None:
+    """Check that deprecated entities are given only if there's no current one, however many they are, and if wanted.
+
+    If not, they still hide what's within their names. A text that's exactly the IRI or CURIE of a deprecated one
+    doesn't mention a current one that shares the ID.
+    """
+    settings = make_settings()
+    old = [f"{EX}old{n}" for n in range(MAX_NAMES + 1)]
+    upper, lower = f"{EX}Disease", f"{EX}disease"
+    values: list[Value] = [
+        *((iri, property_, value, None) for iri in old for property_, value in ((LABEL, "lung"), (OWN, "ID:1"))),
+        (f"{EX}Lung", RELATED, "lung", None),
+        (f"{EX}Lung", OWN, "ID:1", None),
+        (old[0], LABEL, "old lung", None),
+        (old[0], LABEL, "CT", None),
+        (f"{EX}Lung", LABEL, "Ct", None),
+        (old[1], OWN, "old ID:1", None),
+        (upper, LABEL, "x", None),
+        (lower, LABEL, "x", None),
+    ]
+    build(settings, values, deprecated=[*old, upper])
+    text = f"lung ID:1; old lung, old ID:1; CT Ct; ex:disease ex:DISEASE; ex:Disease {upper}"
+    current = [("lung", ["Lung"]), ("ID:1", ["Lung"])]
+    ids = [("ex:disease", ["disease"]), ("ex:DISEASE", ["disease"])]
+    with closing(connect(settings, 1)) as connection:
+        assert found(text, find_mentions(connection, text, include_low_confidence=True)) == [
+            *current,
+            ("old lung", ["old0"]),
+            ("old ID:1", ["old1"]),
+            ("CT", ["old0"]),
+            ("Ct", ["Lung"]),
+            *ids,
+            ("ex:Disease", ["Disease"]),
+            (upper, ["Disease"]),
+        ]
+        only_current = find_mentions(connection, text, include_low_confidence=True, deprecated=False)
+        assert found(text, only_current) == [*current, ("Ct", ["Lung"]), *ids]
+        (many,) = find_mentions(connection, "lung")  # not by the related synonym
+        assert (len(many.entities), many.more) == (MAX_NAMES, True)
 
 
 def test_languages(built: sqlite3.Connection) -> None:
@@ -643,6 +707,127 @@ def test_limit_after_filters(data_dir: Path) -> None:
         assert both.more
 
 
+def queries(connection: sqlite3.Connection, text: str, index: MentionIndex, language: str | None = None) -> int:
+    """Return how many queries it takes to find the mentions in a text."""
+    run: list[str] = []
+    connection.set_trace_callback(run.append)
+    try:
+        find_with_index(connection, text, index, language=language)
+    finally:
+        connection.set_trace_callback(None)
+    return len(run)
+
+
+def test_terms_cached(built: sqlite3.Connection) -> None:
+    """Check that what a term names is read once, also if that's nothing, and again for another index."""
+    index = MentionIndex.read(built, make_settings())
+    for text, language in (("a heart", None), ("HP:0001250", None), ("Ct", None), ("main", "en"), ("1234", None)):
+        assert queries(built, text, index, language) > 0
+        assert queries(built, f"{text}, {text}", index, language) == 0
+    assert queries(built, "a heart", MentionIndex.read(built, make_settings())) > 0
+
+
+def test_cached_apart(data_dir: Path) -> None:
+    """Check that what's cached for one case, language or option isn't taken for another's."""
+    settings = make_settings()
+    values: list[Value] = [
+        (f"{EX}Acid", LABEL, "pH", None),
+        (f"{EX}Page", EXACT, "PH", None),
+        (f"{EX}Hand", LABEL, "main", "fr"),
+        (f"{EX}Palm", EXACT, "main", "fr"),
+        (f"{EX}Chief", EXACT, "main", "en"),
+        (f"{EX}Loose", RELATED, "main", None),
+        (f"{EX}relation1", LABEL, "main", None),
+        (f"{EX}With", LABEL, "with", None),
+        (f"{EX}Old", LABEL, "old", None),
+        (f"{EX}Disease", LABEL, "x", None),
+        (f"{EX}disease", LABEL, "x", None),
+    ]
+    build(settings, values, deprecated=[f"{EX}Old"])
+    calls: list[tuple[str, dict[str, Any]]] = [
+        *((text, {}) for text in ("pH", "PH", "ph", "ex:Disease", "ex:disease", "ex:DISEASE")),
+        *(("main", options) for options in ({}, {"language": "fr"}, {"language": "en"}, {"language": "de"})),
+        *(("main", {"properties": properties}) for properties in ([LABEL], [EXACT], [RELATED], [])),
+        ("main", {"types": [CLASS]}),
+        ("main", {"include_low_confidence": True}),
+        *(("with", {"stop_words": wanted}) for wanted in (True, False)),
+        *(("old", {"deprecated": wanted}) for wanted in (True, False)),
+    ]
+    with closing(connect(settings, 1)) as connection:
+        index = MentionIndex.read(connection, settings)
+        apart = [
+            find_with_index(connection, text, MentionIndex.read(connection, settings), **options)
+            for text, options in calls
+        ]
+        for _ in range(2):
+            assert [find_with_index(connection, text, index, **options) for text, options in calls] == apart
+    given = [
+        (text, *(entity.iri for mention in mentions for entity in mention.entities))
+        for (text, _), mentions in zip(calls, apart, strict=True)
+    ]
+    assert len(set(given)) == len(calls)
+
+
+def test_cache_bounded(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that the cache keeps to its limit, and that languages no name can have add only one entry."""
+    monkeypatch.setattr(browl.mentions, "TERM_CACHE_BYTES", 100_000)
+    settings = make_settings()
+    build(settings, [(f"{EX}{'x' * 500}{n}", LABEL, f"name{n}", None) for n in range(100)])
+    with closing(connect(settings, 1)) as connection:
+        index = MentionIndex.read(connection, settings)
+        for n in range(1000):
+            find_with_index(connection, "name1", index, language=f"{n}{'x' * 1000}-us")
+        assert index.terms.cache_info().currsize == 1
+        assert len(find_with_index(connection, " ".join(f"name{n}" for n in range(100)), index)) == 100
+    assert index.terms.currbytes <= 100_000
+    assert 10 < index.terms.cache_info().currsize < 100
+
+
+def test_spellings_cached_briefly(data_dir: Path) -> None:
+    """Check that an overlong spelling of an ID that several entities have isn't cached, but still found."""
+    settings = make_settings()
+    build(settings, [(f"{EX}{n}", OWN, "my ID:1", None) for n in range(2)])
+    text = f"my{' ' * MAX_KEY_CHARS}ID:1"
+    with closing(connect(settings, 1)) as connection:
+        index = MentionIndex.read(connection, settings)
+        assert found(text, find_with_index(connection, text, index)) == [(text, ["0", "1"])]
+        assert index.terms.cache_info().currsize == 1
+        find_with_index(connection, "my ID:1", index)
+        assert index.terms.cache_info().currsize == 2
+
+
+def test_limit(built: sqlite3.Connection) -> None:
+    """Check that a lookup reads only so many terms that aren't cached, over all its texts, in their order.
+
+    A match that it doesn't read still hides those within it, cached or not.
+    """
+    index = MentionIndex.read(built, make_settings())
+
+    def limited(limit: int, *texts: str) -> list[list[str]]:
+        lookup = MentionLookup(built, index, index.properties.keys() - index.low_confidence, limit=limit)
+        return [[text[each.start : each.end] for each in lookup.find(text)] for text in texts]
+
+    assert limited(1, "lung, lung", "lung, heart") == [["lung", "lung"], ["lung"]]
+    assert limited(0, "lung", "a left lung, lung, heart") == [["lung"], ["lung"]]
+    assert limited(1, "a left lung, lung, heart") == [["left lung", "lung"]]
+    assert limited(0, "a left lung, lung, heart") == [["left lung", "lung"]]
+    assert limited(1, "pH PH", "heart") == [["pH"], []]  # a name whose case matters counts once for each
+
+
+def test_limit_spellings(data_dir: Path) -> None:
+    """Check that each spelling of an ID that several entities have counts, and isn't given if it can't be settled."""
+    settings = make_settings()
+    build(settings, [(iri, LABEL, "x", None) for iri in (f"{EX}Disease", f"{EX}disease")])
+    texts = ["ex:Disease", "ex:disease", "ex:Disease"]
+    with closing(connect(settings, 1)) as connection:
+        lookup = MentionLookup(connection, MentionIndex.read(connection, settings), [], limit=2)
+        assert [[entity.iri for each in lookup.find(text) for entity in each.entities] for text in texts] == [
+            [f"{EX}Disease"],
+            [],
+            [f"{EX}Disease"],
+        ]
+
+
 def test_no_names(data_dir: Path) -> None:
     """Check that an ontology without names has no mentions."""
     settings = make_settings()
@@ -655,7 +840,7 @@ def test_no_names(data_dir: Path) -> None:
 async def test_finder(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that the finder reads the index once per generation, and finds each generation's own entities."""
     settings = make_settings()
-    await build_async(settings, VALUES)
+    await build_async(settings, VALUES, deprecated=[f"{EX}Crohn"])
     await build_async(settings, [(f"{EX}New", LABEL, "heart", None)], 2)
     reads = []
     read = MentionIndex.read
@@ -681,5 +866,8 @@ async def test_finder(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         assert found(text, await finder.find(1, text, {EXACT})) == [("CT", ["Tomography"])]
         assert found(text, await finder.find(1, text, language="en")) == [("CT", ["Tomography"])]
         assert await finder.find(1, text, types={INDIVIDUAL}) == []
+        assert await finder.find(1, "with the", stop_words=False) == []
+        assert await finder.find(1, "Crohn's disease", deprecated=False) == []
+        assert len(await finder.find(1, "Crohn's disease")) == 1
     finally:
         reader.close()

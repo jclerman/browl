@@ -331,7 +331,7 @@ def test_name_properties(
 ) -> None:
     """Check which properties' names are linked: the chosen ones, else the guessed; and never the blocked.
 
-    A chosen one that has no names to link is logged. IDs are linked whatever the settings.
+    A listed one, chosen or blocked, that has no names to link is logged. IDs are linked whatever the settings.
     """
     properties = {"code": f"{NS}code", "acronym": f"{NS}acronym", "exact": EXACT, "related": RELATED, "label": LABEL}
     values = [(f"{NS}Named_{name}", property_, name, None) for name, property_ in properties.items()]
@@ -339,7 +339,7 @@ def test_name_properties(
     panel = site.show(f"{', '.join(properties)}, {NS}Named_code")
     assert [text for text, _ in mentions(panel)] == [*expected, f"{NS}Named_code"]
     warned = [each.getMessage() for each in caplog.records if "LINK_NAME_PROPERTIES" in each.getMessage()]
-    assert len(warned) == (f"{NS}none" in settings.get("LINK_NAME_PROPERTIES", ()))
+    assert len(warned) == sum(f"{NS}none" in listed for listed in settings.values())
 
 
 @pytest.mark.parametrize(
