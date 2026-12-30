@@ -578,8 +578,8 @@ async def test_usage_table_key_covers_build(settings: Settings) -> None:
     async with fuseki() as http:
         async with build(settings.data_dir, meta, build_keys(settings, HOOKS)) as db:
             context = PreCacheContext(job, FusekiClient(http), dataset_name(1), db)
-            for hook in HOOKS:
-                await hook(context)
+            for each in HOOKS:
+                await each(context)
         recording.clear()
         progress, sparql, dataset = Progress(), FusekiClient(http), dataset_name(1)
         async with on_thread(build_file(settings.data_dir, 1, "key"), "usage-table") as db:
