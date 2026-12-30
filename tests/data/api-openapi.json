@@ -3407,11 +3407,11 @@
           },
           "matched_by": {
             "$ref": "#/components/schemas/MentionMatchedBy",
-            "description": "How."
+            "description": "What in the text matched. `name`: a name of the entity, such as a label or synonym. `curie`: its CURIE, exactly. `iri`: its IRI, exactly. `id`: another ID of its own, which is the end of its IRI or a value of an ID property, or any of its IDs written differently, such as in another case."
           },
           "more_entities": {
             "default": false,
-            "description": "Whether it names more entities than 50, left out.",
+            "description": "Whether the text can mean other entities too, which aren't listed. At most 50 are.",
             "title": "More Entities",
             "type": "boolean"
           },
@@ -3448,7 +3448,7 @@
         "properties": {
           "confidence": {
             "$ref": "#/components/schemas/NameConfidence",
-            "description": "How far it can be taken to mean the entity, by its property."
+            "description": "How far it can be taken to mean the entity, by its property. `exact`: the property gives names of the entity itself, such as labels. `low`: this site rates the property as one whose values often name something else, such as broad synonyms."
           },
           "entity": {
             "description": "The IRI of the entity it's a name of.",
@@ -3499,7 +3499,7 @@
             "type": "boolean"
           },
           "value": {
-            "description": "It, as written in the ontology. At most 1,000 characters: a longer one is cut short, and ends with \"\u2026\".",
+            "description": "The name, as written in the ontology. If it has more than 1,000 characters, it's cut short to that many, the last a \"\u2026\".",
             "title": "Value",
             "type": "string"
           },
@@ -3629,14 +3629,19 @@
                 "type": "null"
               }
             ],
-            "description": "Null if every mention is given. If the response would be too large, the offset of the first mention left out: every one before it is given. To get the rest, send the text from there on. If it's where the text sent starts, that mention alone is too large to give.",
+            "description": "Null if every mention is given. If they'd make the response too large, the offset of the first mention left out. To get the rest, send the text from there on, and add this number to each `offset` of the next response. If it's 0, the mention at the start of the text is too large to give, even alone.",
             "title": "Next Offset"
+          },
+          "units": {
+            "$ref": "#/components/schemas/TextUnits",
+            "description": "What each `offset` and `length`, and `next_offset`, count: the `units` asked for."
           }
         },
         "required": [
           "mentions",
           "matches",
-          "entities"
+          "entities",
+          "units"
         ],
         "title": "Mentions",
         "type": "object"
@@ -3702,7 +3707,7 @@
                 "type": "null"
               }
             ],
-            "description": "The properties by whose values to find names, by IRI, sub-properties included. If left out, those by which this site's own pages link names. It must be one that `search/properties` marks `by_default`, or a sub-property of one: no others have names to find.",
+            "description": "The IRIs of the properties whose values are names to find; their sub-properties' values are too. If left out, the properties by which this site's own pages link names. Only properties that `search/properties` marks `by_default`, and their sub-properties, have names to find. A property is refused if neither it nor any of its sub-properties is one of those.",
             "title": "Property"
           },
           "stop_words": {
@@ -3728,6 +3733,7 @@
             "items": {
               "$ref": "#/components/schemas/EntityType"
             },
+            "maxItems": 6,
             "minItems": 1,
             "title": "Type",
             "type": "array"
@@ -6468,7 +6474,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -6617,7 +6623,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -6736,7 +6742,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -6855,7 +6861,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -6974,7 +6980,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -7114,7 +7120,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -7186,7 +7192,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -7258,7 +7264,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -7330,7 +7336,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -7448,7 +7454,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -7538,7 +7544,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -7638,7 +7644,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -7763,7 +7769,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -7835,7 +7841,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -7954,7 +7960,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -8038,7 +8044,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           },
           "413": {
             "content": {
@@ -8177,7 +8183,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -8392,7 +8398,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -8480,7 +8486,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -8570,7 +8576,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -8628,7 +8634,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           },
           "401": {
             "content": {
@@ -8767,7 +8773,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           },
           "401": {
             "content": {
@@ -8857,7 +8863,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           },
           "401": {
             "content": {
@@ -8964,7 +8970,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           },
           "401": {
             "content": {
@@ -9064,7 +9070,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           },
           "401": {
             "content": {

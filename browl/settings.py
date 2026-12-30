@@ -96,8 +96,7 @@ class Settings(BaseSettings):
         blocked_link_name_properties: The annotation properties, sub-properties included, by whose values they aren't
             found; CURIEs or IRIs.
         link_stop_words: Whether those links include names made only of stop words (`browl.mentions.MatchedName`).
-        link_entity_types: The types of entity that prose links to. The ontology's own is left out by default, because
-            its short annotations, such as credits and OBO tools' settings, would count as its names.
+        link_entity_types: The types of entity that prose links to. By default, `MENTIONED_TYPES`.
         link_deprecated: Whether prose links to a deprecated entity, if a mention names no current one.
         mentions_max_chars: The longest text, in characters, whose mentions the JSON API finds (`browl.api_mentions`).
         language_ranking: Language tags, best first, lowercased; `UNTAGGED` is appended when not listed (O-5).

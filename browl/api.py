@@ -11,6 +11,7 @@ docs and `users` with 503 (`browl.pages.unavailable_json`). Responses carry
 """
 
 import asyncio
+import itertools
 import logging
 import sqlite3
 from collections.abc import Collection, Iterator, Mapping, Sequence
@@ -36,6 +37,7 @@ from browl.api_mentions import read_mentions
 from browl.api_models import (
     API_TITLE,
     BAD_PARAMETER_FIELDS,
+    MAX_BAD_PARAMETERS,
     AnnotationsPanel,
     AnyListedEntity,
     AxiomCountKind,
@@ -915,7 +917,7 @@ async def search(request: Request, params: Annotated[SearchParams, Query()]) -> 
     try:
         query = SearchQuery(
             params.q,
-            types=frozenset(enums.EntityType[each.name] for each in params.type or ()) or None,
+            types=frozenset(api_value(enums.EntityType, each) for each in params.type or ()) or None,
             properties=chosen or None,
             order=tuple(names),
             entailed=params.values == "all",
@@ -1275,10 +1277,11 @@ async def revoke_user_token(
 
 
 async def validation_error(request: Request, error: Exception) -> Response:
-    """Answer a request with invalid parameters: the API's with 400 and the errors; others as FastAPI does."""
+    """Answer a request with invalid parameters: the API's with 400 and the first errors; others as FastAPI does."""
     assert isinstance(error, RequestValidationError)
     if is_api(request.scope):
-        errors = [{field: each[field] for field in BAD_PARAMETER_FIELDS} for each in error.errors()]
+        first = itertools.islice(error.errors(), MAX_BAD_PARAMETERS)
+        errors = [{field: each[field] for field in BAD_PARAMETER_FIELDS} for each in first]
         return JSONResponse({"detail": errors}, status_code=status.HTTP_400_BAD_REQUEST)
     return await request_validation_exception_handler(request, error)
 
@@ -1307,6 +1310,8 @@ class ApiCors:
     site's page can use the public routes, and the others with a token. With authentication off, no route needs a
     token, so it adds nothing: another site's page could otherwise read the whole API.
 
+    Another site's script can read `Retry-After`, besides the headers that browsers always let it.
+
     Preflights approve only `GET`, and for `MENTIONS_PATH`, which only reads, only `POST`. So another site's page can't
     change anything, even with a token.
 
@@ -1326,6 +1331,7 @@ class ApiCors:
                 allow_methods=[method],
                 allow_headers=["Authorization"],  # and `Content-Type`, which the middleware always allows
                 allow_credentials=False,
+                expose_headers=["Retry-After"],
                 max_age=_PREFLIGHT_MAX_AGE_S,
             )
             for method in ("GET", "POST")

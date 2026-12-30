@@ -62,7 +62,7 @@ NAMED_UNIONS: dict[str, Any] = {
 """The unions of `browl.owl`'s nodes that the OpenAPI schema names as schemas of their own (`named_unions`)."""
 
 BAD_PARAMETER = {
-    "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message",
+    "description": "Bad parameter: the first validation errors, as a list, or the route's own message",
     "content": {
         "application/json": {
             "schema": {
@@ -79,6 +79,9 @@ BAD_PARAMETER = {
     },
 }
 """The API's answer to a bad parameter, 400 (`browl.api.validation_error`), as its schema gives it."""
+
+MAX_BAD_PARAMETERS = 20
+"""The most errors that answer lists: a body can have hundreds of thousands, such as unknown fields."""
 
 MAX_MENTION_PROPERTIES = 100
 """The most properties a request for a text's mentions can list."""
@@ -120,7 +123,10 @@ TokenLabel = Annotated[str, AfterValidator(_label)]
 
 
 def api_value[E: StrEnum](enum: type[E], value: StrEnum) -> E:
-    """Return the member of an API enum named as a source enum's member is, e.g. `EntityType.OBJECT_PROPERTY`."""
+    """Return the member of an API enum named as a source enum's member is, e.g. `EntityType.OBJECT_PROPERTY`.
+
+    It works the other way round too, for a value that a request gives.
+    """
     return enum[value.name]
 
 
@@ -1000,9 +1006,10 @@ class MentionsRequest(Documented, BaseModel):
         type: The entity types to find, e.g. `class`. If left out, all but `ontology`, because the ontology's own short
             annotations, such as credits, would count as its names. Entities of other types are as if the ontology
             didn't have them. To leave out relations such as "contains", leave out the property types.
-        property: The properties by whose values to find names, by IRI, sub-properties included. If left out, those by
-            which this site's own pages link names. It must be one that `search/properties` marks `by_default`, or a
-            sub-property of one: no others have names to find.
+        property: The IRIs of the properties whose values are names to find; their sub-properties' values are too. If
+            left out, the properties by which this site's own pages link names. Only properties that `search/properties`
+            marks `by_default`, and their sub-properties, have names to find. A property is refused if neither it nor
+            any of its sub-properties is one of those.
         low_confidence: Whether to also find names whose confidence is `low`, such as broad synonyms. It changes
             nothing if `property` is given, as the names of the properties listed are found whatever their confidence.
         stop_words: Whether to find names made only of common English words, such as "with". If not, they're as if the
@@ -1017,7 +1024,9 @@ class MentionsRequest(Documented, BaseModel):
     text: Annotated[str, AfterValidator(encodable)]
     language: Annotated[str, AfterValidator(_language), Field(examples=list(LANGUAGE_TAG_EXAMPLES))] | None = None
     names: bool = True
-    type: Annotated[list[EntityType], Field(min_length=1)] = [api_value(EntityType, type_) for type_ in MENTIONED_TYPES]
+    type: Annotated[list[EntityType], Field(min_length=1, max_length=len(EntityType))] = [
+        api_value(EntityType, type_) for type_ in MENTIONED_TYPES
+    ]
     property: Annotated[list[IRI], Field(min_length=1, max_length=MAX_MENTION_PROPERTIES)] | None = None
     low_confidence: bool = False
     stop_words: bool = True
@@ -1036,12 +1045,14 @@ class MentionName(Documented, BaseModel):
 
     Attributes:
         entity: The IRI of the entity it's a name of.
-        value: It, as written in the ontology. At most `browl.api_mentions.MAX_VALUE_CHARS` (1,000) characters: a
-            longer one is cut short, and ends with "…".
+        value: The name, as written in the ontology. If it has more than `browl.api_mentions.MAX_VALUE_CHARS` (1,000)
+            characters, it's cut short to that many, the last a "…".
         value_truncated: Whether `value` was cut short.
         property: The IRI of the property it's asserted with.
         language: Its language tag; null if it has none.
-        confidence: How far it can be taken to mean the entity, by its property.
+        confidence: How far it can be taken to mean the entity, by its property. `exact`: the property gives names of
+            the entity itself, such as labels. `low`: this site rates the property as one whose values often name
+            something else, such as broad synonyms.
         stop_word: Whether it's made only of common English words, such as "with" or "in", so that the text may well not
             mean the entity. It doesn't lower `confidence`.
     """
@@ -1061,9 +1072,12 @@ class MentionMatch(Documented, BaseModel):
     """What one or more mentions match.
 
     Attributes:
-        matched_by: How.
+        matched_by: What in the text matched. `name`: a name of the entity, such as a label or synonym. `curie`: its
+            CURIE, exactly. `iri`: its IRI, exactly. `id`: another ID of its own, which is the end of its IRI or a value
+            of an ID property, or any of its IDs written differently, such as in another case.
         entities: The IRIs of the entities it names. If they're several, the text doesn't tell which is meant.
-        more_entities: Whether it names more entities than `browl.mentions.MAX_ENTITIES` (50), left out.
+        more_entities: Whether the text can mean other entities too, which aren't listed. At most
+            `browl.mentions.MAX_ENTITIES` (50) are.
         names: The names that matched, if `matched_by` is `name`; else empty, as a match by ID is certain. An entity can
             have several. If there are very many, only the first of each entity's is given.
     """
@@ -1115,9 +1129,10 @@ class Mentions(Documented, BaseModel):
         mentions: The mentions, in the text's order. No two overlap: of overlapping matches, the longest is given.
         matches: What they match, each once, however often the text has it.
         entities: The entities that the matches name, by IRI.
-        next_offset: Null if every mention is given. If the response would be too large, the offset of the first mention
-            left out: every one before it is given. To get the rest, send the text from there on. If it's where the text
-            sent starts, that mention alone is too large to give.
+        units: What each `offset` and `length`, and `next_offset`, count: the `units` asked for.
+        next_offset: Null if every mention is given. If they'd make the response too large, the offset of the first
+            mention left out. To get the rest, send the text from there on, and add this number to each `offset` of the
+            next response. If it's 0, the mention at the start of the text is too large to give, even alone.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -1125,6 +1140,7 @@ class Mentions(Documented, BaseModel):
     mentions: list[TextMention]
     matches: list[MentionMatch]
     entities: dict[IRI, MentionedEntity]
+    units: TextUnits
     next_offset: NonNegativeInt | None = None
 
 

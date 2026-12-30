@@ -6,7 +6,8 @@ pool, as a long text's takes a while.
 
 import logging
 import sqlite3
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from contextlib import nullcontext
 
 import anyio
 from fastapi import HTTPException, Request, status
@@ -29,9 +30,10 @@ from browl.api_models import (
 from browl.derived import Entity, entities_where, placeholders, ready_generation
 from browl.links import read_entity_links
 from browl.mentions import Mention, MentionFinder, MentionIndex, MentionLookup, names_under
-from browl.pages import cut_text, links_root, read_derived
+from browl.pages import cut_name, cut_text, links_root, read_derived
 from browl.prose import UNQUEUED_CHARS
 from browl.rdf import IRI
+from browl.turns import BusyError, turn
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +49,11 @@ LOOKUP_THREADS = 1
 LOOKUP_WAIT_S = 10
 """How long such a text waits for its turn before it gets 503, in seconds; also the 503's `Retry-After`."""
 
-_ENVELOPE_BYTES = 200  # more than what the response has besides its mentions, matches and entities
+MAX_WAITING = 10
+"""How many such texts wait at once. Any more get 503 without waiting, as each holds its text and options in memory."""
+
+READ_AHEAD = 100
+"""How many entities are read at a time, as reading each match's alone takes two queries for each."""
 
 
 async def read_mentions(request: Request, query: MentionsRequest) -> bytes:
@@ -61,29 +67,23 @@ async def read_mentions(request: Request, query: MentionsRequest) -> bytes:
     prefix, root = links_root(request)
     long = len(query.text) > UNQUEUED_CHARS
     limiter: anyio.CapacityLimiter = request.app.state.api_mention_lookups
-    if long:
-        try:
-            with anyio.fail_after(LOOKUP_WAIT_S):
-                await limiter.acquire()
-        except TimeoutError as error:
-            logger.warning("Refused a text of %d characters: others are being looked up", len(query.text))
-            raise HTTPException(
-                status.HTTP_503_SERVICE_UNAVAILABLE,
-                "The server is busy with other long texts. Try again shortly.",
-                headers={"Retry-After": str(LOOKUP_WAIT_S)},
-            ) from error
     try:
-        # Only now, so that a text that waited is looked up in the ontology served by then.
-        state = await request.app.state.jobs.current()
-        generation = ready_generation(state)
+        async with turn(limiter, LOOKUP_WAIT_S, MAX_WAITING) if long else nullcontext():
+            # Only now, so that a text that waited is looked up in the ontology served by then.
+            state = await request.app.state.jobs.current()
+            generation = ready_generation(state)
 
-        def read(connection: sqlite3.Connection) -> bytes:
-            return find(connection, finder.index(generation, connection), query, prefix, root)
+            def read(connection: sqlite3.Connection) -> bytes:
+                return find(connection, finder.index(generation, connection), query, prefix, root)
 
-        return await read_derived(request, read, state)
-    finally:
-        if long:
-            limiter.release()
+            return await read_derived(request, read, state)
+    except BusyError as error:
+        logger.warning("Refused a text of %d characters: others are being looked up", len(query.text))
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "The server is busy with other long texts. Try again shortly.",
+            headers={"Retry-After": str(LOOKUP_WAIT_S)},
+        ) from error
 
 
 def find(connection: sqlite3.Connection, index: MentionIndex, query: MentionsRequest, prefix: str, root: str) -> bytes:
@@ -99,7 +99,7 @@ def find(connection: sqlite3.Connection, index: MentionIndex, query: MentionsReq
     Raises:
         HTTPException: 400, a property listed has no names to find.
     """
-    types = tuple(enums.EntityType[each.name] for each in query.type)
+    types = [api_value(enums.EntityType, each) for each in query.type]
     lookup = MentionLookup(
         connection,
         index,
@@ -125,7 +125,8 @@ def _name_properties(connection: sqlite3.Connection, index: MentionIndex, query:
     under = {iri: names_under(connection, index.properties, [iri]) for iri in query.property}
     if nameless := [iri for iri, iris in under.items() if not iris]:
         raise HTTPException(
-            status.HTTP_400_BAD_REQUEST, f"This ontology has no names to find by: {', '.join(nameless)}."
+            status.HTTP_400_BAD_REQUEST,
+            f"This ontology has no names to find by: {', '.join(map(cut_name, nameless))}.",
         )
     return frozenset().union(*under.values())
 
@@ -143,45 +144,51 @@ def _size(value: object) -> int:
 
 
 def _response(
-    connection: sqlite3.Connection, text: str, found: Iterable[Mention], units: TextUnits, prefix: str, root: str
+    connection: sqlite3.Connection, text: str, found: Sequence[Mention], units: TextUnits, prefix: str, root: str
 ) -> bytes:
     """Return a text's mentions as `Mentions` in JSON, up to the first that would exceed `MAX_RESPONSE_BYTES`.
 
-    What a mention matches, and an entity, counts once, with the first mention that has it, whose entities are read only
-    then. So no more is read than fits, but for the last.
+    What a mention matches, and an entity, counts once, with the first mention that has it.
     """
     length = _LENGTH[units]
     mentions: list[TextMention] = []
     matches: list[MentionMatch] = []
     entities: dict[IRI, MentionedEntity] = {}
-    # By identity, as comparing up to 50 entities and names for each mention is slow: a lookup gives the same tuples for
-    # each mention of a term. They stay alive in `found`, so no two have the same id.
+    reader = _EntityReader(connection, found, prefix, root)
+    # Each match's number, by identity, as comparing up to 50 entities and names for each mention is slow: a lookup
+    # gives the same tuples for each mention of a term. They stay alive in `found`, so no two have the same id.
     numbers: dict[tuple[enums.MentionMatchedBy, int, int], int] = {}
-    room = MAX_RESPONSE_BYTES - _ENVELOPE_BYTES
+    # Also by its JSON, as terms can match the same: an ID's spellings, such as `Heart_1` and `ex:heart_1`.
+    by_json: dict[bytes, int] = {}
+    empty = Mentions(mentions=[], matches=[], entities={}, units=units, next_offset=length(text))
+    room = MAX_RESPONSE_BYTES - len(to_json(empty))
     offset, end = 0, 0  # of the last mention's end: in the units, and in code points
     next_offset = None
     for mention in found:
         offset += length(text[end : mention.start])
         key = mention.by, id(mention.entities), id(mention.names)
-        number = numbers.get(key, len(matches))
-        placed = TextMention(offset=offset, length=length(text[mention.start : mention.end]), match=number)
-        room -= _size(placed)
         match, added = None, {}
-        if number == len(matches):
+        if key not in numbers:
             match = _match(mention)
-            new = [iri for iri in match.entities if iri not in entities]
-            added = _entities(connection, new, prefix, root)
+            numbers[key] = by_json.setdefault(to_json(match), len(matches))
+            if numbers[key] < len(matches):
+                match = None  # given already
+        placed = TextMention(offset=offset, length=length(text[mention.start : mention.end]), match=numbers[key])
+        room -= _size(placed)
+        if match is not None:
+            added = {iri: entity for iri, entity in reader.read(match.entities).items() if iri not in entities}
             room -= _size(match) + _size(added)
         if room < 0:
             next_offset = offset
             break
         mentions.append(placed)
         if match is not None:
-            numbers[key] = number
             matches.append(match)
             entities |= added
         offset, end = offset + placed.length, mention.end
-    return to_json(Mentions(mentions=mentions, matches=matches, entities=entities, next_offset=next_offset))
+    return to_json(
+        Mentions(mentions=mentions, matches=matches, entities=entities, units=units, next_offset=next_offset)
+    )
 
 
 def _match(mention: Mention) -> MentionMatch:
@@ -207,12 +214,48 @@ def _match(mention: Mention) -> MentionMatch:
     )
 
 
+class _EntityReader:
+    """Reads the entities that mentions name, `READ_AHEAD` at a time, so at most about that many that aren't given.
+
+    Args:
+        connection: The derived database.
+        found: The mentions, in the order in which their entities are asked for.
+        prefix: The reserved prefix.
+        root: The app's root path, for links.
+    """
+
+    def __init__(self, connection: sqlite3.Connection, found: Sequence[Mention], prefix: str, root: str) -> None:
+        """Read nothing yet."""
+        self._connection = connection
+        self._ahead = _iris(found)
+        self._prefix = prefix
+        self._root = root
+        self._known: dict[IRI, MentionedEntity] = {}
+
+    def read(self, iris: Collection[IRI]) -> dict[IRI, MentionedEntity]:
+        """Return entities as the API gives them, by IRI, in the order given."""
+        wanted = {iri: None for iri in iris if iri not in self._known}
+        if wanted:
+            while len(wanted) < READ_AHEAD and (iri := next(self._ahead, None)) is not None:
+                if iri not in self._known:
+                    wanted[iri] = None
+            self._known |= _entities(self._connection, wanted, self._prefix, self._root)
+        return {iri: self._known[iri] for iri in iris}
+
+
+def _iris(found: Iterable[Mention]) -> Iterator[IRI]:
+    """Yield the IRIs of the entities that mentions name, those of a repeated mention once."""
+    seen = set()
+    for mention in found:
+        if id(mention.entities) not in seen:  # as in `_response`
+            seen.add(id(mention.entities))
+            yield from (entity.iri for entity in mention.entities)
+
+
 def _entities(
     connection: sqlite3.Connection, iris: Collection[IRI], prefix: str, root: str
 ) -> dict[IRI, MentionedEntity]:
     """Return entities as the API gives them, by IRI, each with all its types."""
-    if not iris:
-        return {}
     typed: dict[IRI, list[Entity]] = {iri: [] for iri in iris}
     for entity in entities_where(connection, f"iri IN ({placeholders(iris)})", iris):
         typed[entity.iri].append(entity)

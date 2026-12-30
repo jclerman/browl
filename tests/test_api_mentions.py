@@ -1,8 +1,11 @@
 """Tests for the JSON API's route that finds the entities a text mentions (P-90, `browl.api_mentions`)."""
 
 import json
+import sqlite3
 import threading
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
+from concurrent.futures import Future
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -15,14 +18,16 @@ import browl.api_mentions
 from browl.accounts import AccountStore
 from browl.api import MAX_ESCAPED_CHAR_BYTES, MENTIONS_OPTIONS_BYTES
 from browl.api_mentions import MAX_VALUE_CHARS
+from browl.api_models import MAX_BAD_PARAMETERS
 from browl.api_tokens import TokenStore
 from browl.enums import EntityType, JobStage, TokenType
 from browl.jobs import STATE_DB
+from browl.links import EntityLink
 from browl.mentions import MAX_ENTITIES
 from browl.precache.values import OBO_IN_OWL
 from browl.prose import UNQUEUED_CHARS
-from browl.rdf import RDFS
-from tests.helpers import AUTH_ON, TestClient, derived_stage, make_app, until
+from browl.rdf import IRI, RDFS
+from tests.helpers import AUTH_ON, TestClient, derived_stage, make_app, until_sync
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
@@ -37,6 +42,16 @@ ACRONYM = f"{NS}acronym"
 CLASS = EntityType.CLASS
 BOLD = "\U0001d400\U0001d401\U0001d402"
 """Three letters outside the Basic Multilingual Plane."""
+
+EMPTY: Mapping[str, object] = {
+    "mentions": [],
+    "matches": [],
+    "entities": {},
+    "units": "code-points",
+    "next_offset": None,
+}
+"""The response for a text with no mentions."""
+JSON = {"Content-Type": "application/json"}
 
 type Value = tuple[str, str, str, str | None]  # entity's IRI, property, value, language
 
@@ -67,6 +82,12 @@ ENTITIES = [
 
 def load(client: TestClient, values: Sequence[Value] = VALUES) -> None:
     """Load an ontology with the values, and `ENTITIES`."""
+    start_load(client, values)
+    client.call(client.app.state.jobs.wait)
+
+
+def start_load(client: TestClient, values: Sequence[Value]) -> None:
+    """Start to load an ontology with the values, and `ENTITIES`."""
     known = {ONTOLOGY, *(iri for iri, _ in ENTITIES)}
     listed = [*ENTITIES, *((iri, CLASS) for iri in dict.fromkeys(iri for iri, *_ in values) if iri not in known)]
     names = {iri: (value, f"ex:{iri.removeprefix(NS)}") for iri, property_, value, _ in values if property_ == LABEL}
@@ -82,7 +103,6 @@ def load(client: TestClient, values: Sequence[Value] = VALUES) -> None:
     jobs = client.app.state.jobs
     jobs.register(JobStage.PRE_CACHING, stage)
     client.call(jobs.start)
-    client.call(jobs.wait)
 
 
 @pytest.fixture
@@ -162,9 +182,17 @@ def test_response(client: TestClient) -> None:
                 "types": ["class"],
             }
         },
+        "units": "code-points",
         "next_offset": None,
     }
-    assert find(client, "") == {"mentions": [], "matches": [], "entities": {}, "next_offset": None}
+    assert find(client, "", units="utf-16") == {**EMPTY, "units": "utf-16"}
+
+
+def test_same_ids(client: TestClient) -> None:
+    """Check how each spelling of an ID matches, and that those that match alike share one match."""
+    body = find(client, f"ex:Heart_1 Heart_1 {NS}Heart_1 EX:HEART_1 ex:heart_1")
+    assert [each["match"] for each in body["mentions"]] == [0, 1, 2, 1, 1]
+    assert [each["matched_by"] for each in body["matches"]] == ["curie", "id", "iri"]
 
 
 def test_several_entities(client: TestClient) -> None:
@@ -178,8 +206,9 @@ def test_several_entities(client: TestClient) -> None:
     ]
     assert (pun["entities"], len(pun["names"])) == ([f"{NS}Pun"], 1)
     assert sorted(body["entities"][f"{NS}Pun"]["types"]) == ["class", "named-individual"]
-    [match] = find(client, "punned", type=["class"])["matches"]
-    assert match["entities"] == [f"{NS}Pun"]
+    of_class = find(client, "punned", type=["class"])
+    assert [match["entities"] for match in of_class["matches"]] == [[f"{NS}Pun"]]
+    assert of_class["entities"][f"{NS}Pun"]["types"] == body["entities"][f"{NS}Pun"]["types"]  # not only that asked for
 
 
 @pytest.mark.parametrize("units", ["code-points", "utf-16"])
@@ -214,6 +243,9 @@ def test_choices(client: TestClient) -> None:
     # A property's sub-properties count too, and one listed counts whatever its confidence.
     assert found(client, text, property=[EXACT]) == [default[3], acronym]
     assert found(client, text, property=[RELATED]) == [("broken heart", ["Failure"]), default[3]]
+    assert found(client, text, property=[EXACT, LABEL]) == [*default, acronym]
+    # Low-confidence names aren't added to those of the properties listed.
+    assert found(client, text, property=[LABEL], low_confidence=True) == default
 
 
 def test_ontology(client: TestClient) -> None:
@@ -278,6 +310,7 @@ def test_link_settings(client: TestClient, expected: list[str], with_low: list[s
         ({"text": "x", "types": ["class"]}, ["body", "types"]),
         ({"text": "x", "type": ["thing"]}, ["body", "type", 0]),
         ({"text": "x", "type": []}, ["body", "type"]),
+        ({"text": "x", "type": [0] * 100_000}, ["body", "type"]),
         ({"text": "x", "property": []}, ["body", "property"]),
         ({"text": "x", "property": ["a b"]}, ["body", "property", 0]),
         ({"text": "x", "language": "en_US"}, ["body", "language"]),
@@ -289,27 +322,62 @@ def test_link_settings(client: TestClient, expected: list[str], with_low: list[s
 )
 def test_bad_parameters(client: TestClient, body: dict[str, object], field: list[object]) -> None:
     """Check that a bad or unknown field gets 400, saying which."""
-    response = client.post(URL, content=json.dumps(body), headers={"Content-Type": "application/json"})
+    response = client.post(URL, content=json.dumps(body), headers=JSON)
     assert response.status_code == 400
     assert [each["loc"] for each in response.json()["detail"]] == [field]
+    assert len(response.content) < 1_000
+
+
+def test_many_bad_parameters(client: TestClient) -> None:
+    """Check that only the first of many errors are given, so that a request can't get a far larger response."""
+    detail = refused(client, 400, text="x", **{f"field{number}": 0 for number in range(10_000)})
+    assert [each["loc"] for each in detail] == [["body", f"field{number}"] for number in range(MAX_BAD_PARAMETERS)]
 
 
 def test_property_without_names(client: TestClient) -> None:
     """Check that a property with no names to find is refused, by name, rather than finding nothing."""
     detail = refused(client, 400, text="heart", property=[LABEL, f"{NS}nothing"])
     assert f"{NS}nothing" in detail and LABEL not in detail
+    long = f"{NS}{'x' * 10_000}"
+    detail = refused(client, 400, text="heart", property=[long, f"{NS}nothing"])
+    assert f"{NS}xxx" in detail and f"{NS}nothing" in detail and len(detail) < 1_000
 
 
 @pytest.mark.parametrize("settings", [{"MENTIONS_MAX_CHARS": 20}])
 def test_text_limit(client: TestClient) -> None:
-    """Check that a text at the limit is accepted however its JSON is escaped, and longer ones and bodies get 413."""
-    escaped = json.dumps({"text": "\U0001f600" * 20})
-    assert len(escaped) > 20 * MAX_ESCAPED_CHAR_BYTES
-    assert client.post(URL, content=escaped, headers={"Content-Type": "application/json"}).status_code == 200
+    """Check that a text at the limit is accepted, and a longer one gets 413."""
+    assert find(client, "\U0001f600" * 20) == EMPTY
     detail = refused(client, 413, text="x" * 21)
     assert "21 characters" in detail and "20" in detail
-    body = {"text": "x" * (20 * MAX_ESCAPED_CHAR_BYTES + MENTIONS_OPTIONS_BYTES)}
-    assert client.post(URL, json=body).status_code == 413
+
+
+@pytest.mark.parametrize("settings", [{"MENTIONS_MAX_CHARS": 20_000}])
+def test_escaped_text(client: TestClient) -> None:
+    """Check that a text at the limit is accepted however its JSON is escaped, and whatever the limit is."""
+    escaped = json.dumps({"text": "\U0001f600" * 20_000})
+    assert len(escaped) > 20_000 * MAX_ESCAPED_CHAR_BYTES
+    assert client.post(URL, content=escaped, headers=JSON).status_code == 200
+
+
+@pytest.mark.parametrize("settings", [{"MENTIONS_MAX_CHARS": 20}])
+def test_body_limit(client: TestClient) -> None:
+    """Check that a body over the limit gets 413, though its text isn't too long."""
+    limit = 20 * MAX_ESCAPED_CHAR_BYTES + MENTIONS_OPTIONS_BYTES
+    body = b'{"text": "x"}'
+    assert client.post(URL, content=body.ljust(limit), headers=JSON).status_code == 200
+    assert client.post(URL, content=body.ljust(limit + 1), headers=JSON).status_code == 413
+
+
+def test_long_name(client: TestClient) -> None:
+    """Check that a name of the most characters given is given whole, and one longer is cut."""
+    # Combining marks aren't in a name's key, so it can be this long.
+    marked = [word.ljust(MAX_VALUE_CHARS + more, "\u0301") for word, more in (("whole", 0), ("longer", 1))]
+    load(client, [*VALUES, *((f"{NS}Named{number}", LABEL, name, None) for number, name in enumerate(marked))])
+    names = [match["names"][0] for match in find(client, "whole longer")["matches"]]
+    assert [(name["value"], name["value_truncated"]) for name in names] == [
+        (marked[0], False),
+        (f"{marked[1][: MAX_VALUE_CHARS - 1]}…", True),
+    ]
 
 
 def test_response_limit(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -351,15 +419,54 @@ def test_response_limit(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> 
 def test_too_large_alone(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that a mention too large to give alone is left out, and said to be where the text starts."""
     monkeypatch.setattr(browl.api_mentions, "MAX_RESPONSE_BYTES", 300)
-    assert find(client, "heart") == {"mentions": [], "matches": [], "entities": {}, "next_offset": 0}
+    assert find(client, "heart") == {**EMPTY, "next_offset": 0}
 
 
-def test_busy(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that a long text that waits too long for its turn gets 503, while a short one doesn't wait."""
-    monkeypatch.setattr(browl.api_mentions, "LOOKUP_WAIT_S", 0)
+@pytest.mark.parametrize("units", ["code-points", "utf-16"])
+def test_repeats_limit(client: TestClient, monkeypatch: pytest.MonkeyPatch, units: str) -> None:
+    """Check that the mentions themselves count toward the response's limit, which it fills and never exceeds."""
+    text = "heart " * 200
+    for limit in range(1_000, 1_100):  # so that one just over the limit is tried
+        monkeypatch.setattr(browl.api_mentions, "MAX_RESPONSE_BYTES", limit)
+        response = client.post(URL, json={"text": text, "units": units})
+        body = response.json()
+        assert limit - 100 < len(response.content) <= limit
+        assert body["next_offset"] == 6 * len(body["mentions"]) > 0
+
+
+def test_entities_read_ahead(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that entities are read several at a time, each once, and few more than fit in the response."""
+    names = [f"{word} thing" for word in ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine")]
+    load(client, [*VALUES, *((f"{NS}{name.title().replace(' ', '')}", LABEL, name, None) for name in names)])
+    text = "; ".join([*names, *names])
+    expected = find(client, text)
+    assert len(expected["entities"]) == 9
+    reads: list[int] = []
+    real = browl.api_mentions.read_entity_links
+
+    def noted(connection: sqlite3.Connection, iris: Collection[IRI], prefix: str, root: str) -> dict[IRI, EntityLink]:
+        reads.append(len(iris))
+        return real(connection, iris, prefix, root)
+
+    monkeypatch.setattr(browl.api_mentions, "read_entity_links", noted)
+    monkeypatch.setattr(browl.api_mentions, "READ_AHEAD", 4)
+    assert find(client, text) == expected
+    assert reads == [4, 4, 1]
+    reads.clear()
+    monkeypatch.setattr(browl.api_mentions, "MAX_RESPONSE_BYTES", 1_000)
+    assert 0 < len(find(client, text)["entities"]) < 4
+    assert reads == [4]
+
+
+LONG = "heart ".ljust(UNQUEUED_CHARS + 1, ".")
+"""A text that waits for its turn."""
+
+
+@contextmanager
+def held(client: TestClient) -> Iterator[anyio.CapacityLimiter]:
+    """Hold every turn to look up a long text for the duration, and yield what gives them."""
     limiter: anyio.CapacityLimiter = client.app.state.api_mention_lookups
     holders = [object() for _ in range(int(limiter.total_tokens))]
-    long = "heart ".ljust(UNQUEUED_CHARS + 1, ".")
 
     async def hold() -> None:
         for holder in holders:
@@ -370,19 +477,67 @@ def test_busy(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
             limiter.release_on_behalf_of(holder)
 
     client.call(hold)
-    response = client.post(URL, json={"text": long})
-    assert (response.status_code, response.headers["Retry-After"]) == (503, "0")
-    assert "busy" in response.json()["detail"]
-    assert found(client, long[:-1]) == [("heart", ["Heart_1"])]
-    client.call(let_go)
+    try:
+        yield limiter
+    finally:
+        client.call(let_go)
+
+
+def start(client: TestClient, text: str) -> Future[httpx2.Response]:
+    """Send a text while the test goes on, and return the future response."""
+
+    async def post() -> httpx2.Response:
+        transport = httpx2.ASGITransport(app=client.app)
+        async with httpx2.AsyncClient(transport=transport, base_url=str(client.base_url)) as other:
+            return await other.post(URL, json={"text": text})
+
+    return client.start_task_soon(post)
+
+
+def test_busy(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a long text that waits too long for its turn gets 503, while a short one doesn't wait."""
+    monkeypatch.setattr(browl.api_mentions, "LOOKUP_WAIT_S", 0)
+    with held(client) as limiter:
+        response = client.post(URL, json={"text": LONG})
+        assert (response.status_code, response.headers["Retry-After"]) == (503, "0")
+        assert "busy" in response.json()["detail"]
+        assert found(client, LONG[:-1]) == [("heart", ["Heart_1"])]
     monkeypatch.undo()
-    assert found(client, long) == [("heart", ["Heart_1"])]
-    refused(client, 400, text=long, property=[f"{NS}nothing"])
+    assert found(client, LONG) == [("heart", ["Heart_1"])]
+    refused(client, 400, text=LONG, property=[f"{NS}nothing"])
     assert limiter.statistics().borrowed_tokens == 0  # given back after an error too
 
 
+def test_too_many_waiting(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that when enough long texts wait already, another gets 503 without waiting, and the others are served."""
+    monkeypatch.setattr(browl.api_mentions, "MAX_WAITING", 2)
+    with held(client) as limiter:
+        waiting = [start(client, LONG) for _ in range(2)]
+        until_sync(lambda: limiter.statistics().tasks_waiting == 2, "two texts to wait")
+        refused_ = start(client, LONG)
+        until_sync(lambda: refused_.done() or limiter.statistics().tasks_waiting > 2, "the third to be answered")
+        assert limiter.statistics().tasks_waiting == 2
+        response = refused_.result()
+        assert (response.status_code, response.headers["Retry-After"]) == (503, str(browl.api_mentions.LOOKUP_WAIT_S))
+    assert [each.result().status_code for each in waiting] == [200, 200]
+
+
+def test_waited(client: TestClient) -> None:
+    """Check that a long text that waited is looked up in the ontology that's served by then."""
+    with held(client) as limiter:
+        waiting = start(client, LONG)
+        until_sync(lambda: limiter.statistics().tasks_waiting == 1, "the text to wait")
+        # Not until the load ends, as it waits for the requests in progress.
+        start_load(client, [(f"{NS}NewHeart", LABEL, "heart", None)])
+        until_sync(lambda: found(client, "heart") == [("heart", ["NewHeart"])], "the new ontology to be served")
+    response = waiting.result()
+    assert response.status_code == 200
+    assert response.json()["entities"].keys() == {f"{NS}NewHeart"}
+    client.call(client.app.state.jobs.wait)
+
+
 def test_others_served(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that other requests are served while a long text is looked up."""
+    """Check that other requests are served while a long text is looked up, but a second long one waits."""
     started, finish = threading.Event(), threading.Event()
     real = browl.api_mentions.find
 
@@ -392,25 +547,15 @@ def test_others_served(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> N
         return real(*args)
 
     monkeypatch.setattr(browl.api_mentions, "find", slow)
-
-    async def serve_both() -> tuple[int, int]:
-        transport = httpx2.ASGITransport(app=client.app)
-        async with httpx2.AsyncClient(transport=transport, base_url=str(client.base_url)) as other:
-            async with anyio.create_task_group() as group:
-                answers: list[httpx2.Response] = []
-
-                async def post() -> None:
-                    answers.append(await other.post(URL, json={"text": "heart ".ljust(UNQUEUED_CHARS + 1, ".")}))
-
-                group.start_soon(post)
-                try:
-                    await until(started.is_set, "the lookup to start")
-                    status = (await other.get("/_browl/api/v1/entity", params={"iri": f"{NS}Lung"})).status_code
-                finally:
-                    finish.set()
-            return status, answers[0].status_code
-
-    assert client.call(serve_both) == (200, 200)
+    limiter: anyio.CapacityLimiter = client.app.state.api_mention_lookups
+    long = [start(client, LONG) for _ in range(2)]
+    try:
+        until_sync(started.is_set, "the lookup to start")
+        until_sync(lambda: limiter.statistics().tasks_waiting == 1, "the second text to wait")
+        assert client.get("/_browl/api/v1/entity", params={"iri": f"{NS}Lung"}).status_code == 200
+    finally:
+        finish.set()
+    assert [each.result().status_code for each in long] == [200, 200]
 
 
 @pytest.mark.parametrize("settings", [AUTH_ON])
@@ -440,6 +585,20 @@ def test_cors(client: TestClient) -> None:
         assert refused.status_code == 400
     response = client.post(URL, json={"text": "x"}, headers={"Origin": "https://elsewhere.example"})
     assert (response.status_code, response.headers["Access-Control-Allow-Origin"]) == (401, "*")
+    assert response.headers["Access-Control-Expose-Headers"] == "Retry-After"
+
+
+@pytest.mark.parametrize("settings", [AUTH_ON])
+def test_root_path(client: TestClient, data_dir: Path) -> None:
+    """Check that under a root path, another site's page may still POST, and links have the root."""
+    token, _ = TokenStore(AccountStore(data_dir / STATE_DB, [SEED])).create(
+        SEED, "laptop", TokenType.READ_ONLY, datetime.now(UTC)
+    )
+    with TestClient(client.app, root_path="/site") as rooted:
+        preflight = {"Origin": "https://elsewhere.example", "Access-Control-Request-Method": "POST"}
+        assert rooted.options(f"/site{URL}", headers=preflight).status_code == 200
+        response = rooted.post(f"/site{URL}", json={"text": "heart"}, headers={"Authorization": f"Bearer {token}"})
+        assert response.json()["entities"][f"{NS}Heart_1"]["href"] == "/site/Heart_1"
 
 
 def test_not_available() -> None:
