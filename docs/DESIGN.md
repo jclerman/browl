@@ -84,7 +84,7 @@ User's. Each one is marked **v1** or **Later**.
 | **U-49** · A visitor can choose the order in which properties rank search results, in place of the name properties' order. _(P-42 makes it possible)_ | Later |
 | **U-51** · A view of the individuals organized by their direct types, beside U-18's flat list. | Later |
 | **U-52** · Declared datatypes have pages, with their annotations and definitions (`DatatypeDefinition`), and are listed from the navigation bar, so no declared entity lacks a page. _(Q17 skipped them for v1)_ | Later |
-| **U-53** · Prose annotation values (definitions, comments, notes: U-50's prose properties) link the entities they mention: by ID, CURIE or IRI (e.g. `HP:0001250`, `UBERON_0000948`), and, unless a setting turns it off, by name: a label, a synonym or another name-like value, but by default not a broad, narrow or related synonym. They're found when the page is requested. A mention that names several entities offers a choice among them, and an entity's own names aren't linked on its page. | v1 |
+| **U-53** · Prose annotation values (definitions, comments, notes: U-50's prose properties) link the entities they mention: by ID, CURIE or IRI (e.g. `HP:0001250`, `UBERON_0000948`), and, unless a setting turns it off, by name: a label, a synonym or another name-like value, but by default not a broad, narrow or related synonym. They're found when the page is requested. A mention that names several entities offers a choice among them, and an entity's own names aren't linked on its page. Deprecated entities aren't linked, unless a setting turns that on. | v1 |
 | **U-54** · The API (U-42) finds the entity mentions in text a client sends, with the same matching as U-53's links, and by other name-like properties' values too (e.g. broad synonyms) if the client asks: each mention's span as an offset and length in the text as sent, so a client can mark it up without searching the text again, how it matched (ID, CURIE, IRI or name) and the entities it names, with their IRIs, CURIEs, display names and page URLs, and for a match by name, each entity's names that matched, as the ontology has them, with their properties (e.g. label or synonym), languages and confidence, and whether they're only stop words. | v1 |
 | **U-20** · Autocomplete tolerates typos. _(Q8)_ | Later |
 | **U-22** · Imported entities can link out to their real IRI where it is hosted. _(Q3)_ | Later |
@@ -1958,7 +1958,7 @@ Header, above the tabs (U-5):
 - The two boxes share a `name`, so opening one closes the other. With the script (`static/entity-page.js`), they close
   as menus do, too: on a press outside the open one (a press, so selecting its text by dragging out of it keeps it),
   or on Escape, which focuses its summary. Without it, their summaries close them. (Not the Popover API: placing the
-  box by its summary needs CSS anchor positioning, which Firefox lacks.)
+  box by its summary needs CSS anchor positioning, which Firefox lacked then.)
 - Viewing an entity's RDF in the browser (not yet filed) is undecided among three designs. (a) A "View" group in the
   RDF menu, leading to an HTML page of the RDF in the same tab: highlighted, its IRIs linked to their browl pages, with
   a format switch. (b) An "RDF" page tab beside the entity's others; the menu could then be "RDF Download". (c) A "View"
@@ -2334,7 +2334,8 @@ the entity list; the others are added by the entities hook (`browl.annotation_pr
     `dir`, cut to `MAX_LITERAL_CHARS`. A language tag longer than 35 characters (`MAX_LANGUAGE_CHARS`, BCP 47's
     practical limit) isn't given as `lang`, and is shown cut short. An IRI with a page links to it; another `http` or
     `https` IRI links to itself (`rel="nofollow noreferrer"`, so a private deployment's host isn't sent to it) if it's
-    short enough to show whole (`MAX_IRI_CHARS`), as a cut one could hide where it goes; any other is text.
+    short enough to show whole (`MAX_IRI_CHARS`), as a cut one could hide where it goes; any other is text. A prose
+    property's literal links the entities it mentions ([3](#later), Entity mentions in prose, Links on pages). _(P-89)_
   - **`xsd:anyURI` literals** _(P-58)_: one whose lexical form, leading and trailing whitespace ignored, as XSD's
     collapse facet for `anyURI` implies, is an absolute IRI (whitespace within makes it not one) is shown as that IRI
     value would be, if it would be a link: to an entity's page, by its name, or to itself. Any other, relative,
@@ -3958,6 +3959,10 @@ validated at startup (`browl/settings.py`). Lists and mappings are given as JSON
 | `NAME_PROPERTIES` | `[rdfs:label]` | ordered; O-4; proposed: a default an admin can override per ontology (O-13, P-44) |
 | `ID_PROPERTIES` | `[oboInOwl:id]` (P-88) | annotation properties, sub-properties included, whose values are an entity's own IDs, by which text can mention it ([3](#later), Entity mentions in prose), e.g. RadLex's `RadLexID`; a change rebuilds the derived data. P-44 can let an admin override it per ontology |
 | `LOW_CONFIDENCE_NAME_PROPERTIES` | `[oboInOwl:hasBroadSynonym, oboInOwl:hasNarrowSynonym, oboInOwl:hasRelatedSynonym]` (P-88) | annotation properties, sub-properties included, whose values often name something else than their entity: names found in text by them have a low confidence, and by default aren't looked for ([3](#later), Entity mentions in prose); applied at lookup, so a change needs no rebuild. P-44 can let an admin override it per ontology |
+| `LINK_NAMES` | `true` (P-89) | whether prose on pages links the entities it mentions by name ([3](#later), Entity mentions in prose); off, only those by IRI, CURIE and ID. This and the next three are applied at lookup, so a change needs no rebuild; P-44 can let an admin override them |
+| `LINK_STOP_WORDS` | `true` (P-89) | whether those links include names made only of stop words, such as RadLex's "with" |
+| `LINK_ENTITY_TYPES` | every type (P-89) | the types of entity that prose links to, of `ontology`, `class`, `object_property`, `data_property`, `annotation_property` and `named_individual`; the others are as if the ontology didn't have them |
+| `LINK_DEPRECATED` | `false` (P-89) | whether prose links to a deprecated entity, if a mention names no current one |
 | `LANGUAGE_RANKING` | `[en]` | Untagged is the reserved entry `none`, added at the end if not listed; O-5; proposed: a default an admin can override per ontology (O-13, P-44) |
 | `EXTRA_PREFIXES` | `{}` | O-11 |
 | `PAGE_CACHE_SIZE` | `2000` | `0` turns the cache off; about 50 KiB of memory a page; O-10 |
@@ -4418,7 +4423,6 @@ flowchart LR
         P44["P-44 Admin search settings"]
         P46["P-46 Prose search"]
         P87["P-87 Smaller search index"]
-        P89["P-89 Entity links in prose"]
         P90["P-90 Mentions API route"]
         P21["P-21 Page cache"]
     end
@@ -4515,7 +4519,7 @@ go into this document.
 | P-41 | Any-word matching: a row per later word start in `search_value`, in lanes walked after the whole-value ones, with the word's offset for marking; measure size and build time on NCBITaxon first (2.6) | U-19 | P-19, P-20 | Done | [#131](https://github.com/jclerman/browl/issues/131) |
 | P-42 | Every annotation property searchable: a bulk query of their literal values; each property name-like or prose, by built-in lists, the property hierarchy and value lengths; name-like values in lanes keyed by property, walked in an order chosen per query, the name properties and synonyms by default; entailment through the sub-property closure at query time; the results page lists the ontology's properties with counts, and its hits as a table (2.6; measured first, [P-42 findings](../research/P-42/README.md)) | U-47 | P-19, P-20 | Done | [#132](https://github.com/jclerman/browl/issues/132) |
 | P-43 | Sticky search filters: kept in the browser on request, used by the navigation bar's box, with a "Filtered" link to the search page, where they're shown and cleared (2.9) | U-48 | P-20 | Done | [#133](https://github.com/jclerman/browl/issues/133) |
-| P-44 | Admin search settings: name properties and their order, language ranking, properties left out, which are prose and which are searched by default, stored per ontology IRI over the environment's defaults; the ID properties and those whose names have a low confidence (`ID_PROPERTIES`, `LOW_CONFIDENCE_NAME_PROPERTIES`, 2.12); a settings page from the ontology's properties and languages; applied by pre-caching into a new file beside the served one (2.6, Proposed) | A-11, O-13 | P-22, P-42 | To do | [#134](https://github.com/jclerman/browl/issues/134) |
+| P-44 | Admin search settings: name properties and their order, language ranking, properties left out, which are prose and which are searched by default, stored per ontology IRI over the environment's defaults; the ID properties and those whose names have a low confidence (`ID_PROPERTIES`, `LOW_CONFIDENCE_NAME_PROPERTIES`, 2.12), and which mentions prose links (`LINK_NAMES` and the settings after it); a settings page from the ontology's properties and languages; applied by pre-caching into a new file beside the served one (2.6, Proposed) | A-11, O-13 | P-22, P-42 | To do | [#134](https://github.com/jclerman/browl/issues/134) |
 | P-46 | Prose search: an FTS5 index of the prose properties' values, ranked by BM25, searched when chosen; the results page shows its hits apart from name matches, with the matched words marked (2.6, Proposed) | U-50 | P-42 | To do | [#140](https://github.com/jclerman/browl/issues/140) |
 | P-52 | Search by CURIE or IRI: an exact one finds its entity first, a partial CURIE completes; submitting one that names one entity opens its page; an index on `entity.curie` (shared with P-40), measured on NCBITaxon against N-2 (2.6; [P-52 findings](../research/P-52/README.md)) | U-21 | P-11, P-19, P-20 | Done | [#244](https://github.com/jclerman/browl/issues/244) |
 | P-33 | JSON API over the pages' data: routes under `api/v1/` returning the models the pages render, and API tokens (2.8, 2.11, 2.13) | U-42 | P-16, P-17, P-18, P-19, P-27, P-38, P-47, P-48, P-49 | Done | [#76](https://github.com/jclerman/browl/issues/76) |
@@ -4526,7 +4530,7 @@ go into this document.
 | P-85 | Every route in `admin/docs`, the website's in sections of their own, but for a short list of exceptions that a test checks; each Swagger page says what it covers (2.13) | U-42 | P-33 | To do | [#379](https://github.com/jclerman/browl/issues/379) |
 | P-87 | Make the search index smaller: store each distinct value once, numbered in the values' sort order, and the entity types as numbers, with the same results and about the same speed; first measure size, build time and query time on RadLex and NCBITaxon, and change nothing if it isn't worth it (2.5, 2.6) | | P-41, P-42 | To do | [#388](https://github.com/jclerman/browl/issues/388) |
 | P-88 | An internal function that finds the entities mentioned in a text, by name, CURIE, ID or IRI: one tokenizer for names and text, a marisa-trie of the names, IDs, CURIEs and IRIs, and a table from each name to the annotation values it came from, both built at pre-caching; an entity's own ID before another's value; the longest of overlapping matches; guards against false ones, chosen by measuring; settings for the ID properties and for those whose names have a low confidence; a tag for names of only stop words; prose by a property's longer values too (2.6; 3, Entity mentions in prose) | U-53, U-54 | P-42, P-52 | Done | [#401](https://github.com/jclerman/browl/issues/401) |
-| P-89 | Links to the entities mentioned in prose values, on entity pages and the home page, with a choice where a mention names several, a setting to turn off links by name, one for the types of entity to link, so that properties can be left out, and one to leave out names of only stop words, linked by default; low-confidence names aren't linked (3, Entity mentions in prose) | U-53 | P-88 | To do | [#402](https://github.com/jclerman/browl/issues/402) |
+| P-89 | Links to the entities mentioned in prose values, on entity pages and the home page: a native popover offers a choice where a mention names several; settings turn off links by name or by names of only stop words, choose the types of entity to link, and turn on links to deprecated entities; low-confidence names aren't linked; limits on the prose looked up for a page, and on how many lookups run at once (3, Entity mentions in prose) | U-53 | P-88 | Done | [#402](https://github.com/jclerman/browl/issues/402) |
 | P-90 | An API route that finds the entity mentions in a text a client sends, of the types of entity it chooses, by low-confidence names too if asked, with each name's confidence and whether it's only stop words (3, Entity mentions in prose) | U-54 | P-88, P-33 | To do | [#403](https://github.com/jclerman/browl/issues/403) |
 | P-21 | Page cache keyed by generation | O-10, N-3 | P-16 | Done | [#40](https://github.com/jclerman/browl/issues/40) |
 | P-22 | Google sign-in, admin-route protection, dev no-auth mode (cancelling a job: P-36) | A-1, O-6, O-7 | P-6 | Done | [#17](https://github.com/jclerman/browl/issues/17) |
@@ -4616,10 +4620,10 @@ them again.
 P-88 finds the mentions in a text, P-89 links them on pages, and P-90 serves them in the API. One function finds them:
 the page's annotations panel uses it on prose values, and the API route uses it on the text a client sends, as U-42 has
 the API reuse the pages' functions. It returns mentions, not HTML: each one's span, how it matched, and the entities it
-names. The panel then renders each span with `entity_link` (2.9), or as a choice where the span names several entities.
-Matching runs when a page or the route is requested, never at load: a load builds only what the lookup reads, beside
-the search index, so an admin's change to the settings (A-11) reaches it as it reaches search (P-44). Prose mentions
-aren't usages: the Usage tab (U-26) lists only axioms.
+names. The panel then renders each span as a link, or as a choice where the span names several entities (Links on pages,
+below). Matching runs when a page or the route is requested, never at load: a load builds only what the lookup reads,
+beside the search index, so an admin's change to the settings (A-11) reaches it as it reaches search (P-44). Prose
+mentions aren't usages: the Usage tab (U-26) lists only axioms.
 
 - **One lookup.** Entities' IRIs, CURIEs, IDs and names are all in one trie of tokens (below), and all found through it,
   so no pattern has to say what a CURIE or an ID looks like, or where an IRI ends.
@@ -4778,6 +4782,32 @@ aren't usages: the Usage tab (U-26) lists only axioms.
   - **Measured** ([P-88 findings](../research/P-88/README.md)): all of an entity's prose takes 0.3 ms at the median and
     1.2 ms at p95 on HPO and Uberon (under 20 ms at most), against N-3's 300 ms; a million characters of hostile text
     take 4 s at most, when it's all different names.
+- **Links on pages** _(P-89; `browl.prose`)_: the annotations panel's literals of prose properties, on the Overview tab
+  and the home page, are split into segments, each plain text, a link or a choice, which the templates render and
+  escape. They're kept apart from the panel's model, so the JSON API is unchanged and looks nothing up.
+  - **Where:** the properties that pre-caching classified as prose, and the built-in ones it had no string value of
+    (`PROSE_PROPERTIES`). Folded values count. A value shown as an IRI is left as it is. Values in axiom annotations
+    and on the Usage tab aren't linked.
+  - **A link** has the text as written, and the entity's display name as its tooltip if that differs. A deprecated
+    entity's isn't struck through, because the text isn't its name.
+  - **A choice** is a button that looks like a link with a dotted underline. It opens a list of the entities, each with
+    its name as a link, its CURIE, else IRI, and its types. The list is a native popover (`popovertarget`), so it opens
+    and closes, on Escape or a press outside too, without JavaScript. Its first link takes the focus (`autofocus`), so
+    the keyboard goes straight into it, though it's at the panel's end: a block can't be in a value's `<bdi>`, and
+    mentions of the same entities share one list. CSS anchor positioning puts it by the mention; browsers without that
+    show it in the window's middle. A punned IRI is one entity, with several types. If the mention may name more
+    entities than were read (`Mention.more`), the list says so, and it's a choice even if only one is left.
+  - **Which entities**, once overlaps are resolved: current ones; deprecated ones only if there's no current one and
+    `LINK_DEPRECATED` is on. If only the page's own entity is left, the mention isn't linked; among others, it's
+    listed as "this page", not as a link.
+  - **Settings** (2.12), applied at lookup, so a change needs no rebuild: `LINK_NAMES`, `LINK_STOP_WORDS`,
+    `LINK_ENTITY_TYPES` and `LINK_DEPRECATED`. Low-confidence names are never linked.
+  - **Long values:** only what's shown of a value (`MAX_LITERAL_CHARS`) is looked up, with `MAX_KEY_CHARS` more, so
+    that a longer name that the cut splits still wins over a shorter one within it. A mention that isn't wholly shown
+    isn't linked.
+  - **Limits:** at most 100,000 characters of prose, as shown, are looked up for a page (`MAX_PROSE_CHARS`), in its
+    order; the values past that are shown without links. Two pages' lookups run at once (`LOOKUP_THREADS`), and others
+    wait without a thread, because the derived database's reads share the thread pool.
 - **The route:** `POST api/v1/mentions`, access as for the other entity routes (2.13). It's read-only, but takes the
   text in the body, as text to annotate can be long; 2.13's API description says so when it's built. It takes the text,
   capped in size by a setting of its own (much larger than search's `MAX_QUERY_CHARS`, 1,000 characters), its language
