@@ -6,9 +6,9 @@ The models have only the fields browl uses, and ignore the rest. Compose publish
 (https://docs.docker.com/reference/api/engine/, `ContainerState` and `Health`).
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from enum import Enum, StrEnum, auto
+from enum import IntEnum, StrEnum, auto
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_pascal
@@ -139,7 +139,7 @@ class HealthCheck(InspectModel):
     """A container's health check, from its image or the compose file.
 
     Attributes:
-        test: The command, after how to run it; or `["NONE"]`, for no check.
+        test: The command, after how to run it; or `["NONE"]`, or nothing, for no check.
     """
 
     test: tuple[str, ...] = ()
@@ -195,14 +195,14 @@ class Container(InspectModel):
     def health(self) -> HealthStatus:
         """Return how its health check goes: `NONE` only if it has no check, not if Docker gives no result yet."""
         check = self.config.healthcheck
-        if check is None or check.test == ("NONE",):
+        if check is None or check.test in ((), ("NONE",)):
             return HealthStatus.NONE
         status = HealthStatus.NONE if self.state.health is None else self.state.health.status
         return HealthStatus.STARTING if status is HealthStatus.NONE else status
 
 
-class Readiness(Enum):
-    """Whether a service that was started is up.
+class Readiness(IntEnum):
+    """Whether a service that was started, or one of its containers, is up; the worse, the higher.
 
     Attributes:
         READY: It's healthy, or runs without a health check, or has completed, if that's all it should do.
@@ -240,13 +240,18 @@ class ServiceState:
         return self.readiness is Readiness.FAILED
 
 
-def service_state(service: str, container: Container | None, one_shot: bool) -> ServiceState:
-    """Return how `service` is doing, by its `container`, if it has one, as `up --wait` would judge it.
+def service_state(service: str, containers: Sequence[Container], one_shot: bool) -> ServiceState:
+    """Return how `service` is doing, by the worst of its `containers`, as `up --wait` would judge it.
 
     `one_shot` says whether it should complete, with status 0, rather than go on running.
     """
-    if container is None:
-        return ServiceState(service, Readiness.WAITING, "has no container")
+    states = [_container_state(service, container, one_shot) for container in containers]
+    missing = ServiceState(service, Readiness.WAITING, "has no container")
+    return max(states, key=lambda state: state.readiness, default=missing)
+
+
+def _container_state(service: str, container: Container, one_shot: bool) -> ServiceState:
+    """Return how `service` is doing, by one `container` of it (`service_state`)."""
     status, health = container.state.status, container.health()
     if status in (ContainerStatus.EXITED, ContainerStatus.DEAD):
         completed = one_shot and container.state.exit_code == 0

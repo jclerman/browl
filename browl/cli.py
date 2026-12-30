@@ -69,6 +69,8 @@ sandbox")."""
 WAIT_TIMEOUT_S: int = 300
 """How long `up` waits for the services to be healthy, once their images are pulled; and `backup` and `restore`, once
 they've started them."""
+MIN_ANSWER_S = 5.0
+"""How long `wait_until_healthy` gives Docker to answer, at least, however little of its time is left."""
 POLL_S = 1.0
 """How often `browl demo` checks whether the load has finished, and `wait_until_healthy` the services."""
 HTTP_TIMEOUT_S = 30
@@ -307,9 +309,18 @@ def _check_version(name: str, printed: str, minimum: tuple[int, int, int]) -> No
         raise CliError(f"browl needs {name} {wanted} or later, not {printed.strip()}")
 
 
-def _run(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
-    """Run `command`, which checks Docker, its output captured."""
-    return subprocess.run(command, check=False, capture_output=True, text=True)
+def _run(command: Sequence[str], deadline: float | None = None) -> subprocess.CompletedProcess[str]:
+    """Run Docker's `command`, which only reads, its output captured.
+
+    Raises:
+        CliError: It hadn't ended by the `deadline`, if given, a time of `time.monotonic`, or within `MIN_ANSWER_S`, if
+            that's later.
+    """
+    timeout = None if deadline is None else max(deadline - time.monotonic(), MIN_ANSWER_S)
+    try:
+        return subprocess.run(command, check=False, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise CliError(f"`{' '.join(command[:2])}` didn't answer in time") from None
 
 
 def check_docker() -> None:
@@ -568,18 +579,30 @@ def backed_up_volumes(config: ComposeConfig) -> dict[str, str]:
     return volumes
 
 
+def service_containers(config: ComposeConfig, deadline: float | None = None) -> dict[str, str]:
+    """Return the service of each of a deployment's containers, running or not, by the container's ID.
+
+    Those of `docker compose run` aren't a service's own, though they have its label, so they're left out.
+
+    Raises:
+        CliError: Docker couldn't list them, or not by the `deadline` (`_run`).
+    """
+    labels = (f"com.docker.compose.project={config.name}", "com.docker.compose.oneoff=False")
+    filters = [arg for label in labels for arg in ("--filter", f"label={label}")]
+    template = f'{{{{.ID}}}} {{{{.Label "{SERVICE_LABEL}"}}}}'
+    result = _run(["docker", "ps", "--all", *filters, "--format", template], deadline)
+    if result.returncode:
+        raise CliError(f"couldn't list the deployment's containers: {result.stderr.strip()}")
+    return dict(line.split(" ", 1) for line in result.stdout.splitlines())
+
+
 def created_services(config: ComposeConfig) -> list[str]:
     """Return the services of a deployment's `config` that have a container, running or not.
 
     Raises:
         CliError: Docker couldn't list them.
     """
-    labels = (f"com.docker.compose.project={config.name}", "com.docker.compose.oneoff=False")
-    filters = [arg for label in labels for arg in ("--filter", f"label={label}")]
-    result = _run(["docker", "ps", "--all", *filters, "--format", f'{{{{.Label "{SERVICE_LABEL}"}}}}'])
-    if result.returncode:
-        raise CliError(f"couldn't list the deployment's containers: {result.stderr.strip()}")
-    created = result.stdout.split()
+    created = set(service_containers(config).values())
     return [service for service in config.services if service in created]
 
 
@@ -755,57 +778,54 @@ def start_again(stack: ComposeStack, services: Sequence[str]) -> list[str]:
     return [f"the services didn't start again: {HOW_TO_START}"]
 
 
-def service_states(stack: ComposeStack, config: ComposeConfig, services: Sequence[str]) -> list[ServiceState]:
+def service_states(config: ComposeConfig, services: Sequence[str], deadline: float) -> list[ServiceState]:
     """Return how each of `services` is doing.
 
     Raises:
-        CliError: Compose or Docker failed, or printed what browl doesn't expect.
+        CliError: Docker failed, didn't answer by the `deadline` (`_run`), or printed what browl doesn't expect.
     """
     # Not the states `docker compose ps` prints: it may show one that keeps exiting as running, with no health.
-    containers = {}
-    if ids := compose_output(stack, "ps", "--all", "--quiet").split():
-        result = _run(["docker", "inspect", "--type", "container", "--format", "{{json .}}", *ids])
+    containers: dict[str, list[Container]] = {}
+    if ids := service_containers(config, deadline):
+        result = _run(["docker", "inspect", "--type", "container", "--format", "{{json .}}", *ids], deadline)
         if result.returncode:
             raise CliError(f"couldn't read the containers' states: {result.stderr.strip()}")
         try:
             read = [Container.model_validate_json(line) for line in result.stdout.splitlines()]
         except ValidationError as error:
             raise unreadable("docker inspect", error) from None
-        containers = {container.config.labels.service: container for container in read}
+        for container in read:
+            containers.setdefault(container.config.labels.service, []).append(container)
     one_shot = config.one_shot()
-    return [service_state(service, containers.get(service), service in one_shot) for service in services]
+    return [service_state(service, containers.get(service, []), service in one_shot) for service in services]
 
 
-def wait_until_healthy(stack: ComposeStack, config: ComposeConfig, services: Sequence[str], done: str) -> None:
-    """Wait until `services`, just started, are healthy, for at most `WAIT_TIMEOUT_S`.
+def wait_until_healthy(config: ComposeConfig, services: Sequence[str], done: str) -> None:
+    """Wait until `services`, just started, are healthy, for about `WAIT_TIMEOUT_S` at most.
 
     Compose's `start` has `--wait` only from 5.0.0, later than `MIN_COMPOSE`, and `up --wait` may recreate containers.
 
     Args:
-        stack: The deployment.
-        config: Its config (`compose_config`).
+        config: The deployment's config (`compose_config`).
         services: The services to wait for.
         done: What the command has done already, to begin the error's message.
 
     Raises:
-        CliError: One failed or wasn't healthy in time, or the wait was interrupted.
+        CliError: One failed or wasn't healthy in time, Docker didn't say, or the wait was interrupted.
     """
-    click.echo("Waiting for the services to be healthy…")
     deadline = time.monotonic() + WAIT_TIMEOUT_S
     try:
-        while True:
-            states = service_states(stack, config, services)
-            pending = [state for state in states if not state.ready]
-            if not pending:
-                return
-            if any(state.failed for state in pending) or time.monotonic() >= deadline:
-                described = ", ".join(f"{state.service} {state.description}" for state in pending)
-                names = " ".join(state.service for state in pending)
-                raise CliError(f"{described}. See `browl status` and `browl logs {names}`")
-            with TERMINATION.raised():
+        # From before the first output: after SIGHUP, the terminal may be gone.
+        with TERMINATION.raised():
+            click.echo("Waiting for the services to be healthy…")
+            while pending := [state for state in service_states(config, services, deadline) if not state.ready]:
+                if any(state.failed for state in pending) or time.monotonic() >= deadline:
+                    described = ", ".join(f"{state.service} {state.description}" for state in pending)
+                    names = " ".join(state.service for state in pending)
+                    raise CliError(f"{described}. See `browl status` and `browl logs {names}`")
                 time.sleep(POLL_S)
     except (CliError, KeyboardInterrupt) as error:
-        raise failure(f"{done}, but the site isn't healthy", error) from error
+        raise failure(f"{done}, but browl didn't see the site become healthy", error) from error
 
 
 @contextmanager
@@ -974,7 +994,7 @@ def backup(env_file: Path | None, output_dir: Path) -> None:
     if problems:
         raise CliError(f"the backup is complete, but {' and '.join(problems)}")
     if running:
-        wait_until_healthy(stack, config, running, "the backup is complete")
+        wait_until_healthy(config, running, "the backup is complete")
 
 
 @main.command()
@@ -986,8 +1006,8 @@ def restore(env_file: Path | None, yes: bool, folder: Path) -> None:
     """Replace the deployment's data with a backup's.
 
     FOLDER is one that `browl backup` made. Everything on the volumes it holds is deleted, after the backup is checked
-    and you confirm. The services are stopped meanwhile, then started, even if they weren't running before,
-    and it waits until they're healthy.
+    and you confirm. The services are stopped meanwhile, then started, even if they weren't running before, and it waits
+    until they're healthy.
     """
     stack, _ = deployment(env_file)
     check_docker()
@@ -1041,7 +1061,7 @@ def restore(env_file: Path | None, yes: bool, folder: Path) -> None:
         return
     if not run_to_the_end(stack, "start", *created):
         raise CliError(f"the backup is restored, but the services didn't start: {HOW_TO_START}")
-    wait_until_healthy(stack, config, created, "the backup is restored")
+    wait_until_healthy(config, created, "the backup is restored")
     click.echo("The backup is restored, and the services are healthy.")
 
 

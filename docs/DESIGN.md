@@ -4038,9 +4038,8 @@ when another backup has ended. SIGTERM and SIGHUP end either command as an error
 unless a restore has begun to delete, the services start again. Both then wait until the services they started are
 healthy, as `browl up` does, and exit with an error if they aren't (#385); they poll `docker inspect`, as `start` has
 `--wait` only from Compose 5.0.0. A rebuild of the derived data passes the health check, so it's no failure. A restore
-reads the archives as root in the container,
-as those the operator manual's script makes are root's on Linux. It needs the volumes to exist, so a mistyped project
-name is an error, not a new deployment.
+reads the archives as root in the container, as those the operator manual's script makes are root's on Linux. It needs
+the volumes to exist, so a mistyped project name is an error, not a new deployment.
 
 ### 2.13 URL space for the service's own pages
 
