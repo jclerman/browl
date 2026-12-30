@@ -23,6 +23,8 @@ env:
   # As the Makefile sets them: the versioning plugin rewrites files only for `poetry build`.
   POETRY_DYNAMIC_VERSIONING_COMMANDS: build,install,sync
   POETRY_DYNAMIC_VERSIONING_COMMANDS_NO_IO: install,sync
+  # As the Makefile's install: the cooldown (poetry.toml) can stop the versioning plugin from installing.
+  POETRY_SOLVER_MIN_RELEASE_AGE: "0"
 
 jobs:
   prepare:

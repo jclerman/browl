@@ -14,6 +14,9 @@ export POETRY_DYNAMIC_VERSIONING_COMMANDS_NO_IO ?= install,sync
 # The first command also installs the versioning plugin (pyproject.toml), which loads only from the next one, so the
 # sync installs browl with its version from git (docs/CODING-STANDARDS.md, Versions).
 .PHONY: install
+# No cooldown (poetry.toml) here: a fresh checkout's Poetry resolves the versioning plugin against its own packages, and
+# fails if any of those is newer. The dependencies come from poetry.lock, which the cooldown already applied to.
+install: export POETRY_SOLVER_MIN_RELEASE_AGE := 0
 install:  ## Install dependencies into the Poetry venv, matching poetry.lock, and the pre-commit git hook
 	poetry install --no-root
 	poetry sync
