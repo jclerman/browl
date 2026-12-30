@@ -81,6 +81,20 @@ relations:
     def: sub_property.sub references search_property.id
     cardinality: zero_or_more
     parentCardinality: exactly_one
+  - table: mention_name
+    columns: [property]
+    parentTable: search_property
+    parentColumns: [id]
+    def: mention_name.property references search_property.id
+    cardinality: zero_or_more
+    parentCardinality: exactly_one
+  - table: mention_id
+    columns: [entity]
+    parentTable: entity
+    parentColumns: [id]
+    def: mention_id.entity references entity.id
+    cardinality: zero_or_more
+    parentCardinality: exactly_one
   - table: search_value
     columns: [entity]
     parentTable: entity
@@ -393,6 +407,31 @@ comments:
       word_start: >-
         Where the key starts in the normalized value: 0 for the whole value's row, else the word's offset, so a hit
         can mark the word in the value it shows. It's in the key, so a value's word rows never merge.
+  - table: mention_trie
+    tableComment: >-
+      What finds names in a text (DESIGN.md 3, Entity mentions in prose), in one row: a trie of the tokens of every name
+      a search reads by default, of the values of the ID properties (ID_PROPERTIES), and of the entities' IRIs, CURIEs
+      and the IDs their IRIs end with. Filled by the mentions hook, and loaded once per generation
+      (browl.mentions.MentionIndex).
+    columnComments:
+      id: Always 1, so there's one row.
+      trie: The trie, as browl.trie.TokenTrie.to_bytes gives it.
+  - table: mention_name
+    tableComment: >-
+      From each name in mention_trie to the annotation values with its tokens, stored in key order. IDs have no rows
+      here (see mention_id), unless a name has the same tokens.
+    columnComments:
+      name: The name's number in the trie (browl.trie.TokenTrie.id).
+      property: The value's property (annotation_value.property), so a lookup reads only the names that count.
+      value: The value, by its rowid in annotation_value.
+  - table: mention_id
+    tableComment: >-
+      From each ID in mention_trie to the entities whose own it is: by their IRI, their CURIE, the ID their IRI ends
+      with, such as HP_0001250, or a value of an ID property (ID_PROPERTIES). Stored in key order.
+    columnComments:
+      name: The ID's number in the trie (browl.trie.TokenTrie.id), the same for all its spellings.
+      type: The entity's type (entity.type), so a lookup reads only the types that count.
+      entity: The entity (entity.id).
   - table: search_lane
     tableComment: >-
       The lanes of search_value: each (type, property, language_rank, word) group that has rows, with its longest

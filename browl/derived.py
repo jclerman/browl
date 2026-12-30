@@ -183,6 +183,22 @@ CREATE TABLE common_value (
     deprecated_of_type INTEGER NOT NULL,
     PRIMARY KEY (property, value, type)
 ) WITHOUT ROWID;
+CREATE TABLE mention_trie (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    trie BLOB NOT NULL
+);
+CREATE TABLE mention_name (
+    name INTEGER NOT NULL,
+    property INTEGER NOT NULL,
+    value INTEGER NOT NULL,
+    PRIMARY KEY (name, property, value)
+) WITHOUT ROWID;
+CREATE TABLE mention_id (
+    name INTEGER NOT NULL,
+    type TEXT NOT NULL,
+    entity INTEGER NOT NULL,
+    PRIMARY KEY (name, type, entity)
+) WITHOUT ROWID;
 CREATE TABLE edge (
     hierarchy TEXT NOT NULL,
     parent INTEGER NOT NULL,
@@ -362,21 +378,31 @@ def entities_at(connection: sqlite3.Connection, path: str, fragment: str | None 
     their host's case, or whose native and proxied URLs coincide (`browl.urls.URLMapper`). The page for such a URL lets
     the visitor choose (U-15). An IRI with several types (punning) has an entity for each.
     """
-    rows = connection.execute(
-        "SELECT id, iri, type, path, fragment, display_name, curie, undeclared, deprecated FROM entity"
-        " WHERE path = ? AND fragment IS ?"
-        " ORDER BY iri, type",
-        (path, fragment),
-    )
-    return [_entity(row) for row in rows]
+    return entities_where(connection, "path = ? AND fragment IS ?", (path, fragment))
 
 
 def entities_with_iri(connection: sqlite3.Connection, iri: str) -> list[Entity]:
     """Return the entities with this IRI, one for each of its types, by type (the `entity_iri_type` index)."""
+    return entities_where(connection, "iri = ?", (iri,))
+
+
+def placeholders(values: Collection[object]) -> str:
+    """Return a placeholder for each value, for an SQL list."""
+    return ", ".join("?" * len(values))
+
+
+def entities_where(connection: sqlite3.Connection, condition: str, parameters: Collection[Any]) -> list[Entity]:
+    """Return the entities that meet an SQL condition on `entity`, by IRI then type.
+
+    Args:
+        connection: The derived database.
+        condition: The condition, with a `?` for each value.
+        parameters: The values.
+    """
     rows = connection.execute(
         "SELECT id, iri, type, path, fragment, display_name, curie, undeclared, deprecated FROM entity"
-        " WHERE iri = ? ORDER BY type",
-        (iri,),
+        f" WHERE {condition} ORDER BY iri, type",
+        tuple(parameters),
     )
     return [_entity(row) for row in rows]
 
@@ -437,6 +463,7 @@ def build(data_dir: Path, meta: Meta, keys: Mapping[str, str]) -> Iterator[sqlit
     exit any indexes not yet created are, the database is analyzed, and the file is synced to disk and renamed to
     `derived_path`, replacing any file there. If the block, or any of that, fails, the temporary file is deleted and
     any file at `derived_path` is left as it was. The connection may be used only on the thread that called `build`.
+    However the build ends, its scratch files (`scratch_path`) are deleted.
 
     Args:
         data_dir: The data directory.
@@ -449,7 +476,7 @@ def build(data_dir: Path, meta: Meta, keys: Mapping[str, str]) -> Iterator[sqlit
     path = derived_path(data_dir, meta.generation)
     temp = path.with_name(path.name + _TEMP_SUFFIX)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp.unlink(missing_ok=True)
+    _remove_temporary(path)
     try:
         with closing(sqlite3.connect(temp, isolation_level=None)) as connection:
             # The file is thrown away if anything fails, so there's no need for a journal or for syncing until the end.
@@ -480,10 +507,26 @@ def build(data_dir: Path, meta: Meta, keys: Mapping[str, str]) -> Iterator[sqlit
                 create_indexes(connection, group)
             connection.executescript("PRAGMA analysis_limit = 1000; ANALYZE;")
         replace_durably(temp, path)
-    except BaseException:
-        temp.unlink(missing_ok=True)
-        raise
+    finally:
+        _remove_temporary(path)
     logger.info("Built the derived database for generation %d", meta.generation)
+
+
+def scratch_path(connection: sqlite3.Connection, name: str) -> Path:
+    """Return the path of a scratch file, by name, for the build of the database a connection is to.
+
+    It's beside the database, and is deleted at the build's end (`build`), or if that was cut short, with what else it
+    left (`remove_others`). Whatever writes or reads it must have ended by then.
+    """
+    [database] = [file for _, schema, file in connection.execute("PRAGMA database_list") if schema == "main"]
+    return Path(f"{database.removesuffix(_TEMP_SUFFIX)}.{name}{_TEMP_SUFFIX}")
+
+
+def _remove_temporary(path: Path) -> None:
+    """Delete the temporary files of the build of a derived database: the database's own, and any scratch files."""
+    for temp in path.parent.glob(f"{path.name}.*"):
+        if temp.suffix == _TEMP_SUFFIX:
+            temp.unlink(missing_ok=True)
 
 
 def create_indexes(connection: sqlite3.Connection, group: str) -> None:
@@ -687,6 +730,32 @@ class DerivedReader:
                 self._idle.append(connection)
                 return
         _close_all([connection])
+
+
+class PerGeneration[T]:
+    """What's read alike of every generation's derived database, kept for the newest generation asked for.
+
+    It's read once per generation, as a derived database never changes once it's current. Two threads that ask for a
+    new generation at once may each read it.
+
+    Args:
+        read: Reads it from the database.
+    """
+
+    def __init__(self, read: Callable[[sqlite3.Connection], T]) -> None:
+        """Hold nothing yet."""
+        self._read = read
+        self._kept: tuple[int, T] | None = None
+
+    def get(self, generation: int, connection: sqlite3.Connection) -> T:
+        """Return a generation's, from an earlier call if it was the newest's, else read through the connection."""
+        kept = self._kept
+        if kept is not None and kept[0] == generation:
+            return kept[1]
+        value = self._read(connection)
+        if kept is None or kept[0] < generation:
+            self._kept = (generation, value)
+        return value
 
 
 def _close_all(connections: Iterable[sqlite3.Connection]) -> None:

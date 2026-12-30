@@ -12,7 +12,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import Response
 from pydantic import ValidationError
 
-from browl.derived import PROPERTY_TYPES, TYPE_LABELS, ready_generation
+from browl.derived import PROPERTY_TYPES, TYPE_LABELS, placeholders, ready_generation
 from browl.entity_lists import EntityList, read_list_page
 from browl.enums import EntityKind, EntityType, SearchMatchedBy, kind_of
 from browl.links import EntityLink, read_entity_links
@@ -321,9 +321,9 @@ class EntityId(NamedTuple):
 
 def read_ids(connection: sqlite3.Connection, iris: Sequence[str]) -> dict[str, EntityId]:
     """Return each entity's `EntityId`, by IRI, given at most `browl.search.MAX_LIMIT` of them."""
-    placeholders = ", ".join("?" * len(iris))
     rows = connection.execute(
-        f"SELECT iri, max(curie), max(undeclared) FROM entity WHERE iri IN ({placeholders}) GROUP BY iri", list(iris)
+        f"SELECT iri, max(curie), max(undeclared) FROM entity WHERE iri IN ({placeholders(iris)}) GROUP BY iri",
+        list(iris),
     )
     return {iri: EntityId(curie, bool(undeclared)) for iri, curie, undeclared in rows}
 

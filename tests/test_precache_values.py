@@ -22,6 +22,7 @@ from browl.precache.stage import pre_caching_stage
 from browl.precache.values import (
     IAO,
     LABEL_PROPERTIES,
+    LONG_WORDS,
     OBO_IN_OWL,
     PROSE_WORDS,
     Stats,
@@ -63,10 +64,14 @@ def stats(*words: int, values: int = 1, unique: int = 1, uses: int | None = None
         (COMMENT, stats(1), {}, (True, False)),
         (SYNONYM, stats(20, values=10), {}, (False, True)),  # in the label list, however long or repeated
         (f"{EX}sub", stats(20), {f"{EX}sub": {f"{EX}mid", LABEL}}, (False, True)),  # under a label property
-        (f"{EX}short", stats(PROSE_WORDS - 1, PROSE_WORDS - 1, 30), {}, (False, True)),
+        (f"{EX}short", stats(PROSE_WORDS - 1, PROSE_WORDS - 1, LONG_WORDS), {}, (False, True)),
         (f"{EX}long", stats(1, PROSE_WORDS, PROSE_WORDS), {}, (True, False)),
         (f"{EX}even", stats(PROSE_WORDS - 1, PROSE_WORDS + 1), {}, (True, False)),  # median 8
         (f"{EX}half", stats(PROSE_WORDS - 1, PROSE_WORDS), {}, (False, True)),  # median 7.5
+        (f"{EX}notes", stats(*[1] * 8, *[LONG_WORDS + 1] * 2), {}, (True, False)),  # a fifth long
+        (f"{EX}several", stats(*[1] * 17, *[LONG_WORDS + 1] * 3), {}, (True, False)),  # just over a tenth long
+        (f"{EX}few", stats(*[1] * 9, 100), {}, (False, True)),  # a tenth long
+        (f"{EX}tail", stats(*[1] * 8, *[LONG_WORDS] * 2), {}, (False, True)),
         (DEFINITION, stats(1), {DEFINITION: {LABEL}}, (True, False)),  # the prose list, though under a label
         (f"{EX}repeats", stats(1, values=10), {f"{EX}repeats": {LABEL}}, (False, False)),  # a label's, but repeated
         (f"{EX}id", stats(1, values=1000, unique=1000), {}, (False, True)),  # each value on one entity
@@ -84,6 +89,10 @@ def stats(*words: int, values: int = 1, unique: int = 1, uses: int | None = None
         "median long",
         "median of two",
         "median of 7.5",
+        "long 90th percentile",
+        "several long",
+        "few long",
+        "90th percentile of 12",
         "prose list under a label",
         "repeated label sub-property",
         "unique",

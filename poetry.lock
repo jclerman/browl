@@ -1066,6 +1066,92 @@ files = [
 mypy_extensions = ">=1.2.0"
 
 [[package]]
+name = "marisa-trie"
+version = "1.4.2"
+description = "Static memory-efficient and fast Trie-like structures for Python."
+optional = false
+python-versions = ">=3.10"
+groups = ["main"]
+files = [
+    {file = "marisa_trie-1.4.2-cp310-cp310-macosx_10_9_x86_64.whl", hash = "sha256:bca09383811d0d6120278780bd2a6ac7702282da351d59c51dd897a0beebb71e"},
+    {file = "marisa_trie-1.4.2-cp310-cp310-macosx_11_0_arm64.whl", hash = "sha256:a769082474fcad45754f13f09b086190f0046643e53ffd8954b90cfe0500d7e6"},
+    {file = "marisa_trie-1.4.2-cp310-cp310-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:f444ac56c36be769ff18a0b733e46896d1ba9f49dc1660fa42a3806221512cf3"},
+    {file = "marisa_trie-1.4.2-cp310-cp310-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:adf1f19c7f40ba783d30dbfad09def5951765c3aa6b0fecf6d70e66c1b7d2266"},
+    {file = "marisa_trie-1.4.2-cp310-cp310-musllinux_1_2_aarch64.whl", hash = "sha256:1db8bf39a08b15d01f21c1cc84668698d1f0bc7969414129e43fb1d3a45b3d3b"},
+    {file = "marisa_trie-1.4.2-cp310-cp310-musllinux_1_2_x86_64.whl", hash = "sha256:d6e1872efb79a05e8f961b7783b74efd4972c71e05d0eebeb26e9808f087de61"},
+    {file = "marisa_trie-1.4.2-cp310-cp310-win32.whl", hash = "sha256:66b6f66a5f0111cdbc170b9350bc79abbcc7449fd6d5d608a212e962fcac0ac1"},
+    {file = "marisa_trie-1.4.2-cp310-cp310-win_amd64.whl", hash = "sha256:41becc23c75fcad2852785468cb75d94cc69a14f5a7b99ebac779937690cfd7d"},
+    {file = "marisa_trie-1.4.2-cp310-cp310-win_arm64.whl", hash = "sha256:aeb6f85dc5acd48767cd39e5f049ad3d4c7fce29bc552c788b9dce47814f1a24"},
+    {file = "marisa_trie-1.4.2-cp311-cp311-macosx_10_9_x86_64.whl", hash = "sha256:775ecc7a206ef57523a03ab1c161e4538c05b2ce854db440915f74bdd49e5442"},
+    {file = "marisa_trie-1.4.2-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:cb56ae80444332cf231b8e6d2d9d9db786dff29fd4455ddbcc31df74fe0b93ad"},
+    {file = "marisa_trie-1.4.2-cp311-cp311-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:90819a46aa8fcb8d8ac867bb0b2e42ffe74c0ca0a5a99fd94bfbff771a933587"},
+    {file = "marisa_trie-1.4.2-cp311-cp311-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:2fab78864e8e3c42982152281e8380ec19902cde681f82e65902c1964115e173"},
+    {file = "marisa_trie-1.4.2-cp311-cp311-musllinux_1_2_aarch64.whl", hash = "sha256:396d24edfb83100230ae110eddecad94d26af6de7411ee365248d87eb7931f78"},
+    {file = "marisa_trie-1.4.2-cp311-cp311-musllinux_1_2_x86_64.whl", hash = "sha256:e9acd6fe30923e82de493d827cd6e30d3c613681bb25b1d2771ad30b28541677"},
+    {file = "marisa_trie-1.4.2-cp311-cp311-win32.whl", hash = "sha256:5d2986010f4264e5b7b71afebd2fc04c82936108702131c95765adf02486fdec"},
+    {file = "marisa_trie-1.4.2-cp311-cp311-win_amd64.whl", hash = "sha256:6e9e063b884f81a195b16238ef549c8e3fe680f661e808c0d34af542c840398e"},
+    {file = "marisa_trie-1.4.2-cp311-cp311-win_arm64.whl", hash = "sha256:3757893e33457cf52ba7b107d420dd469fa66f17eaec59622935fb87a15f2b59"},
+    {file = "marisa_trie-1.4.2-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:881a862a0b4a49b907dc4aae9416cdf06146b686a42bc6eb2d0d28274e1634c0"},
+    {file = "marisa_trie-1.4.2-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:6733cb7ae32940ce1219c9909bb7624165ee9a5742e8ec2b761c0b8b49554a88"},
+    {file = "marisa_trie-1.4.2-cp312-cp312-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:8fb28392eb6fc94643cea6caf111cff71dff91f844638d016913ab975e9728d4"},
+    {file = "marisa_trie-1.4.2-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:1d82967d436e44e12d57c1bb3742372b2999cbb866451e355e6b2c6424d8780a"},
+    {file = "marisa_trie-1.4.2-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:1e4da5cc4803f2f6c0d0239e9d9ebf3adfcdb05f4c24d510211ae5939f4099b3"},
+    {file = "marisa_trie-1.4.2-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:f266288f23622fc48714e561dd76c433b599b5aace49472aeaef6c561e4f9946"},
+    {file = "marisa_trie-1.4.2-cp312-cp312-win32.whl", hash = "sha256:fc5017b7ebec4f5153902827a8e154d3b2816b0cbd1b0d414a7276fa8abe80a6"},
+    {file = "marisa_trie-1.4.2-cp312-cp312-win_amd64.whl", hash = "sha256:dca58c00a7f9cc2a083696bb2b12bf533d7c489dbdf8266bb5515abba97021f9"},
+    {file = "marisa_trie-1.4.2-cp312-cp312-win_arm64.whl", hash = "sha256:50fe6f79170f988288d05a3e3ae4417c28aa647cbc2204dea697cbfccf66ab4f"},
+    {file = "marisa_trie-1.4.2-cp313-cp313-macosx_10_13_x86_64.whl", hash = "sha256:e7c409e51191c8884bfb55bf7a7f23c75f6c74cf0356b0b3cbd4fcfc755d93ec"},
+    {file = "marisa_trie-1.4.2-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:da2d141d8fff59e83a683d7c501d1c13099ea88fda56f47b1795872a55f641ba"},
+    {file = "marisa_trie-1.4.2-cp313-cp313-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:abdb7252f2476129b6f4c118d38f32f2290498edd2881f44869e73e33c267ec7"},
+    {file = "marisa_trie-1.4.2-cp313-cp313-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:d9c82025d06ec16fa2f90f131fb44f8d3e1d22bb272c51249dbbc3730a294578"},
+    {file = "marisa_trie-1.4.2-cp313-cp313-musllinux_1_2_aarch64.whl", hash = "sha256:200b4234cb32a8ec8367ef2f1059fb43c8354487a700ae8d4468122e943eb75b"},
+    {file = "marisa_trie-1.4.2-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:6b446f72af0b2258298a2aa1c070e15244e3dd3623b3059c43a3f1354bb5722b"},
+    {file = "marisa_trie-1.4.2-cp313-cp313-win32.whl", hash = "sha256:559a7d44d9cbe9f4c753e8d3f382e1966f159c9cb41183df09aeb30460afd534"},
+    {file = "marisa_trie-1.4.2-cp313-cp313-win_amd64.whl", hash = "sha256:034ab43a3d1f2053ca9e1ce4b319890a9572ab7409f015395af1c482e6b635c5"},
+    {file = "marisa_trie-1.4.2-cp313-cp313-win_arm64.whl", hash = "sha256:778b22c8084e230ab7649510266a8f6330122639517209437669c433e1bc85f2"},
+    {file = "marisa_trie-1.4.2-cp314-cp314-macosx_10_15_x86_64.whl", hash = "sha256:509ac09aed7cbe73998d657d1fffa6aa8bf6b8a732213f10a314b6bf7b686278"},
+    {file = "marisa_trie-1.4.2-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:fb6975e6a3cf6207e3957476f425eb71f87c6cf8a2326fc23f918ff4cc8cc8aa"},
+    {file = "marisa_trie-1.4.2-cp314-cp314-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:2c36d6edd946285f75258c64e0b923e63a566d35cab97b45acf3e2a343abb8b0"},
+    {file = "marisa_trie-1.4.2-cp314-cp314-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:c13dc9a1f70ce80e932fcc830c74086112cf177e9e4c184c2773b9c9662531b7"},
+    {file = "marisa_trie-1.4.2-cp314-cp314-musllinux_1_2_aarch64.whl", hash = "sha256:0066d361d2c2b2ee226b9d87f5fbcc0bbd03bbf4f7e48160a59ae216a67c52ae"},
+    {file = "marisa_trie-1.4.2-cp314-cp314-musllinux_1_2_x86_64.whl", hash = "sha256:3993d51146265dac653f76e9a72c8da668a249acf20f70d3dadca72d16ffe234"},
+    {file = "marisa_trie-1.4.2-cp314-cp314-win32.whl", hash = "sha256:7b42a51e5c1e90e3a7eb109f04a3243c7d3a4344de509ca8ecd2b2a83ca4c10c"},
+    {file = "marisa_trie-1.4.2-cp314-cp314-win_amd64.whl", hash = "sha256:12d9bb044082ea2d5f0b4cff966ef37076fa3d4fc3e9e91f85295f67d188d70c"},
+    {file = "marisa_trie-1.4.2-cp314-cp314-win_arm64.whl", hash = "sha256:299d9442061785f393be0d474fba219efa82f0a2e97a5b3a2f460e7e2004a4f0"},
+    {file = "marisa_trie-1.4.2-cp314-cp314t-macosx_10_15_x86_64.whl", hash = "sha256:d1e406124d5c041b3b20a2d2b97f40e7c76602ea0cf718253b0e1f668f721721"},
+    {file = "marisa_trie-1.4.2-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:fcafe2d08d8b7e0318486e7fe332c76fb92d88b0336909c5d6956e3a8f236d1c"},
+    {file = "marisa_trie-1.4.2-cp314-cp314t-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:a1fa99988d8d0c610c6e776e9b25774bc5f59344e2bab1be4f1b97e95808e551"},
+    {file = "marisa_trie-1.4.2-cp314-cp314t-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:0efb60c36c998ba592fc3705d0e6de570335a20075a2b024f08c88a325c1f10a"},
+    {file = "marisa_trie-1.4.2-cp314-cp314t-musllinux_1_2_aarch64.whl", hash = "sha256:f97eaa54733977c47057a96043b925e29a5c47ebe8128845dc564915898ec892"},
+    {file = "marisa_trie-1.4.2-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:90bcf8411bc7220e31cc3e9fa117630026445c8d7f98ad83f8c42e216f507c4e"},
+    {file = "marisa_trie-1.4.2-cp314-cp314t-win32.whl", hash = "sha256:40ba3d0c388f7e61a0d1f201533ef27a40fe63336003ce7a7b46440d3797fc94"},
+    {file = "marisa_trie-1.4.2-cp314-cp314t-win_amd64.whl", hash = "sha256:f534ad03eaee72a779b57a50ca22c24b22682b4743a87627ed6387d42de71f27"},
+    {file = "marisa_trie-1.4.2-cp314-cp314t-win_arm64.whl", hash = "sha256:3f810b1fffde0a8ad64bbdbf350c22b4c1cda71822ba5f60a978239e6cf2f014"},
+    {file = "marisa_trie-1.4.2-cp315-cp315-macosx_10_15_x86_64.whl", hash = "sha256:8c383eb808fb4ed33b50ae7c67263edd1095d4d3f407694c58c518148f3a98d2"},
+    {file = "marisa_trie-1.4.2-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:9fb100615a5b72286226b760590a8550010c2f72c39470cb6413c6f8228d8599"},
+    {file = "marisa_trie-1.4.2-cp315-cp315-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:8bbbbb443c16491802fca6d11059d49614e788fc2a663525dc9b01f3896a1b23"},
+    {file = "marisa_trie-1.4.2-cp315-cp315-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:8f65ff4368ffa1df55b7977412830a3dae33b99982d05840ab1550017442684d"},
+    {file = "marisa_trie-1.4.2-cp315-cp315-musllinux_1_2_aarch64.whl", hash = "sha256:297c989f308029fa509e4bc5b3ac19b12febb483274f8dceeed3d716c59ce338"},
+    {file = "marisa_trie-1.4.2-cp315-cp315-musllinux_1_2_x86_64.whl", hash = "sha256:11b62649584bb363261b2a673c8194508da61e3a64dddac2524326136b5ecead"},
+    {file = "marisa_trie-1.4.2-cp315-cp315-win32.whl", hash = "sha256:bbb244338a986551bd40afee2cd82b90f480d661f2bc0ff8eb1771ee55c0ab73"},
+    {file = "marisa_trie-1.4.2-cp315-cp315-win_amd64.whl", hash = "sha256:97186625d57e112054764a84d1f695cf8fc89282050f72e3c84c0d279cd26a9a"},
+    {file = "marisa_trie-1.4.2-cp315-cp315-win_arm64.whl", hash = "sha256:ab4bb36d02a927efe53bf9287c00bdfa450b7a50c4979573bf4173d2aab5d223"},
+    {file = "marisa_trie-1.4.2-cp315-cp315t-macosx_10_15_x86_64.whl", hash = "sha256:2ab8e97542af11458a85ba1989d1a2b0674c0f095e1c423e8532afaa99480dc5"},
+    {file = "marisa_trie-1.4.2-cp315-cp315t-macosx_11_0_arm64.whl", hash = "sha256:c25a62d434bda21f7eb2bdc9cc29daa071bf654ae1385152739578f7963acab4"},
+    {file = "marisa_trie-1.4.2-cp315-cp315t-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:5108c5034428f188ce85aa7ce1e62ee90ad12ee60283d222c7cccc81f293f5d1"},
+    {file = "marisa_trie-1.4.2-cp315-cp315t-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:92f98f8b63441ab54ee6f7cb4c02e461d5c4cccd6a51c34cb4ac6fc2f81b42fc"},
+    {file = "marisa_trie-1.4.2-cp315-cp315t-musllinux_1_2_aarch64.whl", hash = "sha256:b7d5b605665658d93b221873c7cbf0850d34b76c2b620e1a2aabb7acf2015edf"},
+    {file = "marisa_trie-1.4.2-cp315-cp315t-musllinux_1_2_x86_64.whl", hash = "sha256:813d5ba523ea2037705f9011a46b4030c4c1d139ddf10707373e8b886cfe6fa4"},
+    {file = "marisa_trie-1.4.2-cp315-cp315t-win32.whl", hash = "sha256:096f7a5f36a2147ec174952a821930314fc5cc068530ee3062b8ee16bda70ebd"},
+    {file = "marisa_trie-1.4.2-cp315-cp315t-win_amd64.whl", hash = "sha256:5dab64f2336609b0a6f00c652f183f274c269ab08ac9b429c85f2a1d697dcccf"},
+    {file = "marisa_trie-1.4.2-cp315-cp315t-win_arm64.whl", hash = "sha256:04cecbce06e1a17462ac7940aad324057a4b10d3995b73696edf0432ad9a081e"},
+    {file = "marisa_trie-1.4.2.tar.gz", hash = "sha256:036bea00b28251e9842d91c3cd1a065038b3cd2c499a65c4201c454388d2eb5f"},
+]
+
+[package.extras]
+test = ["hypothesis", "hypothesis (>=6.136.9) ; python_version >= \"3.13\"", "pytest", "pytest-run-parallel ; python_version >= \"3.13\"", "readme_renderer"]
+
+[[package]]
 name = "markupsafe"
 version = "3.0.4"
 description = "Safely add untrusted strings to HTML/XML markup."
@@ -2802,4 +2888,4 @@ test = ["pytest", "ruff"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12"
-content-hash = "37c8c13e78e82bc0c1e5d45e31f0c34ab138978b1040a71d203ae35064b50b04"
+content-hash = "c387d88de538d0b97ff669b471acea5e179dd4cf493c357a8824a177aabff418"

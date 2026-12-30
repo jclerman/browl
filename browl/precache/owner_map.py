@@ -16,7 +16,7 @@ from enum import Enum, IntEnum, auto
 from typing import NamedTuple
 
 from browl import caches
-from browl.derived import PROPERTY_TYPES
+from browl.derived import PROPERTY_TYPES, placeholders
 from browl.enums import EntityType, UsageRootKind
 from browl.fuseki import SparqlError
 from browl.jobtypes import StageError
@@ -434,10 +434,9 @@ def _read_entities(connection: sqlite3.Connection, iris: Iterable[str]) -> dict[
     connection.execute("CREATE TEMP TABLE owner_map_iri (iri TEXT PRIMARY KEY) WITHOUT ROWID")
     try:
         connection.executemany("INSERT INTO owner_map_iri (iri) VALUES (?)", ((iri,) for iri in iris))
-        properties = ", ".join("?" * len(PROPERTY_TYPES))
         rows = connection.execute(
-            f"SELECT e.iri, min(e.id), max(e.type = ?), max(e.type IN ({properties})), max(e.type = ?)"
-            " FROM owner_map_iri AS t JOIN entity AS e ON e.iri = t.iri GROUP BY e.iri",
+            f"SELECT e.iri, min(e.id), max(e.type = ?), max(e.type IN ({placeholders(PROPERTY_TYPES)})),"
+            " max(e.type = ?) FROM owner_map_iri AS t JOIN entity AS e ON e.iri = t.iri GROUP BY e.iri",
             (EntityType.CLASS, *sorted(PROPERTY_TYPES), EntityType.NAMED_INDIVIDUAL),
         )
         return {

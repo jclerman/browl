@@ -52,14 +52,13 @@ from browl.iris import path_and_fragment
 from browl.jobs import JobRunner, ServedLoad
 from browl.jobtypes import StageError
 from browl.pages import RETRY_AFTER_S, href, read_derived
-from browl.process import free_bytes, run_process
+from browl.process import FREE_SPACE_MARGIN_BYTES, free_bytes, run_process
 from browl.rdf_formats import FORMAT_SPECS, FORMATS_DOC, RdfFormat
 from browl.robot import REASONED, jvm_limit_reason
 from browl.settings import Settings
 from browl.tasks import to_thread_shielded
 from browl.upload import (
     FORMATS,
-    FREE_SPACE_MARGIN_BYTES,
     STORED_SUFFIXES,
     UPLOADS_DIR,
     check_job_file,

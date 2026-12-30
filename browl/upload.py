@@ -37,6 +37,7 @@ from browl.enums import FileSyntax, Reasoner
 from browl.jobs import JobContext, JobRunner
 from browl.jobtypes import StageError
 from browl.outbox import OUTBOX_DIR, UPLOADS_DIR, check_regular, clear_outbox, remove_entry
+from browl.process import FREE_SPACE_MARGIN_BYTES
 from browl.settings import Settings
 
 if TYPE_CHECKING:  # python_multipart defines it only for type checkers
@@ -78,9 +79,6 @@ MAX_FIELD_BYTES = 64
 
 WRITE_BYTES = 1 << 20
 """How much of the file to buffer before each write, to keep thread hand-offs few."""
-
-FREE_SPACE_MARGIN_BYTES = 10**9
-"""Space an upload must leave free on the jobs volume, for the job's other files (`check_space`)."""
 
 IDLE_S = 60.0
 """How long the upload may go without receiving data before it fails, e.g. when the admin's laptop sleeps."""

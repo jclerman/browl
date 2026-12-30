@@ -15,7 +15,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, NonNegativeInt, PositiveInt
 
-from browl.derived import ALL_INDIVIDUALS
+from browl.derived import ALL_INDIVIDUALS, placeholders
 from browl.links import LOOKUP_BATCH, EntityLink, read_entity_links
 from browl.pager import PageNotFoundError, first_page_redirect, make_pager, page_count, read_page
 from browl.pages import (
@@ -118,16 +118,16 @@ def read_first_types(
     counts: dict[int, int] = {}
     types: dict[int, list[IRI]] = {individual: [] for individual in individuals}
     for batch in batched(types, LOOKUP_BATCH):
-        placeholders = ", ".join("?" * len(batch))
+        listed = placeholders(batch)
         # Its row under the stand-in, the only one with no `type_index`.
         counts |= connection.execute(
-            f"SELECT individual, type_count FROM member WHERE individual IN ({placeholders}) AND type_index IS NULL",
+            f"SELECT individual, type_count FROM member WHERE individual IN ({listed}) AND type_index IS NULL",
             batch,
         )
         # At most one past the cap for each, as one may be the class left out.
         for individual, iri in connection.execute(
             "SELECT t.individual, e.iri FROM member AS t JOIN entity AS e ON e.id = t.class"
-            f" WHERE t.individual IN ({placeholders}) AND t.type_index <= ? AND t.class <> ?"
+            f" WHERE t.individual IN ({listed}) AND t.type_index <= ? AND t.class <> ?"
             " ORDER BY t.individual, t.type_index",
             (*batch, MAX_MEMBER_TYPES, left_out),
         ):

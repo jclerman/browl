@@ -198,6 +198,35 @@ class SearchMatchedBy(StrEnum):
     IRI = "iri"
 
 
+class MentionMatchedBy(StrEnum):
+    """How a text mentions an entity (§3, Entity mentions in prose).
+
+    Attributes:
+        NAME: By a name-like value.
+        CURIE: By the entity's CURIE (`entity.curie`), exactly.
+        ID: By another ID of its own (`browl.mentions`): the end of its IRI, e.g. `HP_0001250`, or a value of an ID
+            property; or by any of its IDs written otherwise, such as in another case.
+        IRI: By the entity's IRI, exactly.
+    """
+
+    NAME = "name"
+    CURIE = "curie"
+    ID = "id"
+    IRI = "iri"
+
+
+class NameConfidence(StrEnum):
+    """How far a name that a text has can be taken to mean the entity it's on (§3, Entity mentions in prose).
+
+    Attributes:
+        EXACT: Its property gives names of the entity itself.
+        LOW: Its property is one of `LOW_CONFIDENCE_NAME_PROPERTIES`, or under one: it often names something else.
+    """
+
+    EXACT = "exact"
+    LOW = "low"
+
+
 class FileSyntax(StrEnum):
     """What `sniff_syntax` can find a file to be; the first three are the syntaxes accepted (A-2)."""
 

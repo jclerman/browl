@@ -48,11 +48,10 @@ from browl.jobtypes import ImportResult, StageError, UnregisteredTags
 from browl.language_tags import LANGUAGE_TAG, is_language_tag, is_registered
 from browl.ofn import MAX_DECLARED, FoundTags, InvalidIRIs, Listing, convert_ofn
 from browl.pages import is_web_iri
-from browl.process import free_bytes, run_process
+from browl.process import FREE_SPACE_MARGIN_BYTES, free_bytes, run_process
 from browl.rdf import OWL, RDF, RDFSyntaxError, invalid_iris, invalid_iris_at_end, invalid_iris_at_start
 from browl.settings import Settings
 from browl.upload import (
-    FREE_SPACE_MARGIN_BYTES,
     IDLE_S,
     SNIFF_BYTES,
     STORED_SUFFIXES,

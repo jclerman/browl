@@ -107,4 +107,4 @@ def test_name_property_iris(data_dir: Path, caplog: pytest.LogCaptureFixture) ->
         "http://example.org/name",
         "http://www.w3.org/2000/01/rdf-schema#label",
     ]
-    assert "The name property '_nope:label' isn't an IRI or a known CURIE" in caplog.text
+    assert "The property '_nope:label' isn't an IRI or a known CURIE" in caplog.text
