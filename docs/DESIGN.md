@@ -3965,6 +3965,7 @@ validated at startup (`browl/settings.py`). Lists and mappings are given as JSON
 | `LINK_STOP_WORDS` | `true` (P-89) | whether those links include names made only of stop words, such as RadLex's "with" |
 | `LINK_ENTITY_TYPES` | every type but `ontology` (P-89) | the types of entity that prose links to, of `ontology`, `class`, `object_property`, `data_property`, `annotation_property` and `named_individual`; the others are as if the ontology didn't have them |
 | `LINK_DEPRECATED` | `false` (P-89) | whether prose links to a deprecated entity, if a mention names no current one |
+| `MENTIONS_MAX_CHARS` | `100000` (P-90) | the longest text, in characters, whose mentions the JSON API finds ([3](#later), Entity mentions in prose, The route); a longer one gets 413. The request's largest body follows from it |
 | `LANGUAGE_RANKING` | `[en]` | Untagged is the reserved entry `none`, added at the end if not listed; O-5; proposed: a default an admin can override per ontology (O-13, P-44) |
 | `EXTRA_PREFIXES` | `{}` | O-11 |
 | `PAGE_CACHE_SIZE` | `2000` | `0` turns the cache off; about 50 KiB of memory a page; O-10 |
@@ -4156,6 +4157,7 @@ path leaves room for incompatible changes, such as relation trees (U-38) changin
 | `api/v1/classes`, `api/v1/object-properties`, `api/v1/data-properties`, `api/v1/annotation-properties`, `api/v1/datatypes`, `api/v1/individuals` | The same as `api/v1/entities`, with the type fixed (P-60) | API |
 | `api/v1/search?q=…` | One page of search results (U-10), below | API |
 | `api/v1/search/properties` | The properties `property=` accepts in the served ontology (P-82), below | API |
+| `POST api/v1/mentions` | The entities that a text mentions, given in the body (P-90; [3](#later), Entity mentions in prose, The route) | API |
 | `GET api/v1/users` | The users who aren't admins, by email address (P-73) | Admin |
 | `POST api/v1/users` | The user added (201), from the body's `email` | Admin |
 | `DELETE api/v1/users?email=…` | Nothing (204): removes the user, and deletes their tokens | Admin |
@@ -4265,7 +4267,8 @@ Settled in P-33:
 - **CORS.** `api/v1/` responses send `Access-Control-Allow-Origin: *` without credentials, so a page on another site
   can call the public routes, and the others with a token; a session cookie is never sent cross-origin. With
   `AUTH_DISABLED`, when no route needs a token, they send no CORS headers, and preflights aren't approved (2.11).
-  Preflights approve only `GET`, so another site's page can't change users, tokens or the caches, even with a token.
+  Preflights approve only `GET`, and only `POST` for `mentions`, which just reads, so another site's page can't change
+  users, tokens or the caches, even with a token.
 - **Errors and availability.** Errors are JSON (FastAPI's `{"detail": …}`): an unknown IRI is 404, a bad parameter 400,
   with each error's type, place and message but not the input, which JSON can't always carry back, and an unexpected
   error 500, without its details, with the CORS header too (`browl.api.server_error`, which Starlette calls outside the
@@ -4365,7 +4368,7 @@ Settled in P-33:
     schemas say so: the API's routes document 400, in either shape (FastAPI's list of validation errors, or the
     route's message), not FastAPI's 422 (`browl.api_models.bad_parameters_as_400`). 401 sends
     `WWW-Authenticate: Bearer`.
-    CORS preflights allow `GET` and the `Authorization` header.
+    CORS preflights allow `GET` (and `POST` for `mentions`, P-90) and the `Authorization` header.
 - **Not done.** Entity URLs don't answer `Accept: application/json`: their content negotiation offers only RDF formats
   (U-23, P-65), and JSON stays at the API's own URLs, which name entities by IRI, hash IRIs too. browl
   has no rate limits of its own, and none are planned _(P-72)_: an operator who needs them sets them upstream, in the
@@ -4533,7 +4536,7 @@ go into this document.
 | P-87 | Make the search index smaller: store each distinct value once, numbered in the values' sort order, and the entity types as numbers, with the same results and about the same speed; first measure size, build time and query time on RadLex and NCBITaxon, and change nothing if it isn't worth it (2.5, 2.6) | | P-41, P-42 | To do | [#388](https://github.com/jclerman/browl/issues/388) |
 | P-88 | An internal function that finds the entities mentioned in a text, by name, CURIE, ID or IRI: one tokenizer for names and text, a marisa-trie of the names, IDs, CURIEs and IRIs, and a table from each name to the annotation values it came from, both built at pre-caching; an entity's own ID before another's value; the longest of overlapping matches; guards against false ones, chosen by measuring; settings for the ID properties and for those whose names have a low confidence; a tag for names of only stop words; prose by a property's longer values too (2.6; 3, Entity mentions in prose) | U-53, U-54 | P-42, P-52 | Done | [#401](https://github.com/jclerman/browl/issues/401) |
 | P-89 | Links to the entities mentioned in prose values, on entity pages and the home page: a native popover offers a choice where a mention names several; settings turn off links by name or by names of only stop words, choose the types of entity to link, and turn on links to deprecated entities; low-confidence names aren't linked; what each term names is cached; limits on the prose and the terms looked up for a page, on what its links add to it, and on how many lookups run at once (3, Entity mentions in prose) | U-53 | P-88 | Done | [#402](https://github.com/jclerman/browl/issues/402) |
-| P-90 | An API route that finds the entity mentions in a text a client sends, of the types of entity it chooses, by low-confidence names too if asked, with each name's confidence and whether it's only stop words (3, Entity mentions in prose) | U-54 | P-88, P-33 | To do | [#403](https://github.com/jclerman/browl/issues/403) |
+| P-90 | An API route that finds the entity mentions in a text a client sends, of the types of entity it chooses, by low-confidence names too if asked, with each name's confidence and whether it's only stop words (3, Entity mentions in prose) | U-54 | P-88, P-33 | Done | [#403](https://github.com/jclerman/browl/issues/403) |
 | P-21 | Page cache keyed by generation | O-10, N-3 | P-16 | Done | [#40](https://github.com/jclerman/browl/issues/40) |
 | P-22 | Google sign-in, admin-route protection, dev no-auth mode (cancelling a job: P-36) | A-1, O-6, O-7 | P-6 | Done | [#17](https://github.com/jclerman/browl/issues/17) |
 | P-23 | Admin list management page and persistence | A-7 | P-22 | Done | [#19](https://github.com/jclerman/browl/issues/19) |
@@ -4880,19 +4883,39 @@ mentions aren't usages: the Usage tab (U-26) lists only axioms.
     them, random pages take 26 to 30 ms at p95, and those with the most prose up to 45 ms, against N-3's 300 ms.
     That was before the cache of terms. With it, `link_prose` alone takes 0.2 ms at the median instead of 0.5 ms once
     the terms are cached, and 0.8 to 0.9 ms if none are. All the terms of HPO's, Uberon's or RadLex's prose fit in it.
-- **The route:** `POST api/v1/mentions`, access as for the other entity routes (2.13). It's read-only, but takes the
-  text in the body, as text to annotate can be long; 2.13's API description says so when it's built. It takes the text,
-  capped in size by a setting of its own (much larger than search's `MAX_QUERY_CHARS`, 1,000 characters), its language
-  if known, which types of entity to find (by default, all), whether names count, which properties' (by default, those
-  the links use), and whether low-confidence ones do, and returns the mentions in text order, with each entity's IRI,
-  CURIE, display name and page URL, and the names that matched (U-54): each one's value as written, property, language
-  and confidence, and whether it's only stop words.
-  - **Spans:** each mention gives an `offset` and `length` into the text as sent, not its normalized form (which can
-    differ in length), so a client can wrap each span in a link without searching the text again. A name mentioned
-    twice is two mentions. Mentions don't overlap (the longest match wins), so a client can apply them in order.
-  - **Units:** Unicode code points by default, as Python counts them; a parameter can ask for UTF-16 code units
-    instead, as JavaScript strings count them, since the two differ for characters outside the Basic Multilingual
-    Plane. The pages' own renderer uses the code-point spans directly.
+- **The route** _(P-90; `browl.api_mentions`)_: `POST api/v1/mentions`, access as for the other entity routes (2.13). It
+  only reads, but takes the text in the body, as text to annotate can be long.
+  - **The request** has the text, and which mentions to find; an unknown field is refused. `language` is the text's, if
+    known. `names=false` leaves only IRIs, CURIEs and IDs. `type` lists the types of entity, all by default, the
+    ontology and deprecated entities included, unlike on pages: the response says each entity's types and whether it's
+    deprecated, so a client can decide.
+  - **Whose names:** `property` lists the properties, sub-properties included, whatever their confidence. One that has no
+    names to find is a 400, not ignored. By default, they're those by which pages link names (`MentionIndex.linked`), and
+    with `low_confidence=true`, the low-confidence ones too, but for the blocked. No other setting for the pages' links
+    applies, `LINK_NAMES` included.
+  - **The response** has three parts, so that what's repeated is given once: `mentions`, each with its `offset`, `length`
+    and the number of its match; `matches`, each with how it matched, its entities' IRIs, and the names that matched,
+    each with its value as written, property, language, confidence and whether it's only stop words; and `entities`, by
+    IRI, each with its name, page, CURIE, types and deprecation.
+  - **Spans** are into the text as sent, not its normalized form (which can differ in length), so a client can wrap each
+    in a link without searching the text again. A name mentioned twice is two mentions. Mentions don't overlap (the
+    longest match wins), so a client can apply them in order.
+  - **Units:** Unicode code points by default, as Python counts them; `units=utf-16` gives UTF-16 code units, as
+    JavaScript strings count them, since the two differ for characters outside the Basic Multilingual Plane.
+  - **The text's limit** is a setting, `MENTIONS_MAX_CHARS`, 100,000 characters by default; a longer one gets 413. The
+    body's limit follows from it, at 12 bytes a character, the most that JSON's escapes take, and 64 KiB for the rest.
+    A body over that gets the framework's 413, in plain text, as on the admin routes.
+  - **The response's limit** is 8 MB (`MAX_RESPONSE_BYTES`), of the JSON as sent. The mentions from the first that
+    doesn't fit are left out, and `next_offset` says where that is, so a client can send the text from there. A name's
+    value is cut at 1,000 characters, and says so (`value_truncated`). IRIs aren't cut, so a mention of entities with
+    enormous ones could be too large alone; `next_offset` is then where the text starts.
+  - **Load:** the lookup and the JSON are made in the thread pool. Texts over 5,000 characters (`UNQUEUED_CHARS`, as on
+    pages) are looked up one at a time (`LOOKUP_THREADS`), apart from the pages' own; one that waits over 10 s
+    (`LOOKUP_WAIT_S`) gets 503, with `Retry-After`. The terms' cache is shared with the pages.
+  - **Measured** ([P-90 findings](../research/P-90/README.md)): 100,000 characters of an ontology's own prose take 0.3 to
+    0.4 s and give 0.8 MB; hostile ones, 1 to 2 s and up to 5.8 MB. Beside one such text after another, a small read's
+    p95 stays under 1 ms, though a few wait up to 0.13 s. A million hostile characters would take up to 15 s, which is
+    why the default isn't higher.
 
 **Editing, and keeping the derived data current** _(post-log)_. If browl later allows editing, an edit written to
 Fuseki shows at once on every page that queries the store, but not in the derived database or the usage table

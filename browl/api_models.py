@@ -14,7 +14,7 @@ annotation, a `browl.owl` node, values keep OWL's spelling: `"type": "SubClassOf
 
 from collections.abc import Iterable, Mapping
 from enum import StrEnum
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
     AfterValidator,
@@ -25,6 +25,7 @@ from pydantic import (
     NonNegativeInt,
     PositiveInt,
     TypeAdapter,
+    model_validator,
 )
 
 import browl.annotations
@@ -42,9 +43,11 @@ from browl.enums import TokenType
 from browl.frames import AxiomGroup
 from browl.hierarchy import TreeNode
 from browl.jobtypes import ImportResult
+from browl.language_tags import LANGUAGE_TAG_EXAMPLES, is_language_tag
 from browl.links import EntityLink, no_link
 from browl.overview import shown_name
 from browl.rdf import IRI, Curie, LanguageTag, PrefixName
+from browl.search import encodable
 from browl.token_labels import MAX_LABEL_CHARS, parse_label
 
 API_TITLE = "browl JSON API"
@@ -76,6 +79,9 @@ BAD_PARAMETER = {
 }
 """The API's answer to a bad parameter, 400 (`browl.api.validation_error`), as its schema gives it."""
 
+MAX_MENTION_PROPERTIES = 100
+"""The most properties a request for a text's mentions can list."""
+
 BAD_PARAMETER_FIELDS = ("type", "loc", "msg")
 """What that answer gives of each of FastAPI's validation errors.
 
@@ -97,6 +103,12 @@ def _label(text: str) -> str:
         return parse_label(text)
     except ValueError as error:
         raise ValueError(f"a label has 1 to {MAX_LABEL_CHARS} characters, none of them control characters") from error
+
+
+def _language(tag: str) -> str:
+    if not is_language_tag(tag):
+        raise ValueError("not a language tag browl accepts, such as en, en-US or zh-Hant")
+    return tag.lower()
 
 
 EmailAddress = Annotated[str, AfterValidator(_email)]
@@ -137,6 +149,47 @@ class MatchedBy(Documented, StrEnum):
     VALUE = "value"
     CURIE = "curie"
     IRI = "iri"
+
+
+class MentionMatchedBy(Documented, StrEnum):
+    """How a text mentions an entity (`browl.enums.MentionMatchedBy`).
+
+    Attributes:
+        NAME: By a name, such as a label or synonym.
+        CURIE: By the entity's CURIE, exactly.
+        ID: By another ID of its own: the end of its IRI, or a value of an ID property; or by any of its IDs written
+            otherwise, such as in another case.
+        IRI: By the entity's IRI, exactly.
+    """
+
+    NAME = "name"
+    CURIE = "curie"
+    ID = "id"
+    IRI = "iri"
+
+
+class NameConfidence(Documented, StrEnum):
+    """How far a name found in a text can be taken to mean its entity (`browl.enums.NameConfidence`).
+
+    Attributes:
+        EXACT: Its property gives names of the entity itself.
+        LOW: This site rates its property as one whose values often name something else, such as broad synonyms.
+    """
+
+    EXACT = "exact"
+    LOW = "low"
+
+
+class TextUnits(Documented, StrEnum):
+    """What a mention's `offset` and `length` count.
+
+    Attributes:
+        CODE_POINTS: Unicode code points, as Python's strings do.
+        UTF_16: UTF-16 code units, as JavaScript's and Java's strings do.
+    """
+
+    CODE_POINTS = "code-points"
+    UTF_16 = "utf-16"
 
 
 class OWLEntityType(Documented, StrEnum):
@@ -934,6 +987,137 @@ class SearchPage(Page[SearchResult]):
     """
 
     common: list[CommonMatch] = []
+
+
+class MentionsRequest(Documented, BaseModel):
+    """A text whose mentions of entities to find, and which to find. Any other field is refused.
+
+    Attributes:
+        text: The text. The longest accepted is a setting of the site, 100,000 characters by default.
+        language: The text's language tag, such as `en`, if known: names tagged with another language aren't found.
+        names: Whether to find entities by name, or only by IRI, CURIE and ID.
+        type: The entity types to find, e.g. `class`; all if left out. Entities of other types are as if the ontology
+            didn't have them. To leave out relations such as "contains", list all but the property types.
+        property: The properties by whose values to find names, by IRI, sub-properties included. If left out, those by
+            which this site's own pages link names. It must be one that `search/properties` marks `by_default`, or a
+            sub-property of one: no others have names to find.
+        low_confidence: Whether to also find names whose confidence is `low`, such as broad synonyms. It changes
+            nothing if `property` is given, as the names of the properties listed are found whatever their confidence.
+        units: What each mention's `offset` and `length` count.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    text: Annotated[str, AfterValidator(encodable)]
+    language: Annotated[str, AfterValidator(_language), Field(examples=list(LANGUAGE_TAG_EXAMPLES))] | None = None
+    names: bool = True
+    type: Annotated[list[EntityType], Field(min_length=1)] | None = None
+    property: Annotated[list[IRI], Field(min_length=1, max_length=MAX_MENTION_PROPERTIES)] | None = None
+    low_confidence: bool = False
+    units: TextUnits = TextUnits.CODE_POINTS
+
+    @model_validator(mode="after")
+    def _names_wanted(self) -> Self:
+        if not self.names and (self.property is not None or self.low_confidence):
+            raise ValueError("property and low_confidence choose names, so they can't be given with names=false")
+        return self
+
+
+class MentionName(Documented, BaseModel):
+    """A name that a text has, as the ontology gives it.
+
+    Attributes:
+        entity: The IRI of the entity it's a name of.
+        value: It, as written in the ontology. At most `browl.api_mentions.MAX_VALUE_CHARS` (1,000) characters: a
+            longer one is cut short, and ends with "…".
+        value_truncated: Whether `value` was cut short.
+        property: The IRI of the property it's asserted with.
+        language: Its language tag; null if it has none.
+        confidence: How far it can be taken to mean the entity, by its property.
+        stop_word: Whether it's made only of common English words, such as "with" or "in", so that the text may well not
+            mean the entity. It doesn't lower `confidence`.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    entity: IRI
+    value: str
+    value_truncated: bool = False
+    property: IRI
+    language: LanguageTag | None
+    confidence: NameConfidence
+    stop_word: bool
+
+
+class MentionMatch(Documented, BaseModel):
+    """What one or more mentions match.
+
+    Attributes:
+        matched_by: How.
+        entities: The IRIs of the entities it names. If they're several, the text doesn't tell which is meant.
+        more_entities: Whether it names more entities than `browl.mentions.MAX_ENTITIES` (50), left out.
+        names: The names that matched, if `matched_by` is `name`; else empty, as a match by ID is certain. An entity can
+            have several. If there are very many, only the first of each entity's is given.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    matched_by: MentionMatchedBy
+    entities: list[IRI]
+    more_entities: bool = False
+    names: list[MentionName]
+
+
+class TextMention(Documented, BaseModel):
+    """A place in the text that mentions an entity, or one of several.
+
+    Attributes:
+        offset: Where it starts in the text as sent, from 0, in the `units` asked for.
+        length: How long it is there, in the same units.
+        match: What it matches: an index into `matches`, from 0.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    offset: NonNegativeInt
+    length: PositiveInt
+    match: NonNegativeInt
+
+
+class MentionedEntity(EntityRef):
+    """An entity that a text mentions.
+
+    Attributes:
+        name: Its name, as its page shows it: its display name, else its IRI, cut short if it's long.
+        href: Its page's root-relative link.
+        deprecated: Whether it's deprecated: its IRI is annotated `owl:deprecated` true. A mention names deprecated
+            entities only if it names no current one.
+        curie: Its CURIE; null if no prefix covers it.
+        types: Its types, all of them, whichever were asked for; a punned IRI has several.
+    """
+
+    curie: Curie | None
+    types: list[EntityType]
+
+
+class Mentions(Documented, BaseModel):
+    """The mentions of entities in a text.
+
+    Attributes:
+        mentions: The mentions, in the text's order. No two overlap: of overlapping matches, the longest is given.
+        matches: What they match, each once, however often the text has it.
+        entities: The entities that the matches name, by IRI.
+        next_offset: Null if every mention is given. If the response would be too large, the offset of the first mention
+            left out: every one before it is given. To get the rest, send the text from there on. If it's where the text
+            sent starts, that mention alone is too large to give.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    mentions: list[TextMention]
+    matches: list[MentionMatch]
+    entities: dict[IRI, MentionedEntity]
+    next_offset: NonNegativeInt | None = None
 
 
 def _link(iri: IRI, links: Mapping[IRI, EntityLink]) -> EntityLink:

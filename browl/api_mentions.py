@@ -1,0 +1,222 @@
+"""The JSON API's answer to a text: the entities it mentions (U-54; DESIGN.md §3, Entity mentions in prose, The route).
+
+`browl.mentions` finds them. This makes the response, as JSON, within a limit on its size. All of it runs in the thread
+pool, as a long text's takes a while.
+"""
+
+import logging
+import sqlite3
+from collections.abc import Callable, Collection, Iterable, Mapping
+
+import anyio
+from fastapi import HTTPException, Request, status
+from pydantic_core import to_json
+
+from browl import enums
+from browl.api_models import (
+    EntityType,
+    MentionedEntity,
+    MentionMatch,
+    MentionMatchedBy,
+    MentionName,
+    Mentions,
+    MentionsRequest,
+    NameConfidence,
+    TextMention,
+    TextUnits,
+    api_value,
+)
+from browl.derived import Entity, entities_where, placeholders, ready_generation
+from browl.links import read_entity_links
+from browl.mentions import Mention, MentionFinder, MentionIndex, MentionLookup, names_under
+from browl.pages import cut_text, links_root, read_derived
+from browl.prose import UNQUEUED_CHARS
+from browl.rdf import IRI
+
+logger = logging.getLogger(__name__)
+
+MAX_RESPONSE_BYTES = 8_000_000
+"""The largest response, in bytes. The mentions from the first that doesn't fit are left out."""
+
+MAX_VALUE_CHARS = 1_000
+"""The most characters of a name given, the `…` that ends a longer one included."""
+
+LOOKUP_THREADS = 1
+"""How many texts longer than `UNQUEUED_CHARS` are looked up at once, apart from pages' prose (`browl.prose`)."""
+
+LOOKUP_WAIT_S = 10
+"""How long such a text waits for its turn before it gets 503, in seconds; also the 503's `Retry-After`."""
+
+_ENVELOPE_BYTES = 200  # more than what the response has besides its mentions, matches and entities
+
+
+async def read_mentions(request: Request, query: MentionsRequest) -> bytes:
+    """Return the mentions in a text, as `Mentions` in JSON.
+
+    Raises:
+        HTTPException: 400, a property has no names to find; 503, other long texts are being looked up.
+        NotCurrentError: No generation is ready, or its derived database isn't current.
+    """
+    finder: MentionFinder = request.app.state.mentions
+    prefix, root = links_root(request)
+    long = len(query.text) > UNQUEUED_CHARS
+    limiter: anyio.CapacityLimiter = request.app.state.api_mention_lookups
+    if long:
+        try:
+            with anyio.fail_after(LOOKUP_WAIT_S):
+                await limiter.acquire()
+        except TimeoutError as error:
+            logger.warning("Refused a text of %d characters: others are being looked up", len(query.text))
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "The server is busy with other long texts. Try again shortly.",
+                headers={"Retry-After": str(LOOKUP_WAIT_S)},
+            ) from error
+    try:
+        # Only now, so that a text that waited is looked up in the ontology served by then.
+        state = await request.app.state.jobs.current()
+        generation = ready_generation(state)
+
+        def read(connection: sqlite3.Connection) -> bytes:
+            return find(connection, finder.index(generation, connection), query, prefix, root)
+
+        return await read_derived(request, read, state)
+    finally:
+        if long:
+            limiter.release()
+
+
+def find(connection: sqlite3.Connection, index: MentionIndex, query: MentionsRequest, prefix: str, root: str) -> bytes:
+    """Return the mentions in a text, as `Mentions` in JSON.
+
+    Args:
+        connection: The derived database.
+        index: What every lookup of the database reads alike.
+        query: The text, and which mentions to find.
+        prefix: The reserved prefix.
+        root: The app's root path, for links (`browl.pages.link_root`).
+
+    Raises:
+        HTTPException: 400, a property listed has no names to find.
+    """
+    types = tuple(enums.EntityType[each.name] for each in query.type or EntityType)
+    lookup = MentionLookup(connection, index, _name_properties(connection, index, query), types)
+    found = lookup.find(query.text, query.language)
+    return _response(connection, query.text, found, query.units, prefix, root)
+
+
+def _name_properties(connection: sqlite3.Connection, index: MentionIndex, query: MentionsRequest) -> Collection[str]:
+    """Return the IRIs of the properties whose names count: by default, those by which pages link names.
+
+    Raises:
+        HTTPException: 400, a property listed has no names to find.
+    """
+    if not query.names:
+        return ()
+    if query.property is None:
+        return index.linked | (index.low_confidence - index.blocked) if query.low_confidence else index.linked
+    under = {iri: names_under(connection, index.properties, [iri]) for iri in query.property}
+    if nameless := [iri for iri, iris in under.items() if not iris]:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, f"This ontology has no names to find by: {', '.join(nameless)}."
+        )
+    return frozenset().union(*under.values())
+
+
+def _utf_16_length(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+_LENGTH: Mapping[TextUnits, Callable[[str], int]] = {TextUnits.CODE_POINTS: len, TextUnits.UTF_16: _utf_16_length}
+
+
+def _size(value: object) -> int:
+    """Return how many bytes a value takes in a JSON list, with its comma."""
+    return len(to_json(value)) + 1
+
+
+def _response(
+    connection: sqlite3.Connection, text: str, found: Iterable[Mention], units: TextUnits, prefix: str, root: str
+) -> bytes:
+    """Return a text's mentions as `Mentions` in JSON, up to the first that would exceed `MAX_RESPONSE_BYTES`.
+
+    What a mention matches, and an entity, counts once, with the first mention that has it, whose entities are read only
+    then. So no more is read than fits, but for the last.
+    """
+    length = _LENGTH[units]
+    mentions: list[TextMention] = []
+    matches: list[MentionMatch] = []
+    entities: dict[IRI, MentionedEntity] = {}
+    # By identity, as comparing up to 50 entities and names for each mention is slow: a lookup gives the same tuples for
+    # each mention of a term. They stay alive in `found`, so no two have the same id.
+    numbers: dict[tuple[enums.MentionMatchedBy, int, int], int] = {}
+    room = MAX_RESPONSE_BYTES - _ENVELOPE_BYTES
+    offset, end = 0, 0  # of the last mention's end: in the units, and in code points
+    next_offset = None
+    for mention in found:
+        offset += length(text[end : mention.start])
+        key = mention.by, id(mention.entities), id(mention.names)
+        number = numbers.get(key, len(matches))
+        placed = TextMention(offset=offset, length=length(text[mention.start : mention.end]), match=number)
+        room -= _size(placed)
+        match, added = None, {}
+        if number == len(matches):
+            match = _match(mention)
+            new = [iri for iri in match.entities if iri not in entities]
+            added = _entities(connection, new, prefix, root)
+            room -= _size(match) + _size(added)
+        if room < 0:
+            next_offset = offset
+            break
+        mentions.append(placed)
+        if match is not None:
+            numbers[key] = number
+            matches.append(match)
+            entities |= added
+        offset, end = offset + placed.length, mention.end
+    return to_json(Mentions(mentions=mentions, matches=matches, entities=entities, next_offset=next_offset))
+
+
+def _match(mention: Mention) -> MentionMatch:
+    """Return what a mention matches as the API gives it: a punned IRI's entities are one."""
+    iris = {entity.id: entity.iri for entity in mention.entities}
+    names = [
+        MentionName(
+            entity=iris[name.entity],
+            value=cut_text(name.value, MAX_VALUE_CHARS),
+            value_truncated=len(name.value) > MAX_VALUE_CHARS,
+            property=name.property,
+            language=name.language,
+            confidence=api_value(NameConfidence, name.confidence),
+            stop_word=name.stop_word,
+        )
+        for name in mention.names
+    ]
+    return MentionMatch(
+        matched_by=api_value(MentionMatchedBy, mention.by),
+        entities=list(dict.fromkeys(iris.values())),
+        more_entities=mention.more,
+        names=list(dict.fromkeys(names)),
+    )
+
+
+def _entities(
+    connection: sqlite3.Connection, iris: Collection[IRI], prefix: str, root: str
+) -> dict[IRI, MentionedEntity]:
+    """Return entities as the API gives them, by IRI, each with all its types."""
+    if not iris:
+        return {}
+    typed: dict[IRI, list[Entity]] = {iri: [] for iri in iris}
+    for entity in entities_where(connection, f"iri IN ({placeholders(iris)})", iris):
+        typed[entity.iri].append(entity)
+    links = read_entity_links(connection, iris, prefix, root)
+    return {
+        iri: MentionedEntity(
+            name=links[iri].name,
+            href=links[iri].href,
+            deprecated=links[iri].deprecated,
+            curie=each[0].curie,
+            types=[api_value(EntityType, entity.type) for entity in each],
+        )
+        for iri, each in typed.items()
+    }

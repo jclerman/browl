@@ -21,6 +21,7 @@ import browl
 from browl import (
     admin,
     api,
+    api_mentions,
     api_tokens,
     auth,
     derived,
@@ -197,6 +198,7 @@ def create_app(
         # One entity at a time: Fuseki builds its RDF in its heap (`browl.entity_rdf.entity_rdf`).
         app.state.rdf_serializations = anyio.CapacityLimiter(1)
         app.state.mention_lookups = anyio.CapacityLimiter(prose.LOOKUP_THREADS)
+        app.state.api_mention_lookups = anyio.CapacityLimiter(api_mentions.LOOKUP_THREADS)
         app.state.requests = RequestsInProgress()
         app.state.open_streams = anyio.CapacityLimiter(settings.max_download_streams)
         app.state.renderer = renderer or RenderPool.from_settings(settings)
@@ -295,6 +297,7 @@ def create_app(
     app.include_router(api_tokens.router, prefix=reserved)
     app.include_router(api.public, prefix=reserved)
     app.include_router(api.router, prefix=reserved)
+    app.include_router(api.mentions_router(settings.mentions_max_chars), prefix=reserved)
     app.include_router(api.admin, prefix=reserved)
     app.include_router(lookup.reserved_router, prefix=reserved)
     app.include_router(trees.router, prefix=reserved)

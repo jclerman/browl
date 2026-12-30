@@ -336,6 +336,7 @@ def test_build_keys_independent_of_process(data_dir: Path, tmp_path: Path) -> No
             set(),
         ),
         ({"LINK_NAME_PROPERTIES": ["rdfs:label"], "BLOCKED_LINK_NAME_PROPERTIES": ["skos:altLabel"]}, set()),
+        ({"MENTIONS_MAX_CHARS": 1}, set()),
     ],
     ids=[
         "base url",
@@ -348,6 +349,7 @@ def test_build_keys_independent_of_process(data_dir: Path, tmp_path: Path) -> No
         "low confidence",
         "links in prose",
         "links' properties",
+        "longest text",
     ],
 )
 def test_keys_follow_settings(settings: Settings, overrides: dict[str, object], changed: set[str]) -> None:

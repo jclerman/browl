@@ -343,6 +343,44 @@ While there's no ontology to serve, the API answers 503, but for `info`, the doc
 load is running then, as during the first one, the response has `Retry-After`. A load that keeps the current ontology up
 leaves the API working.
 
+## Finding the entities a text mentions
+
+`POST /_browl/api/v1/mentions` finds the entities that any text mentions, by IRI, CURIE, ID or name, as browl does for
+the links in definitions. Unlike the other routes, it takes its options as JSON in the request's body. It changes
+nothing, so a read-only token is enough:
+
+```sh
+curl -H "Authorization: Bearer browl_…" -H "Content-Type: application/json" \
+  -d '{"text": "The left lung and the heart.", "type": ["class"]}' "https://your.site/_browl/api/v1/mentions"
+```
+
+The answer has three parts:
+
+- `mentions`: each place in the text, in order, without overlaps. `offset` and `length` say where it is in the text you
+  sent, and `match` is the number of its match, from 0.
+- `matches`: what the mentions match, each once however often the text has it: how it matched (`matched_by`), the IRIs
+  of the entities it can mean, and the names that matched.
+- `entities`: each of those entities by IRI, with its name, page (`href`), CURIE and types, and whether it's deprecated.
+
+Only `text` is required. The other options are:
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `language` | none | The text's language, such as `en`: names tagged with another language aren't found |
+| `names` | `true` | `false` finds entities only by IRI, CURIE and ID |
+| `type` | all | The types of entity to find, as a list. To leave out relations such as "contains", list all but the property types |
+| `property` | those by which pages link names | The properties whose values are names to find, as a list of IRIs, sub-properties included |
+| `low_confidence` | `false` | `true` also finds low-confidence names, such as broad, narrow and related synonyms (`LOW_CONFIDENCE_NAME_PROPERTIES` in the [settings](operator.md#settings)) |
+| `units` | `code-points` | What `offset` and `length` count. Use `utf-16` in JavaScript or Java, whose strings count some characters, such as emoji, as two |
+
+Names match by their words alone, so some matches are wrong. To help you choose, each name has its `confidence`, `exact`
+or `low`, and `stop_word`, which is true for a name made only of common words, such as "with".
+
+A text can have up to 100,000 characters, unless the site's operator changed that (`MENTIONS_MAX_CHARS`); a longer one is
+refused with a 413. If there's too much to give for a text, `next_offset` isn't null: send the text again from that
+offset on for the rest, and add it to the offsets you get. If the site is busy with other long texts, you get a 503;
+try again after the seconds in its `Retry-After`.
+
 ## Creating a token for a user
 
 You can give someone a working token, without their having to sign in first:

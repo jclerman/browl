@@ -94,6 +94,7 @@ class Settings(BaseSettings):
         link_entity_types: The types of entity that prose links to. The ontology's own is left out by default, because
             its short annotations, such as credits and OBO tools' settings, would count as its names.
         link_deprecated: Whether prose links to a deprecated entity, if a mention names no current one.
+        mentions_max_chars: The longest text, in characters, whose mentions the JSON API finds (`browl.api_mentions`).
         language_ranking: Language tags, best first, lowercased; `UNTAGGED` is appended when not listed (O-5).
         extra_prefixes: CURIE prefix → namespace, overriding the ontology's own and the built-in ones (O-11).
         page_cache_size: Rendered pages kept in memory; 0 turns the cache off (O-10).
@@ -155,6 +156,7 @@ class Settings(BaseSettings):
     link_stop_words: bool = True
     link_entity_types: list[EntityType] = [type_ for type_ in EntityType if type_ != EntityType.ONTOLOGY]
     link_deprecated: bool = False
+    mentions_max_chars: int = Field(default=100_000, gt=0)
     language_ranking: list[str] = ["en"]
     extra_prefixes: dict[PrefixName, IRI] = {}
     page_cache_size: int = Field(default=2000, ge=0)

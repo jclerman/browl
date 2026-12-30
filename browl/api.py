@@ -3,9 +3,10 @@
 Each read-only route returns, as JSON, the data an HTML page shows, from the functions that page uses. `info`,
 `ontology` and the docs are public; the rest need an API token, or the session of a user or admin
 (`browl.api_tokens.require_api_access`), and `caches`, `users` and `users/tokens` an admin's (`require_admin_access`).
-An entity is named by its IRI in the query string. Errors are JSON, `{"detail": …}`: an unknown IRI is 404, a bad
-parameter 400 (`validation_error`), an unexpected error 500 (`server_error`). While no ontology is ready, the site gate
-answers every route but `info`, the docs and `users` with 503 (`browl.pages.unavailable_json`). Responses carry
+An entity is named by its IRI in the query string. `mentions` is a POST, though it only reads, as a text can be too long
+for a query string. Errors are JSON, `{"detail": …}`: an unknown IRI is 404, a bad parameter 400 (`validation_error`),
+an unexpected error 500 (`server_error`). While no ontology is ready, the site gate answers every route but `info`, the
+docs and `users` with 503 (`browl.pages.unavailable_json`). Responses carry
 `Access-Control-Allow-Origin: *`, without credentials (`ApiCors`), unless `AUTH_DISABLED`, when the API needs no token.
 """
 
@@ -31,6 +32,7 @@ import browl
 from browl import caches, enums
 from browl.accounts import AccountStore, AlreadyListedError, NotAllowedError, NotAUserError, SeedAdminError
 from browl.admin import with_root_server
+from browl.api_mentions import read_mentions
 from browl.api_models import (
     API_TITLE,
     BAD_PARAMETER_FIELDS,
@@ -53,6 +55,8 @@ from browl.api_models import (
     Info,
     ListedIndividual,
     MatchedBy,
+    Mentions,
+    MentionsRequest,
     NewToken,
     NewUser,
     Ontology,
@@ -120,6 +124,7 @@ from browl.pages import (
     API_PATH,
     TREES,
     TreePage,
+    app_path,
     is_api,
     is_under_any,
     links_root,
@@ -176,6 +181,15 @@ MAX_PAGE = 1_000_000_000
 
 MAX_BODY_BYTES = 4096
 """The largest request body the admin routes accept: an email address and a label, with room to spare."""
+
+MENTIONS_PATH = f"{VERSION_PATH}/mentions"
+"""The route that finds the entities a text mentions, under the reserved prefix."""
+
+MAX_ESCAPED_CHAR_BYTES = 12
+"""The most bytes a character takes in JSON: escaped as two UTF-16 code units, as in `\\ud83d\\ude00`."""
+
+MENTIONS_OPTIONS_BYTES = 64 * 1024
+"""The most bytes a request for a text's mentions may take besides the text, such as the properties' IRIs."""
 
 PAGE_CACHE: Final = "page"
 """The page cache's name in the caches' statistics (`cache_stats`)."""
@@ -994,6 +1008,54 @@ async def searchable_properties(
     ]
 
 
+def mentions_router(max_chars: int) -> APIRouter:
+    """Return the router of the route that finds a text's mentions, whose body limit depends on a setting.
+
+    As for `admin`, FastAPI reads a body before it checks access, so the limit bounds what anyone can make it read.
+
+    Args:
+        max_chars: The longest text accepted (`MENTIONS_MAX_CHARS`). Every one fits in the body, however it's escaped.
+    """
+    limited = APIRouter(
+        tags=["Ontology"],
+        dependencies=[Depends(require_api_access)],
+        max_body_size=max_chars * MAX_ESCAPED_CHAR_BYTES + MENTIONS_OPTIONS_BYTES,
+    )
+
+    @limited.post(
+        f"/{MENTIONS_PATH}",
+        response_model=Mentions,
+        responses={
+            status.HTTP_413_CONTENT_TOO_LARGE: {
+                "model": ErrorMessage,
+                "description": "The text is too long. For a request far over the limit, the answer is in plain text",
+            },
+            status.HTTP_503_SERVICE_UNAVAILABLE: {
+                "model": ErrorMessage,
+                "description": "No ontology is ready, or the server is busy with other long texts",
+            },
+        },
+    )
+    async def mentions(query: MentionsRequest, request: Request) -> Response:
+        """Find the entities that a text mentions, by IRI, CURIE, ID or name. It changes nothing on the site.
+
+        Each mention says where it is in the text as sent, so you can turn each into a link without searching the text
+        again. They're found by the same rules as the links in definitions on this site's pages: whole words, ignoring
+        accents, and case but for short names. Names match by their words alone, not by the text's meaning, so some
+        matches are wrong. Each name's `confidence` and `stop_word` help you decide which to use.
+
+        Unlike the pages' links, it finds entities of every type unless `type` is given, deprecated ones included.
+        """
+        if len(query.text) > max_chars:
+            raise HTTPException(
+                status.HTTP_413_CONTENT_TOO_LARGE,
+                f"The text has {len(query.text):,} characters; the most this site accepts is {max_chars:,}.",
+            )
+        return Response(await read_mentions(request, query), media_type="application/json")
+
+    return limited
+
+
 def _no_store(response: Response) -> None:
     response.headers["Cache-Control"] = "no-store"
 
@@ -1244,6 +1306,9 @@ class ApiCors:
     site's page can use the public routes, and the others with a token. With authentication off, no route needs a
     token, so it adds nothing: another site's page could otherwise read the whole API.
 
+    Preflights approve only `GET`, and for `MENTIONS_PATH`, which only reads, only `POST`. So another site's page can't
+    change anything, even with a token.
+
     Args:
         app: The application it wraps.
         auth_disabled: Whether authentication is off (`AUTH_DISABLED`).
@@ -1253,19 +1318,24 @@ class ApiCors:
         """Wrap the app."""
         self.app = app
         self.enabled = not auth_disabled
-        self.cors = CORSMiddleware(
-            app,
-            allow_origins=["*"],
-            allow_methods=["GET"],
-            allow_headers=["Authorization"],
-            allow_credentials=False,
-            max_age=_PREFLIGHT_MAX_AGE_S,
+        self.reads, self.mentions = (
+            CORSMiddleware(
+                app,
+                allow_origins=["*"],
+                allow_methods=[method],
+                allow_headers=["Authorization"],  # and `Content-Type`, which the middleware always allows
+                allow_credentials=False,
+                max_age=_PREFLIGHT_MAX_AGE_S,
+            )
+            for method in ("GET", "POST")
         )
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Serve the request, through CORS if it's the API's."""
         if self.enabled and scope["type"] == "http" and is_api(scope):
-            await self.cors(scope, receive, send)
+            reserved = scope["app"].state.settings.reserved_prefix
+            cors = self.mentions if app_path(scope) == f"/{reserved}/{MENTIONS_PATH}" else self.reads
+            await cors(scope, receive, send)
         else:
             await self.app(scope, receive, send)
 
