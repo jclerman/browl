@@ -233,8 +233,6 @@ def test_own_entity(site: Site) -> None:
     """Check that the page's own entity isn't linked, nor a name within its name, and is "this page" in a choice."""
     assert mentions(site.show("The left lung, or lung", "LeftLung")) == [("lung", "Lung")]
     assert mentions(site.show("ex:Lung or Lung", "Lung")) == []
-    assert mentions(site.show("The Onto", "")) == []
-    assert mentions(site.show("The Onto", "Lung")) == [("The Onto", "")]
     panel = site.show("a T cell", "TCell")
     assert mentions(panel) == [("T cell", "?")]
     ((own, other),) = choices(panel)
@@ -298,6 +296,17 @@ def test_settings(site: Site, expected: list[str]) -> None:
     """Check what each setting leaves out; names of types left out don't hide others."""
     panel = site.show(f"with ex:Lung Heart_1 {NS}Lung contains the lung")
     assert [text for text, _ in mentions(panel)] == expected
+
+
+@pytest.mark.parametrize(
+    ("settings", "expected"),
+    [({}, []), ({"LINK_ENTITY_TYPES": ["ontology"]}, [("The Onto", "")])],
+    ids=["default", "on"],
+)
+def test_ontology(site: Site, expected: list[tuple[str, str]]) -> None:
+    """Check that the ontology itself is linked only by a setting, and never on its own page."""
+    assert mentions(site.show("The Onto", "Lung")) == expected
+    assert mentions(site.show("The Onto", "")) == []
 
 
 def test_language(site: Site) -> None:

@@ -86,7 +86,8 @@ class Settings(BaseSettings):
         link_names: Whether pages link the entities that prose mentions by name (`browl.prose`), not only those it
             mentions by IRI, CURIE or ID.
         link_stop_words: Whether those links include names made only of stop words (`browl.mentions.MatchedName`).
-        link_entity_types: The types of entity that prose links to.
+        link_entity_types: The types of entity that prose links to. The ontology's own is left out by default, because
+            its short annotations, such as credits and OBO tools' settings, would count as its names.
         link_deprecated: Whether prose links to a deprecated entity, if a mention names no current one.
         language_ranking: Language tags, best first, lowercased; `UNTAGGED` is appended when not listed (O-5).
         extra_prefixes: CURIE prefix → namespace, overriding the ontology's own and the built-in ones (O-11).
@@ -145,7 +146,7 @@ class Settings(BaseSettings):
     ]
     link_names: bool = True
     link_stop_words: bool = True
-    link_entity_types: list[EntityType] = list(EntityType)
+    link_entity_types: list[EntityType] = [type_ for type_ in EntityType if type_ != EntityType.ONTOLOGY]
     link_deprecated: bool = False
     language_ranking: list[str] = ["en"]
     extra_prefixes: dict[PrefixName, IRI] = {}

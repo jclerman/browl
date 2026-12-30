@@ -32,7 +32,16 @@ DEFAULTS = [
     ),
     ("link_names", True),
     ("link_stop_words", True),
-    ("link_entity_types", list(EntityType)),
+    (
+        "link_entity_types",
+        [
+            EntityType.CLASS,
+            EntityType.OBJECT_PROPERTY,
+            EntityType.DATA_PROPERTY,
+            EntityType.ANNOTATION_PROPERTY,
+            EntityType.NAMED_INDIVIDUAL,
+        ],
+    ),
     ("link_deprecated", False),
     ("language_ranking", ["en", UNTAGGED]),
     ("extra_prefixes", {}),
