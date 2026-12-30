@@ -7,6 +7,7 @@ link, or a choice among several entities, which `templates/annotations.html` ren
 import itertools
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 
 import anyio
@@ -25,12 +26,19 @@ from browl.rdf import IRI
 from browl.settings import Settings
 from browl.trie import MAX_KEY_CHARS
 
-MAX_PROSE_CHARS = 100_000
+MAX_PROSE_CHARS = 10_000
 """The most characters of prose, as shown, whose mentions are looked up for a page, in the page's order. The values past
-that are shown without links."""
+that are shown without links. The most on a page of HPO, Uberon or RadLex is 2,848 (`research/P-89`)."""
+
+MAX_CHOICES = 500
+"""The most entities that a page's choices offer in all, because each mention can name `browl.mentions.MAX_NAMES`. A
+mention whose choices would exceed that is shown as text. The most on a page of those ontologies is 17."""
+
+UNQUEUED_CHARS = 5_000
+"""The most characters of literals, as shown, with which a page's lookup doesn't wait for its turn."""
 
 LOOKUP_THREADS = 2
-"""How many pages' mentions are looked up at once, so that they leave threads for the other pages' reads."""
+"""How many lookups for pages with more than `UNQUEUED_CHARS` run at once, so that they don't hold up other pages."""
 
 
 @dataclass(frozen=True)
@@ -96,7 +104,7 @@ class LinkedProse:
 async def read_prose(
     request: Request, state: JobState, panel: AnnotationsPanel, links: Mapping[IRI, EntityLink], page_iri: str | None
 ) -> LinkedProse:
-    """Return the links in an annotations panel's prose, waiting while `LOOKUP_THREADS` other pages' are looked up.
+    """Return the links in an annotations panel's prose, after waiting for a turn if it's long (`UNQUEUED_CHARS`).
 
     Args:
         request: The request.
@@ -126,7 +134,8 @@ async def read_prose(
         index = finder.index(generation, connection)
         return link_prose(connection, index, literals, settings, page_iri, prefix, root)
 
-    async with limiter:
+    shown = sum(kept_chars(value.lexical, MAX_LITERAL_CHARS) for _, value in literals)
+    async with limiter if shown > UNQUEUED_CHARS else nullcontext():
         return await read_derived(request, read, state)
 
 
@@ -152,6 +161,7 @@ def link_prose(
     """
     prose = prose_properties(connection, {property_ for property_, _ in literals})
     found: list[tuple[tuple[IRI, LiteralValue], list[tuple[Mention, dict[IRI, list[Entity]]]]]] = []
+    offered = _Offered()
     room = MAX_PROSE_CHARS
     for property_, value in literals:
         if property_ not in prose:
@@ -171,24 +181,26 @@ def link_prose(
                 value.language,
                 settings.link_entity_types,
             )
-            if mention.end <= kept and (named := entities_to_link(mention, settings, page_iri))
+            if mention.end <= kept
+            and (named := entities_to_link(mention, settings, page_iri))
+            and (_is_link(mention, named) or offered.add(mention, named))
         ]
         if mentions:
             found.append(((property_, value), mentions))
     iris = (iri for _, mentions in found for _, named in mentions for iri in named)
     links = read_entity_links(connection, iris, prefix, root)
-    lists: dict[tuple[tuple[Choice, ...], bool], ChoiceList] = {}
+    lists: dict[_Offer, ChoiceList] = {}
 
     def segment(text: str, mention: Mention, named: Mapping[IRI, Sequence[Entity]]) -> Segment:
-        if len(named) == 1 and not mention.more:
+        if _is_link(mention, named):
             (iri,) = named
             return Segment(text, link=links[iri])
         choices = tuple(
             Choice(links[iri], entities[0].curie, _type_labels(entities), iri == page_iri)
             for iri, entities in named.items()
         )
-        key = choices, mention.more
-        return Segment(text, choice=lists.setdefault(key, ChoiceList(len(lists) + 1, *key)))
+        new = ChoiceList(len(lists) + 1, choices, mention.more)
+        return Segment(text, choice=lists.setdefault(_offer(mention, named), new))
 
     segments: dict[tuple[IRI, AnnotationValue], Sequence[Segment]] = {}
     for key, mentions in found:
@@ -201,6 +213,37 @@ def link_prose(
         parts.append(Segment(shown[end:]))
         segments[key] = [part for part in parts if part.text]
     return LinkedProse(segments, tuple(lists.values()))
+
+
+type _Offer = tuple[tuple[int, ...], bool]  # what a choice offers: the entities' ids, and whether there are more
+
+
+class _Offered:
+    """What a page's choices offer so far, each list of entities once: at most `MAX_CHOICES` entities in all."""
+
+    def __init__(self) -> None:
+        self._offers: set[_Offer] = set()
+        self._room = MAX_CHOICES
+
+    def add(self, mention: Mention, named: Mapping[IRI, Sequence[Entity]]) -> bool:
+        """Add an ambiguous mention's entities if there's room; return whether they're offered."""
+        offer = _offer(mention, named)
+        if offer in self._offers:
+            return True
+        if len(named) > self._room:
+            return False
+        self._offers.add(offer)
+        self._room -= len(named)
+        return True
+
+
+def _offer(mention: Mention, named: Mapping[IRI, Sequence[Entity]]) -> _Offer:
+    return tuple(entity.id for entities in named.values() for entity in entities), mention.more
+
+
+def _is_link(mention: Mention, named: Mapping[IRI, Sequence[Entity]]) -> bool:
+    """Return whether a mention of these entities, by IRI, is a link, rather than a choice."""
+    return len(named) == 1 and not mention.more
 
 
 def _type_labels(entities: Iterable[Entity]) -> tuple[str, ...]:

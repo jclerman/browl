@@ -4805,9 +4805,19 @@ mentions aren't usages: the Usage tab (U-26) lists only axioms.
   - **Long values:** only what's shown of a value (`MAX_LITERAL_CHARS`) is looked up, with `MAX_KEY_CHARS` more, so
     that a longer name that the cut splits still wins over a shorter one within it. A mention that isn't wholly shown
     isn't linked.
-  - **Limits:** at most 100,000 characters of prose, as shown, are looked up for a page (`MAX_PROSE_CHARS`), in its
-    order; the values past that are shown without links. Two pages' lookups run at once (`LOOKUP_THREADS`), and others
-    wait without a thread, because the derived database's reads share the thread pool.
+  - **Style:** a link looks like the page's other entity links, in the accent color. A quieter style, in the text's
+    color, was tried on dense pages and rejected (2026-12-29): it takes effort to notice which words are links.
+  - **Limits** ([P-89 findings](../research/P-89/README.md)), none reached on HPO, Uberon or RadLex:
+    - At most 10,000 characters of prose, as shown, are looked up for a page (`MAX_PROSE_CHARS`), in its order; the
+      values past that are shown without links. The most on a real page is 2,848. The worst text takes about 0.1 s at
+      this limit, and over 1 s at 100,000.
+    - A page's choices offer at most 500 entities in all (`MAX_CHOICES`), and a mention that would exceed that is
+      shown as text. Otherwise 14 KB of prose could make a page of 32 MB. The most on a real page is 17.
+    - Two lookups run at once (`LOOKUP_THREADS`) for pages with more than 5,000 characters of literals
+      (`UNQUEUED_CHARS`), and others wait without a thread. Smaller pages don't wait: if they did, they'd queue behind
+      the long ones.
+  - **Measured:** the links add 1 ms on average to a random page, and 3 to 5 ms to those with the most prose. With
+    them, random pages take 26 to 30 ms at p95, and those with the most prose up to 45 ms, against N-3's 300 ms.
 - **The route:** `POST api/v1/mentions`, access as for the other entity routes (2.13). It's read-only, but takes the
   text in the body, as text to annotate can be long; 2.13's API description says so when it's built. It takes the text,
   capped in size by a setting of its own (much larger than search's `MAX_QUERY_CHARS`, 1,000 characters), its language

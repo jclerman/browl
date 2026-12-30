@@ -462,6 +462,20 @@ def test_many_entities(site: Site) -> None:
     assert "There may be more" not in site.show("T cell")
 
 
+def test_choices_limit(site: Site, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a mention whose choices exceed the page's limit is text; repeats don't count, and links stay."""
+    many = [(f"{NS}Many{n}", LABEL, "many", None) for n in range(3)]
+    load(site.app, site.client, [*VALUES, *many])
+    text = "many, T cell, T-cell, many, Lung"
+    monkeypatch.setattr(browl.prose, "MAX_CHOICES", 5)
+    assert [found for found, _ in mentions(site.show(text))] == ["many", "T cell", "T-cell", "many", "Lung"]
+    monkeypatch.setattr(browl.prose, "MAX_CHOICES", 4)
+    panel = site.show(text)
+    assert [found for found, _ in mentions(panel)] == ["many", "many", "Lung"]
+    assert [len(each) for each in choices(panel)] == [3]
+    assert text in Elements(panel).tagged("bdi", class_="value")[0].text
+
+
 def test_api_unchanged(site: Site) -> None:
     """Check that the JSON API gives the values as they are, and lists no entity that only prose mentions."""
     text = "A T cell and a lung"
@@ -476,9 +490,15 @@ def test_api_unchanged(site: Site) -> None:
         assert not re.search(r"mention|segment|choice|#TCell|#Lung", response.text)
 
 
-def test_lookups_limited(site: Site) -> None:
-    """Check that a page waits for a free lookup without a thread, while pages without prose are served."""
-    site.annotate(literals(COMMENT, ["a lung"]))
+@pytest.mark.parametrize("long", [True, False])
+def test_lookups_limited(site: Site, monkeypatch: pytest.MonkeyPatch, long: bool) -> None:
+    """Check that a page with long prose waits for its turn, without a thread, while other pages are served.
+
+    One with little prose doesn't wait.
+    """
+    text = "a lung"
+    monkeypatch.setattr(browl.prose, "UNQUEUED_CHARS", len(text) - long)
+    site.annotate(literals(COMMENT, [text]))
     limiter: anyio.CapacityLimiter = site.app.state.mention_lookups
 
     async def wait_then_serve() -> tuple[int, bool]:
@@ -494,14 +514,14 @@ def test_lookups_limited(site: Site) -> None:
                     pages.append(await client.get("/_browl/hash", params={"path": "/onto", "fragment": "Subject"}))
 
                 group.start_soon(get)
-                await until(lambda: limiter.statistics().tasks_waiting, "the page to wait for a lookup")
+                await until(lambda: pages or limiter.statistics().tasks_waiting, "the page to be served or to wait")
                 other = await client.get("/_browl/search")
                 waited = not pages
                 for holder in holders:
                     limiter.release_on_behalf_of(holder)
             return other.status_code, waited and pages[0].status_code == 200
 
-    assert site.client.call(wait_then_serve) == (200, True)
+    assert site.client.call(wait_then_serve) == (200, long)
     assert limiter.statistics().borrowed_tokens == 0
 
 
