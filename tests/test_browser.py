@@ -13281,6 +13281,113 @@ def test_download(page: Page, live_server: Callable[[FastAPI], OwnServer], tmp_p
     expect(digest.locator("code")).to_have_text(hashlib.sha256(DOWNLOADED).hexdigest())
 
 
+# Links to the entities that prose mentions (P-89)
+
+HEART, T_CELL, T_LYMPHOCYTE = (f"{EX}/{name}" for name in ("Heart", "TCell", "TLymphocyte"))
+JS_AND_NOT = [pytest.param("js", id="js"), pytest.param("no-js", marks=NO_JS, id="no-js")]
+"""Whether JavaScript is on, for a test to run both ways."""
+
+
+def open_mentions(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> Locator:
+    """Open the page of `Heart`, whose comment mentions "T cell", which two entities are called, and return that."""
+    annotate(monkeypatch, literals(f"{RDFS}comment", ["Unlike the T cell, this isn't one: see ex:TCell."]))
+    monkeypatch.setattr(browl.overview, "_read_axioms", no_axioms)
+    names: dict[str, tuple[str | None, str | None]] = {
+        HEART: ("heart", "ex:Heart"),
+        T_CELL: ("T cell", "ex:TCell"),
+        T_LYMPHOCYTE: ("T lymphocyte", "ex:TLymphocyte"),
+    }
+    values = [(T_CELL, f"{RDFS}label", "T cell", None), (T_LYMPHOCYTE, f"{RDFS}label", "T cell", None)]
+    stage = derived_stage([(iri, EntityType.CLASS) for iri in names], names=names, annotation_values=values)
+    page.goto(f"{serve_stage(serve, stage).url}/Heart")
+    mention = page.get_by_role("button", name="T cell: choose an entity", exact=True)
+    expect(mention).to_be_visible()
+    expect(mention_choices(page)).to_be_hidden()
+    return mention
+
+
+def mention_choices(page: Page) -> Locator:
+    """Return the box of the entities that a mention in prose can mean."""
+    return page.locator(".mention-choices")
+
+
+@pytest.mark.parametrize("js", JS_AND_NOT)
+def test_mention_choice_by_keyboard(
+    page: Page, live_server: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch, js: str
+) -> None:
+    """Check that an ambiguous mention's choices open, are gone through, closed and followed by keyboard alone."""
+    mention = open_mentions(page, live_server, monkeypatch)
+    first, second = (mention_choices(page).get_by_role("link", name=name) for name in ("T cell", "T lymphocyte"))
+    mention.focus()
+    page.keyboard.press("Enter")
+    expect(mention_choices(page)).to_be_visible()
+    expect(first).to_be_focused()
+    page.keyboard.press(tab_key(page))
+    expect(second).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(mention_choices(page)).to_be_hidden()
+    expect(mention).to_be_focused()
+    page.keyboard.press("Space")
+    expect(first).to_be_focused()
+    page.keyboard.press(tab_key(page))
+    expect(second).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page.locator("main h1")).to_have_text("T lymphocyte")
+
+
+def check_choice_by_pointer(page: Page, mention: Locator) -> None:
+    """Check that an ambiguous mention's choices open and close, and that one is followed, by pointer alone.
+
+    They open under the mention, where the browser can place them so.
+    """
+    box = mention_choices(page)
+    mention.click()
+    expect(box).to_be_visible()
+    if page.evaluate("CSS.supports('position-area', 'block-end span-inline-end')"):
+        gap = mention.evaluate(
+            """(mention) => {
+                const box = document.querySelector(".mention-choices").getBoundingClientRect();
+                const { bottom, left } = mention.getBoundingClientRect();
+                return [box.top - bottom, box.left - left];
+            }"""
+        )
+        assert gap == [pytest.approx(4, abs=1), pytest.approx(0, abs=1)]
+    page.locator("main h1").click()
+    expect(box).to_be_hidden()
+    mention.click()
+    expect(box).to_be_visible()
+    mention.click()
+    expect(box).to_be_hidden()
+    mention.click()
+    box.get_by_role("link", name="T lymphocyte").click()
+    expect(page.locator("main h1")).to_have_text("T lymphocyte")
+
+
+def test_mention_choice_by_pointer(
+    page: Page, live_server: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch, clicks_focus: bool
+) -> None:
+    """Check an ambiguous mention's choices by pointer, whether or not a click focuses the button."""
+    check_choice_by_pointer(page, open_mentions(page, live_server, monkeypatch))
+
+
+@NO_JS
+def test_mention_choice_by_pointer_no_js(
+    page: Page, live_server: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Check an ambiguous mention's choices by pointer without JavaScript."""
+    check_choice_by_pointer(page, open_mentions(page, live_server, monkeypatch))
+
+
+def test_mention_link_followed(
+    page: Page, live_server: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Check that an unambiguous mention is a link to its entity, and that a closed choice takes no focus on load."""
+    open_mentions(page, live_server, monkeypatch)
+    assert page.evaluate("document.activeElement === document.body")
+    page.get_by_role("link", name="ex:TCell", exact=True).click()
+    expect(page.locator("main h1")).to_have_text("T cell")
+
+
 # Accessibility: an axe-core scan of every page and state (P-55, U-17)
 
 AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]
@@ -13377,6 +13484,13 @@ def open_values_folded(page: Page, serve: Callable[[FastAPI], OwnServer], monkey
     monkeypatch.setattr(browl.overview, "_read_axioms", no_axioms)
     page.goto(f"{serve_routing(serve).url}{THING}")
     expect(page.locator("main .list-fold")).to_have_count(1)
+
+
+@scans("overview, mention's choices")
+def open_mention_choices(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open an entity page whose prose has a link and an ambiguous mention, and open its choices (P-89)."""
+    open_mentions(page, serve, monkeypatch).click()
+    expect(mention_choices(page)).to_be_visible()
 
 
 @scans("overview, tree expanded")
