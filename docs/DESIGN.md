@@ -4888,8 +4888,9 @@ mentions aren't usages: the Usage tab (U-26) lists only axioms.
   - **The request** has the text, and which mentions to find; an unknown field is refused. `language` is the text's, if
     known. `names=false` leaves only IRIs, CURIEs and IDs. `type` lists the types of entity: by default, all but
     the ontology itself, for the same reason as on pages (`browl.settings.MENTIONED_TYPES` is the default of both), whatever
-    `LINK_ENTITY_TYPES` is. Deprecated entities are found, unlike on pages by default: the response says which are, so a
-    client can decide.
+    `LINK_ENTITY_TYPES` is. Deprecated entities are found, unlike on pages by default, and the response says which
+    are; `deprecated=false` leaves them out, though they still hide shorter names within theirs. `stop_words=false` leaves
+    out names of only stop words before overlaps are resolved, which a client can't do from the response.
   - **Whose names:** `property` lists the properties, sub-properties included, whatever their confidence. One that has no
     names to find is a 400, not ignored. By default, they're those by which pages link names (`MentionIndex.linked`), and
     with `low_confidence=true`, the low-confidence ones too, but for the blocked. No other setting for the pages' links

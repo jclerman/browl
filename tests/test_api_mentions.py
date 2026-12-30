@@ -240,9 +240,19 @@ def test_language(client: TestClient) -> None:
 
 
 def test_deprecated(client: TestClient) -> None:
-    """Check that a deprecated entity is found, and marked."""
+    """Check that a deprecated entity is found and marked, or if left out, still hides names within its own."""
+    load(client, [*VALUES, (f"{NS}Thing", LABEL, "thing", None)])
     body = find(client, "old thing")
+    assert body["entities"].keys() == {f"{NS}Old"}
     assert body["entities"][f"{NS}Old"]["deprecated"] is True
+    assert found(client, "old thing, thing", deprecated=False) == [("thing", ["Thing"])]
+
+
+def test_stop_words_left_out(client: TestClient) -> None:
+    """Check that names of only stop words can be left out, and then hide nothing that overlaps them."""
+    load(client, [*VALUES, (f"{NS}WithThe", LABEL, "with the", None), (f"{NS}TheLung", LABEL, "the lung", None)])
+    assert found(client, "with the lung") == [("with the", ["WithThe"]), ("lung", ["Lung"])]
+    assert found(client, "with the lung", stop_words=False) == [("the lung", ["TheLung"])]
 
 
 @pytest.mark.parametrize(

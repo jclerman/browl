@@ -100,7 +100,14 @@ def find(connection: sqlite3.Connection, index: MentionIndex, query: MentionsReq
         HTTPException: 400, a property listed has no names to find.
     """
     types = tuple(enums.EntityType[each.name] for each in query.type)
-    lookup = MentionLookup(connection, index, _name_properties(connection, index, query), types)
+    lookup = MentionLookup(
+        connection,
+        index,
+        _name_properties(connection, index, query),
+        types,
+        deprecated=query.deprecated,
+        stop_words=query.stop_words,
+    )
     found = lookup.find(query.text, query.language)
     return _response(connection, query.text, found, query.units, prefix, root)
 

@@ -3645,6 +3645,12 @@
         "additionalProperties": false,
         "description": "A text whose mentions of entities to find, and which to find. Any other field is refused.",
         "properties": {
+          "deprecated": {
+            "default": true,
+            "description": "Whether to give mentions that name only deprecated entities. If not, their text is still taken: a shorter name within it isn't found instead.",
+            "title": "Deprecated",
+            "type": "boolean"
+          },
           "language": {
             "anyOf": [
               {
@@ -3698,6 +3704,12 @@
             ],
             "description": "The properties by whose values to find names, by IRI, sub-properties included. If left out, those by which this site's own pages link names. It must be one that `search/properties` marks `by_default`, or a sub-property of one: no others have names to find.",
             "title": "Property"
+          },
+          "stop_words": {
+            "default": true,
+            "description": "Whether to find names made only of common English words, such as \"with\". If not, they're as if the ontology didn't have them, so they can't hide a mention that overlaps them.",
+            "title": "Stop Words",
+            "type": "boolean"
           },
           "text": {
             "description": "The text. The longest accepted is a setting of the site, 100,000 characters by default.",
@@ -7980,7 +7992,7 @@
     },
     "/_browl/api/v1/mentions": {
       "post": {
-        "description": "Find the entities that a text mentions, by IRI, CURIE, ID or name. It changes nothing on the site.\n\nEach mention says where it is in the text as sent, so you can turn each into a link without searching the text\nagain. They're found by the same rules as the links in definitions on this site's pages: whole words, ignoring\naccents, and case but for short names. Names match by their words alone, not by the text's meaning, so some\nmatches are wrong. Each name's `confidence` and `stop_word` help you decide which to use.\n\nUnlike the pages' links by default, it finds deprecated entities too, where a mention names no current one.",
+        "description": "Find the entities that a text mentions, by IRI, CURIE, ID or name. It changes nothing on the site.\n\nEach mention says where it is in the text as sent, so you can turn each into a link without searching the text\nagain. They're found by the same rules as the links in definitions on this site's pages: whole words, ignoring\naccents, and case but for short names. Names match by their words alone, not by the text's meaning, so some\nmatches are wrong. Each name's `confidence` and `stop_word` help you decide which to use.\n\nUnlike the pages' links by default, it finds deprecated entities too, where a mention names no current one,\nunless `deprecated` is false.",
         "operationId": "mentions__browl_api_v1_mentions_post",
         "requestBody": {
           "content": {

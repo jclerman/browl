@@ -1005,6 +1005,10 @@ class MentionsRequest(Documented, BaseModel):
             sub-property of one: no others have names to find.
         low_confidence: Whether to also find names whose confidence is `low`, such as broad synonyms. It changes
             nothing if `property` is given, as the names of the properties listed are found whatever their confidence.
+        stop_words: Whether to find names made only of common English words, such as "with". If not, they're as if the
+            ontology didn't have them, so they can't hide a mention that overlaps them.
+        deprecated: Whether to give mentions that name only deprecated entities. If not, their text is still taken: a
+            shorter name within it isn't found instead.
         units: What each mention's `offset` and `length` count.
     """
 
@@ -1016,6 +1020,8 @@ class MentionsRequest(Documented, BaseModel):
     type: Annotated[list[EntityType], Field(min_length=1)] = [api_value(EntityType, type_) for type_ in MENTIONED_TYPES]
     property: Annotated[list[IRI], Field(min_length=1, max_length=MAX_MENTION_PROPERTIES)] | None = None
     low_confidence: bool = False
+    stop_words: bool = True
+    deprecated: bool = True
     units: TextUnits = TextUnits.CODE_POINTS
 
     @model_validator(mode="after")

@@ -1044,7 +1044,8 @@ def mentions_router(max_chars: int) -> APIRouter:
         accents, and case but for short names. Names match by their words alone, not by the text's meaning, so some
         matches are wrong. Each name's `confidence` and `stop_word` help you decide which to use.
 
-        Unlike the pages' links by default, it finds deprecated entities too, where a mention names no current one.
+        Unlike the pages' links by default, it finds deprecated entities too, where a mention names no current one,
+        unless `deprecated` is false.
         """
         if len(query.text) > max_chars:
             raise HTTPException(
