@@ -4794,12 +4794,14 @@ mentions aren't usages: the Usage tab (U-26) lists only axioms.
     its name as a link, its CURIE, else IRI, and its types. The list is a native popover (`popovertarget`), so it opens
     and closes, on Escape or a press outside too, without JavaScript. Its first link takes the focus (`autofocus`), so
     the keyboard goes straight into it, though it's at the panel's end: a block can't be in a value's `<bdi>`, and
-    mentions of the same entities share one list. CSS anchor positioning puts it by the mention; browsers without that
-    show it in the window's middle. A punned IRI is one entity, with several types. If the mention may name more
-    entities than were read (`Mention.more`), the list says so, and it's a choice even if only one is left.
+    mentions of the same entities by the same name share one list. CSS anchor positioning puts it by the mention;
+    browsers without that show it in the window's middle. A punned IRI is one entity, with several types. If the mention
+    may name more entities than were read (`Mention.more`), the list says so, and it's a choice even if only one is
+    left.
   - **Which entities**, once overlaps are resolved: current ones; deprecated ones only if there's no current one and
     `LINK_DEPRECATED` is on. If only the page's own entity is left, the mention isn't linked; among others, it's
-    listed as "this page", not as a link.
+    listed as "this page", not as a link. A choice lists first those whose display name is the text, so "mass" before
+    "breast mass", then the others by display name.
   - **Settings** (2.12), applied at lookup, so a change needs no rebuild: `LINK_NAMES`, `LINK_STOP_WORDS`,
     `LINK_ENTITY_TYPES` and `LINK_DEPRECATED`. Low-confidence names are never linked.
   - **Long values:** only what's shown of a value (`MAX_LITERAL_CHARS`) is looked up, with `MAX_KEY_CHARS` more, so
@@ -4808,8 +4810,8 @@ mentions aren't usages: the Usage tab (U-26) lists only axioms.
   - **Style:** a link looks like the page's other entity links, in the accent color. A quieter style, in the text's
     color, was tried on dense pages and rejected (2026-12-29): it takes effort to notice which words are links.
   - **Limits** ([P-89 findings](../research/P-89/README.md)), none reached on HPO, Uberon or RadLex:
-    - At most 10,000 characters of prose, as shown, are looked up for a page (`MAX_PROSE_CHARS`), in its order; the
-      values past that are shown without links. The most on a real page is 2,848. The worst text takes about 0.1 s at
+    - At most 20,000 characters of prose, as shown, are looked up for a page (`MAX_PROSE_CHARS`), in its order; the
+      values past that are shown without links. The most on a real page is 2,848. The worst text takes about 0.2 s at
       this limit, and over 1 s at 100,000.
     - A page's choices offer at most 500 entities in all (`MAX_CHOICES`), and a mention that would exceed that is
       shown as text. Otherwise 14 KB of prose could make a page of 32 MB. The most on a real page is 17.

@@ -4,7 +4,8 @@ What the links to entities that prose mentions (P-89, [#402](https://github.com/
 ontologies, whether `browl.prose`'s two limits are right, and how much of real prose becomes links. How mentions are
 found was measured in [P-88](../P-88/README.md). Measured 2026-12-29, on the branch at ed448292.
 
-The limits recommended here were then adopted (DESIGN.md §3), so these are the measurements from before that.
+The limits recommended here were then adopted (DESIGN.md §3), but with
+20,000 characters of prose, so these are the measurements from before that.
 
 ## Findings
 

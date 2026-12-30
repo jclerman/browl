@@ -247,7 +247,7 @@ def test_own_entity(site: Site) -> None:
 def test_pun_in_choice(site: Site) -> None:
     """Check that a punned IRI is one choice, with its types."""
     load(site.app, site.client, [*VALUES, (f"{NS}Lung", EXACT, "punned", None)])
-    assert choices(site.show("punned")) == [["Lung ex:Lung · Class", "punned ex:Pun · Class, Named individual"]]
+    assert choices(site.show("punned")) == [["punned ex:Pun · Class, Named individual", "Lung ex:Lung · Class"]]
 
 
 OLD_TEXT = f"heart, old lung, ex:Old, {NS}Old"
@@ -460,6 +460,19 @@ def test_many_entities(site: Site) -> None:
     assert [len(each) for each in choices(panel)] == [MAX_NAMES]
     assert "There may be more" in panel
     assert "There may be more" not in site.show("T cell")
+
+
+def test_choices_order(site: Site) -> None:
+    """Check that a choice lists first the entities with the text as their display name, then the others by name."""
+    masses = [("A", "lung mass"), ("B", "Breast mass"), ("C", "Mass"), ("D", "mass effect")]
+    values = [
+        (f"{NS}{id_}", property_, value, None)
+        for id_, name in masses
+        for property_, value in ((LABEL, name), (EXACT, "mass"))
+    ]
+    load(site.app, site.client, [*VALUES, *values])
+    ((*listed,),) = choices(site.show("a mass"))
+    assert [each.partition(" ex:")[0] for each in listed] == ["Mass", "Breast mass", "lung mass", "mass effect"]
 
 
 def test_choices_limit(site: Site, monkeypatch: pytest.MonkeyPatch) -> None:

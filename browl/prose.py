@@ -9,6 +9,7 @@ import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 import anyio
 from fastapi import Request
@@ -24,9 +25,10 @@ from browl.pages import MAX_LITERAL_CHARS, cut_text, kept_chars, links_root, rea
 from browl.precache.values import PROSE_PROPERTIES
 from browl.rdf import IRI
 from browl.settings import Settings
+from browl.tokenizer import words
 from browl.trie import MAX_KEY_CHARS
 
-MAX_PROSE_CHARS = 10_000
+MAX_PROSE_CHARS = 20_000
 """The most characters of prose, as shown, whose mentions are looked up for a page, in the page's order. The values past
 that are shown without links. The most on a page of HPO, Uberon or RadLex is 2,848 (`research/P-89`)."""
 
@@ -60,11 +62,11 @@ class Choice:
 
 @dataclass(frozen=True)
 class ChoiceList:
-    """The entities to choose from, shared by all of a page's mentions that name the same ones.
+    """The entities to choose from, shared by all of a page's mentions that name the same ones by the same name.
 
     Attributes:
         number: Its number on the page, from 1, which its element's ID ends with.
-        choices: The entities, by IRI.
+        choices: The entities: first those whose display name is the mention's text, then by display name.
         more: Whether the mention can name others too (`browl.mentions.Mention.more`).
     """
 
@@ -183,7 +185,10 @@ def link_prose(
             )
             if mention.end <= kept
             and (named := entities_to_link(mention, settings, page_iri))
-            and (_is_link(mention, named) or offered.add(mention, named))
+            and (
+                _is_link(mention, named)
+                or offered.add(_offer(value.lexical[mention.start : mention.end], mention, named), len(named))
+            )
         ]
         if mentions:
             found.append(((property_, value), mentions))
@@ -195,12 +200,15 @@ def link_prose(
         if _is_link(mention, named):
             (iri,) = named
             return Segment(text, link=links[iri])
-        choices = tuple(
-            Choice(links[iri], entities[0].curie, _type_labels(entities), iri == page_iri)
-            for iri, entities in named.items()
-        )
-        new = ChoiceList(len(lists) + 1, choices, mention.more)
-        return Segment(text, choice=lists.setdefault(_offer(mention, named), new))
+        offer = _offer(text, mention, named)
+        if offer not in lists:
+            choices = [
+                Choice(links[iri], entities[0].curie, _type_labels(entities), iri == page_iri)
+                for iri, entities in named.items()
+            ]
+            choices.sort(key=lambda choice: _place(choice.link.name, offer.name))
+            lists[offer] = ChoiceList(len(lists) + 1, tuple(choices), mention.more)
+        return Segment(text, choice=lists[offer])
 
     segments: dict[tuple[IRI, AnnotationValue], Sequence[Segment]] = {}
     for key, mentions in found:
@@ -215,30 +223,47 @@ def link_prose(
     return LinkedProse(segments, tuple(lists.values()))
 
 
-type _Offer = tuple[tuple[int, ...], bool]  # what a choice offers: the entities' ids, and whether there are more
+class _Offer(NamedTuple):
+    """What decides a choice's list, which mentions that agree on it share.
+
+    Attributes:
+        name: The words of the text, normalized, because entities with that name come first.
+        entities: The entities' ids.
+        more: Whether there are more (`Mention.more`).
+    """
+
+    name: tuple[str, ...]
+    entities: tuple[int, ...]
+    more: bool
 
 
 class _Offered:
-    """What a page's choices offer so far, each list of entities once: at most `MAX_CHOICES` entities in all."""
+    """What a page's choices offer so far, each list once: at most `MAX_CHOICES` entities in all."""
 
     def __init__(self) -> None:
         self._offers: set[_Offer] = set()
         self._room = MAX_CHOICES
 
-    def add(self, mention: Mention, named: Mapping[IRI, Sequence[Entity]]) -> bool:
-        """Add an ambiguous mention's entities if there's room; return whether they're offered."""
-        offer = _offer(mention, named)
+    def add(self, offer: _Offer, size: int) -> bool:
+        """Add a list of this many entities if there's room; return whether it's offered."""
         if offer in self._offers:
             return True
-        if len(named) > self._room:
+        if size > self._room:
             return False
         self._offers.add(offer)
-        self._room -= len(named)
+        self._room -= size
         return True
 
 
-def _offer(mention: Mention, named: Mapping[IRI, Sequence[Entity]]) -> _Offer:
-    return tuple(entity.id for entities in named.values() for entity in entities), mention.more
+def _offer(text: str, mention: Mention, named: Mapping[IRI, Sequence[Entity]]) -> _Offer:
+    """Return what decides the list of a mention with this text."""
+    ids = tuple(entity.id for entities in named.values() for entity in entities)
+    return _Offer(tuple(words(text)), ids, mention.more)
+
+
+def _place(name: str, wanted: tuple[str, ...]) -> tuple[bool, str]:
+    """Return an entity's sort key in a list, by its display name: first those with the name wanted, then by name."""
+    return tuple(words(name)) != wanted, name.casefold()
 
 
 def _is_link(mention: Mention, named: Mapping[IRI, Sequence[Entity]]) -> bool:
