@@ -1896,9 +1896,9 @@ A blank value (only spaces, tabs and line breaks) is skipped, as its links would
 The ontology's display name is its title (2.5, The ontology's IRI) if it has one. It is computed during pre-caching,
 so link text costs nothing at render time.
 
-**Name properties** are given as IRIs or CURIEs, as `ID_PROPERTIES` and `LOW_CONFIDENCE_NAME_PROPERTIES` are. A CURIE is
-expanded with the built-in prefixes and `EXTRA_PREFIXES`, not the ontology's own, so a setting means the same whatever
-is loaded; one whose prefix is unknown, so that it's still not an IRI, is left out, with a warning.
+**Name properties** are given as IRIs or CURIEs, as in the other settings that list properties. A CURIE is expanded with
+the built-in prefixes and `EXTRA_PREFIXES`, not the ontology's own, so a setting means the same whatever is loaded; one
+whose prefix is unknown, so that it's still not an IRI, is left out, with a warning.
 
 **Settings that hold IRIs** are checked at startup, so a malformed one stops browl starting rather than going wrong
 later: `EXTRA_PREFIXES`' names must be prefix names, and its namespaces IRIs by the same rule as a load's (2.4, "IRIs";
@@ -3959,7 +3959,9 @@ validated at startup (`browl/settings.py`). Lists and mappings are given as JSON
 | `NAME_PROPERTIES` | `[rdfs:label]` | ordered; O-4; proposed: a default an admin can override per ontology (O-13, P-44) |
 | `ID_PROPERTIES` | `[oboInOwl:id]` (P-88) | annotation properties, sub-properties included, whose values are an entity's own IDs, by which text can mention it ([3](#later), Entity mentions in prose), e.g. RadLex's `RadLexID`; a change rebuilds the derived data. P-44 can let an admin override it per ontology |
 | `LOW_CONFIDENCE_NAME_PROPERTIES` | `[oboInOwl:hasBroadSynonym, oboInOwl:hasNarrowSynonym, oboInOwl:hasRelatedSynonym]` (P-88) | annotation properties, sub-properties included, whose values often name something else than their entity: names found in text by them have a low confidence, and by default aren't looked for ([3](#later), Entity mentions in prose); applied at lookup, so a change needs no rebuild. P-44 can let an admin override it per ontology |
-| `LINK_NAMES` | `true` (P-89) | whether prose on pages links the entities it mentions by name ([3](#later), Entity mentions in prose); off, only those by IRI, CURIE and ID. This and the next three are applied at lookup, so a change needs no rebuild; P-44 can let an admin override them |
+| `LINK_NAMES` | `true` (P-89) | whether prose on pages links the entities it mentions by name ([3](#later), Entity mentions in prose); off, only those by IRI, CURIE and ID. This and the next five are applied at lookup, so a change needs no rebuild; P-44 can let an admin override them |
+| `LINK_NAME_PROPERTIES` | `[]` (P-89) | annotation properties, sub-properties included, by whose values those links by name are found; if empty, browl guesses: every property that a search reads by default (2.6), but for `LOW_CONFIDENCE_NAME_PROPERTIES`. One that a search doesn't read by default has no names to find, so it's logged |
+| `BLOCKED_LINK_NAME_PROPERTIES` | `[]` (P-89) | annotation properties, sub-properties included, by whose values they aren't found, whether guessed or listed |
 | `LINK_STOP_WORDS` | `true` (P-89) | whether those links include names made only of stop words, such as RadLex's "with" |
 | `LINK_ENTITY_TYPES` | every type but `ontology` (P-89) | the types of entity that prose links to, of `ontology`, `class`, `object_property`, `data_property`, `annotation_property` and `named_individual`; the others are as if the ontology didn't have them |
 | `LINK_DEPRECATED` | `false` (P-89) | whether prose links to a deprecated entity, if a mention names no current one |
@@ -4802,9 +4804,17 @@ mentions aren't usages: the Usage tab (U-26) lists only axioms.
     `LINK_DEPRECATED` is on. If only the page's own entity is left, the mention isn't linked; among others, it's
     listed as "this page", not as a link. A choice lists first those whose display name is the text, so "mass" before
     "breast mass", then the others by display name.
-  - **Settings** (2.12), applied at lookup, so a change needs no rebuild: `LINK_NAMES`, `LINK_STOP_WORDS`,
-    `LINK_ENTITY_TYPES` and `LINK_DEPRECATED`. Low-confidence names are never linked.
-    The ontology itself isn't linked by default, because its short annotations count as its names (2.6): Uberon's header
+  - **Settings** (2.12), applied at lookup, so a change needs no rebuild: `LINK_NAMES`, `LINK_NAME_PROPERTIES`,
+    `BLOCKED_LINK_NAME_PROPERTIES`, `LINK_STOP_WORDS`, `LINK_ENTITY_TYPES` and `LINK_DEPRECATED`.
+  - **Which properties' names:** by default those that search takes for names, by their values (2.6), but for the
+    low-confidence ones. That guess finds names no standard list has: the only source of 446 links on RadLex, mostly its
+    `Acronym`, and of 8,211 on Uberon, nearly all relational adjectives (`UBPROP_0000007`). But it also takes some
+    properties for names that aren't, such as `hasDbXref` (84 links on HPO and Uberon). So an admin can list the
+    properties to use instead, or those to leave out.
+  - **Blocked isn't low-confidence:** a low-confidence property has real names, but loose ones, such as broad synonyms.
+    They're still found and rated `low`, for callers to weigh, and pages link them only if `LINK_NAME_PROPERTIES` lists
+    their property. A blocked property's values aren't names of the entity at all, such as a cross-reference.
+  - **The ontology itself** isn't linked by default, because its short annotations count as its names (2.6): Uberon's header
     has `oboInOwl:treat-xrefs-as-equivalent "GO"`, a setting for OBO tools, which linked "GO" to Uberon's home page.
   - **Long values:** only what's shown of a value (`MAX_LITERAL_CHARS`) is looked up, with `MAX_KEY_CHARS` more, so
     that a longer name that the cut splits still wins over a shorter one within it. A mention that isn't wholly shown

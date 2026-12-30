@@ -4,6 +4,7 @@ The mentions hook (`browl.precache.mentions`) stores what the lookup reads. The 
 so that changing them needs no rebuild.
 """
 
+import logging
 import re
 import sqlite3
 from collections import defaultdict
@@ -19,6 +20,8 @@ from browl.rdf import IRI
 from browl.settings import Settings
 from browl.tokenizer import Token, cased_words, normalized, tokenize, words
 from browl.trie import Match, TokenTrie
+
+logger = logging.getLogger(__name__)
 
 ANY_CASE_CHARS = 3
 """The fewest letters and digits of a name that matches in any case. A shorter one matches only as it's written, but for
@@ -104,25 +107,43 @@ class MentionIndex:
         trie: The names and identifiers (`mention_trie`).
         properties: The properties whose values are names in it, by IRI, with their ids.
         low_confidence: The IRIs of those that are in `LOW_CONFIDENCE_NAME_PROPERTIES`, or sub-properties of one.
+        linked: The IRIs of those by which pages link names (`browl.prose`): the ones in `LINK_NAME_PROPERTIES`, or
+            sub-properties of one, whatever their confidence; if it's empty, all but the low-confidence ones. Either way
+            without those in `BLOCKED_LINK_NAME_PROPERTIES`, or sub-properties of one.
     """
 
     trie: TokenTrie
     properties: Mapping[str, int]
     low_confidence: frozenset[str]
+    linked: frozenset[str]
 
     @classmethod
     def read(cls, connection: sqlite3.Connection, settings: Settings) -> "MentionIndex":
         """Read it from the database, which must have been built with the same `EXTRA_PREFIXES`."""
         (data,) = connection.execute("SELECT trie FROM mention_trie").fetchone()
         names = default_properties(connection)
-        low = with_sub_properties(connection, properties_by_iri(settings.low_confidence_name_properties, settings))
         properties = {
             iri: id_ for iri, id_ in connection.execute("SELECT iri, id FROM search_property") if id_ in names
         }
+
+        def under(listed: Collection[str]) -> frozenset[str]:
+            """Return the IRIs of the properties that a setting lists, or sub-properties of one."""
+            ids = with_sub_properties(connection, properties_by_iri(listed, settings))
+            return frozenset(iri for iri, id_ in properties.items() if id_ in ids)
+
+        low = under(settings.low_confidence_name_properties)
+        chosen = settings.link_name_properties
+        for name in chosen:
+            if not under([name]):
+                logger.warning(
+                    "LINK_NAME_PROPERTIES has %r, by which this ontology has no names that can be linked", name
+                )
+        linked = under(chosen) if chosen else properties.keys() - low
         return cls(
             TokenTrie.from_bytes(data),
             properties,
-            frozenset(iri for iri, id_ in properties.items() if id_ in low),
+            low,
+            frozenset(linked - under(settings.blocked_link_name_properties)),
         )
 
 

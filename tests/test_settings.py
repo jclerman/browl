@@ -31,6 +31,8 @@ DEFAULTS = [
         ["oboInOwl:hasBroadSynonym", "oboInOwl:hasNarrowSynonym", "oboInOwl:hasRelatedSynonym"],
     ),
     ("link_names", True),
+    ("link_name_properties", []),
+    ("blocked_link_name_properties", []),
     ("link_stop_words", True),
     (
         "link_entity_types",
@@ -272,6 +274,8 @@ def test_only_uppercase_env_names_are_read(
         ("ID_PROPERTIES", '["ex:id", "ex:id"]', f"{DUPLICATES}: ex:id$"),
         ("ID_PROPERTIES.0", '["label"]', "not an IRI or a CURIE: 'label'$"),
         ("LOW_CONFIDENCE_NAME_PROPERTIES", '["ex:a", "ex:a"]', f"{DUPLICATES}: ex:a$"),
+        ("LINK_NAME_PROPERTIES", '["ex:a", "ex:a"]', f"{DUPLICATES}: ex:a$"),
+        ("BLOCKED_LINK_NAME_PROPERTIES", '["ex:a", "ex:a"]', f"{DUPLICATES}: ex:a$"),
         ("LINK_ENTITY_TYPES", '["class", "class"]', f"{DUPLICATES}: class$"),
         ("LINK_ENTITY_TYPES.0", '["property"]', "should be 'ontology', 'class'"),
         ("EXTRA_PREFIXES.1x.[key]", '{"1x": "http://example.org/"}', "not a prefix name: '1x'$"),

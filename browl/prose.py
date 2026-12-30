@@ -179,7 +179,7 @@ def link_prose(
                 # Past the cut too, so that what's cut there isn't taken for a shorter name.
                 value.lexical[: kept + MAX_KEY_CHARS],
                 index,
-                None if settings.link_names else (),
+                index.linked if settings.link_names else (),
                 value.language,
                 settings.link_entity_types,
             )

@@ -136,6 +136,7 @@ def load(
     client: TestClient,
     values: Sequence[Value],
     names: Mapping[str, tuple[str | None, str | None]] | None = None,
+    sub_properties: Sequence[tuple[str, str]] = (),
 ) -> None:
     """Load a derived database of the values, and of `ENTITIES` and `Subject`."""
     listed = [*ENTITIES, (f"{NS}Subject", CLASS)]
@@ -144,7 +145,15 @@ def load(
     if names is None:
         names = {iri: (value, None) for iri, property_, value, _ in values if property_ == LABEL}
         names = {iri: (name, f"ex:{iri.removeprefix(NS)}") for iri, (name, _) in names.items() if iri != ONTOLOGY}
-    stage = derived_stage(listed, ONTOLOGY, "The Onto", names=names, annotation_values=values, deprecated=DEPRECATED)
+    stage = derived_stage(
+        listed,
+        ONTOLOGY,
+        "The Onto",
+        names=names,
+        annotation_values=values,
+        sub_properties=sub_properties,
+        deprecated=DEPRECATED,
+    )
     app.state.jobs.register(JobStage.PRE_CACHING, stage)
     client.call(app.state.jobs.start)
     client.call(app.state.jobs.wait)
@@ -296,6 +305,41 @@ def test_settings(site: Site, expected: list[str]) -> None:
     """Check what each setting leaves out; names of types left out don't hide others."""
     panel = site.show(f"with ex:Lung Heart_1 {NS}Lung contains the lung")
     assert [text for text, _ in mentions(panel)] == expected
+
+
+@pytest.mark.parametrize(
+    ("settings", "expected"),
+    [
+        ({}, ["code", "acronym", "exact", "label"]),
+        ({"LINK_NAME_PROPERTIES": ["oboInOwl:hasExactSynonym"]}, ["acronym", "exact"]),
+        ({"LINK_NAME_PROPERTIES": [f"{NS}code", "oboInOwl:hasRelatedSynonym"]}, ["code", "related"]),
+        ({"LINK_NAME_PROPERTIES": [f"{NS}none"]}, []),
+        ({"BLOCKED_LINK_NAME_PROPERTIES": ["oboInOwl:hasExactSynonym"]}, ["code", "label"]),
+        ({"BLOCKED_LINK_NAME_PROPERTIES": [f"{NS}acronym", f"{NS}none"]}, ["code", "exact", "label"]),
+        (
+            {
+                "LINK_NAME_PROPERTIES": ["oboInOwl:hasExactSynonym", "rdfs:label"],
+                "BLOCKED_LINK_NAME_PROPERTIES": [f"{NS}acronym"],
+            },
+            ["exact", "label"],
+        ),
+    ],
+    ids=["guessed", "sub-property", "low confidence", "unknown", "blocked", "sub-property blocked", "both"],
+)
+def test_name_properties(
+    site: Site, settings: Mapping[str, list[str]], expected: list[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Check which properties' names are linked: the chosen ones, else the guessed; and never the blocked.
+
+    A chosen one that has no names to link is logged. IDs are linked whatever the settings.
+    """
+    properties = {"code": f"{NS}code", "acronym": f"{NS}acronym", "exact": EXACT, "related": RELATED, "label": LABEL}
+    values = [(f"{NS}Named_{name}", property_, name, None) for name, property_ in properties.items()]
+    load(site.app, site.client, values, sub_properties=[(f"{NS}acronym", EXACT)])
+    panel = site.show(f"{', '.join(properties)}, {NS}Named_code")
+    assert [text for text, _ in mentions(panel)] == [*expected, f"{NS}Named_code"]
+    warned = [each.getMessage() for each in caplog.records if "LINK_NAME_PROPERTIES" in each.getMessage()]
+    assert len(warned) == (f"{NS}none" in settings.get("LINK_NAME_PROPERTIES", ()))
 
 
 @pytest.mark.parametrize(

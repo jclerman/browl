@@ -85,6 +85,11 @@ class Settings(BaseSettings):
             CURIEs or IRIs.
         link_names: Whether pages link the entities that prose mentions by name (`browl.prose`), not only those it
             mentions by IRI, CURIE or ID.
+        link_name_properties: The annotation properties, sub-properties included, by whose values those links by name
+            are found; CURIEs or IRIs. If empty, all that a search reads by default (`browl.precache.values.kinds`),
+            but for the low-confidence ones.
+        blocked_link_name_properties: The annotation properties, sub-properties included, by whose values they aren't
+            found; CURIEs or IRIs.
         link_stop_words: Whether those links include names made only of stop words (`browl.mentions.MatchedName`).
         link_entity_types: The types of entity that prose links to. The ontology's own is left out by default, because
             its short annotations, such as credits and OBO tools' settings, would count as its names.
@@ -145,6 +150,8 @@ class Settings(BaseSettings):
         "oboInOwl:hasRelatedSynonym",
     ]
     link_names: bool = True
+    link_name_properties: list[CurieOrIRI] = []
+    blocked_link_name_properties: list[CurieOrIRI] = []
     link_stop_words: bool = True
     link_entity_types: list[EntityType] = [type_ for type_ in EntityType if type_ != EntityType.ONTOLOGY]
     link_deprecated: bool = False
@@ -271,6 +278,8 @@ class Settings(BaseSettings):
         "name_properties",
         "id_properties",
         "low_confidence_name_properties",
+        "link_name_properties",
+        "blocked_link_name_properties",
         "link_entity_types",
         "materialize_properties",
         "language_ranking",
