@@ -225,6 +225,15 @@ def record_compose(monkeypatch: pytest.MonkeyPatch, failing: Container[str] = ()
     return composed
 
 
+CHANGED = "environment: {CHANGED: 'yes'}"
+"""A change to the app's settings, for which Compose's `up` would recreate its container."""
+
+
+def override_app(change: str) -> None:
+    """Write an override file for the deployment, with `change` to its app."""
+    Path(cli.OVERRIDE_FILE).write_text(f"services: {{app: {{{change}}}}}\n")
+
+
 def fail_archiver(monkeypatch: pytest.MonkeyPatch, marker: str) -> None:
     """Make the archiver's script that contains `marker` fail once it has run, as when the disk fills up."""
     run_archiver = cli.run_archiver
@@ -238,8 +247,10 @@ def fail_archiver(monkeypatch: pytest.MonkeyPatch, marker: str) -> None:
 def test_restore_brings_back_what_was_backed_up(deployment: Deployment) -> None:
     """Content, owners and modes come back, later files go, and the same containers run again."""
     old, containers = deployment.content(), deployment.containers()
+    override_app(CHANGED)
     folder = deployment.backup()
     assert deployment.running() == {"app", "fuseki"}
+    assert deployment.containers() == containers
     deployment.write("new")
     assert deployment.content() != old
     result = invoke(["restore", "--yes", str(folder)])
@@ -671,9 +682,10 @@ def test_services_that_start_but_arent_healthy(
     """An error, though the backup is complete or restored, and the containers are the same ones (#385)."""
     old, folder = stopped.content(), stopped.backup()
     change, state = UNHEALTHY[how]
-    Path(cli.OVERRIDE_FILE).write_text(f"services: {{app: {{{change}}}}}\n")
+    override_app(change)
     stopped.compose("up", "--no-start")
     containers = stopped.containers()
+    override_app(f"{change}, {CHANGED}")
     argv, done = ["restore", "--yes", str(folder)], "the backup is restored"
     if command == "restore":
         stopped.write("new")
