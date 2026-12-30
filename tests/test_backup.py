@@ -650,6 +650,82 @@ def test_services_that_dont_stop_or_start(
     assert deployment.content() == (old if (command, failing) == ("restore", "start") else current)
 
 
+UNHEALTHY = {
+    "exits": ('command: [sh, -c, "exit 3"]', "app exited with status 3"),
+    "restarts": (
+        'command: [sh, -c, "exit 3"], restart: always, healthcheck: {test: ["CMD", "true"], interval: 1s}',
+        "app is restarting (unhealthy)",
+    ),
+    "unhealthy": ('healthcheck: {test: ["CMD", "false"], interval: 100ms, retries: 1}', "app is running (unhealthy)"),
+    "too slow": ('healthcheck: {test: ["CMD", "false"], interval: 1h}', "app is running (starting)"),
+}
+"""Changes to the stand-in's app that keep it from being healthy, and what's said of it."""
+
+
+@pytest.mark.parametrize("command", ["backup", "restore"])
+@pytest.mark.parametrize("how", UNHEALTHY)
+def test_services_that_start_but_arent_healthy(
+    stopped: Deployment, monkeypatch: pytest.MonkeyPatch, command: str, how: str
+) -> None:
+    """An error, though the backup is complete or restored, and the containers are the same ones (#385)."""
+    old, folder = stopped.content(), stopped.backup()
+    change, state = UNHEALTHY[how]
+    Path(cli.OVERRIDE_FILE).write_text(f"services: {{app: {{{change}}}}}\n")
+    stopped.compose("up", "--no-start")
+    containers = stopped.containers()
+    argv, done = ["restore", "--yes", str(folder)], "the backup is restored"
+    if command == "restore":
+        stopped.write("new")
+    else:
+        argv, done = ["backup", "--output-dir", str(stopped.backups / "new")], "the backup is complete"
+        # As if the app had been running before, though one that exits wouldn't be; then none, while archiving.
+        answers = iter([["app", "fuseki"], []])
+        monkeypatch.setattr(cli, "running_services", lambda stack: next(answers))
+    monkeypatch.setattr(cli, "WAIT_TIMEOUT_S", 3 if how == "too slow" else 60)
+    result = invoke(argv)
+    assert result.exit_code == 1, result.output
+    assert f"Error: {done}, but the site isn't healthy: {state}" in result.stderr
+    assert result.stderr.endswith("See `browl status` and `browl logs app`\n")
+    assert "services are healthy" not in result.stdout
+    assert stopped.containers() == containers
+    if command == "backup":
+        (made,) = (stopped.backups / "new").iterdir()
+        assert not made.name.endswith(cli.PARTIAL_SUFFIX)
+    assert stopped.content() == old
+
+
+def test_a_restore_waits_until_the_services_are_healthy(stopped: Deployment) -> None:
+    """It reports success only then, not once they've started."""
+    folder = stopped.backup()
+    Path(cli.OVERRIDE_FILE).write_text(
+        "services: {app: {command: [sh, -c, 'rm -f /tmp/up; sleep 3; touch /tmp/up; sleep infinity'], "
+        "healthcheck: {test: [CMD, test, -e, /tmp/up], interval: 500ms, retries: 100}}}\n"
+    )
+    stopped.compose("up", "--no-start")
+    result = invoke(["restore", "--yes", str(folder)])
+    assert result.exit_code == 0, result.output
+    assert result.stdout.endswith("The backup is restored, and the services are healthy.\n")
+    assert stopped.inspect("app", "{{.State.Health.Status}}") == "healthy"
+
+
+@pytest.mark.parametrize(
+    ("signum", "status", "why"),
+    [(signal.SIGTERM, 143, "stopped by SIGTERM"), (signal.SIGINT, 1, "interrupted")],
+)
+def test_a_signal_ends_the_wait(
+    deployment: Deployment, monkeypatch: pytest.MonkeyPatch, signum: signal.Signals, status: int, why: str
+) -> None:
+    """The backup is kept, and the message says so."""
+    monkeypatch.setattr(cli, "unhealthy_services", lambda *args: ({"app": "is running (starting)"}, False))
+    with monkeypatch.context() as patch:  # not for the fixture's cleanup, which sleeps too
+        patch.setattr(cli.time, "sleep", lambda seconds: signal.raise_signal(signum))
+        result = invoke(["backup", "--output-dir", str(deployment.backups)])
+    assert result.exit_code == status, result.output
+    assert result.stderr == f"Error: the backup is complete, but the site isn't healthy: {why}\n"
+    assert len(list(deployment.backups.iterdir())) == 1
+    assert deployment.running() == {"app", "fuseki"}
+
+
 def test_a_failed_backup_whose_services_dont_start_says_both(
     deployment: Deployment, monkeypatch: pytest.MonkeyPatch
 ) -> None:

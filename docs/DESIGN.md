@@ -4034,7 +4034,10 @@ first check that each service it needs has one: `docker container prune` removes
 The archives are streamed to files the user owns, in a folder renamed from `….partial` once they've been read back, and
 not to the container's log (`--log-driver none`). A backup fails if a service runs once the archives are written, as
 when another backup has ended. SIGTERM and SIGHUP end either command as an error does: the archiver is removed, and
-unless a restore has begun to delete, the services start again. A restore reads the archives as root in the container,
+unless a restore has begun to delete, the services start again. Both then wait until the services they started are
+healthy, as `browl up` does, and exit with an error if they aren't (#385); they poll `docker inspect`, as `start` has
+`--wait` only from Compose 5.0.0. A rebuild of the derived data passes the health check, so it's no failure. A restore
+reads the archives as root in the container,
 as those the operator manual's script makes are root's on Linux. It needs the volumes to exist, so a mistyped project
 name is an error, not a new deployment.
 

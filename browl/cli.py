@@ -59,9 +59,10 @@ MIN_ENGINE: tuple[int, int, int] = (26, 0, 0)
 """The oldest Docker Engine that runs the compose files: the first with volume subpath mounts (DESIGN.md §2.4, "The
 sandbox")."""
 WAIT_TIMEOUT_S: int = 300
-"""How long `up` waits for the services to be healthy, once their images are pulled."""
+"""How long `up` waits for the services to be healthy, once their images are pulled; and `backup` and `restore`, once
+they've started them."""
 POLL_S = 1.0
-"""How often `browl demo` checks whether the load has finished."""
+"""How often `browl demo` checks whether the load has finished, and `wait_until_healthy` the services."""
 HTTP_TIMEOUT_S = 30
 """How long `browl demo` waits for each response from the app."""
 MAX_UNANSWERED_POLLS = 60
@@ -733,6 +734,83 @@ def start_again(stack: ComposeStack, services: Sequence[str]) -> list[str]:
     return [f"the services didn't start again: {HOW_TO_START}"]
 
 
+def unhealthy_services(
+    stack: ComposeStack, config: Mapping[str, Any], services: Sequence[str]
+) -> tuple[dict[str, str], bool]:
+    """Return those of `services` that aren't healthy yet, each with its state, and whether one of them has failed.
+
+    As for `up --wait`, a service without a health check need only run, and one that others need to have completed, such
+    as `jobs-init`, must exit with status 0. One that has exited otherwise, or that Docker calls unhealthy, has failed.
+
+    Raises:
+        CliError: Compose failed.
+    """
+    one_shot = {
+        name
+        for service in config["services"].values()
+        for name, how in service.get("depends_on", {}).items()
+        if how["condition"] == "service_completed_successfully"
+    }
+    # Not the states `docker compose ps` prints: it may show one that keeps exiting as running, with no health.
+    containers = {}
+    if ids := compose_output(stack, "ps", "--all", "--quiet").split():
+        result = _run(["docker", "inspect", "--type", "container", *ids])
+        if result.returncode:
+            raise CliError(f"couldn't read the containers' states: {result.stderr.strip()}")
+        containers = {
+            container["Config"]["Labels"]["com.docker.compose.service"]: container
+            for container in json.loads(result.stdout)
+        }
+    waiting = {}
+    failed = False
+    for service in services:
+        if (container := containers.get(service)) is None:
+            waiting[service] = "has no container"
+            continue
+        state = container["State"]
+        status = state["Status"]
+        checked = (container["Config"].get("Healthcheck") or {}).get("Test", ["NONE"]) != ["NONE"]
+        health = (state.get("Health") or {}).get("Status") if checked else None
+        if status in ("exited", "dead"):
+            if service not in one_shot or state["ExitCode"]:
+                waiting[service] = f"exited with status {state['ExitCode']}"
+                failed = True
+        elif service in one_shot or status != "running" or (checked and health != "healthy"):
+            waiting[service] = f"is {status}" + (f" ({health})" if health else "")
+            failed = failed or health == "unhealthy"
+    return waiting, failed
+
+
+def wait_until_healthy(stack: ComposeStack, config: Mapping[str, Any], services: Sequence[str], done: str) -> None:
+    """Wait until `services`, just started, are healthy, for at most `WAIT_TIMEOUT_S`.
+
+    Compose's `start` has `--wait` only from 5.0.0, later than `MIN_COMPOSE`, and `up --wait` may recreate containers.
+
+    Args:
+        stack: The deployment.
+        config: Its config (`compose_config`).
+        services: The services to wait for.
+        done: What the command has done already, to begin the error's message.
+
+    Raises:
+        CliError: One failed or wasn't healthy in time, or the wait was interrupted.
+    """
+    click.echo("Waiting for the services to be healthy…")
+    deadline = time.monotonic() + WAIT_TIMEOUT_S
+    try:
+        while True:
+            waiting, failed = unhealthy_services(stack, config, services)
+            if not waiting:
+                return
+            if failed or time.monotonic() >= deadline:
+                states = ", ".join(f"{service} {state}" for service, state in sorted(waiting.items()))
+                raise CliError(f"{states}. See `browl status` and `browl logs {' '.join(sorted(waiting))}`")
+            with TERMINATION.raised():
+                time.sleep(POLL_S)
+    except (CliError, KeyboardInterrupt) as error:
+        raise failure(f"{done}, but the site isn't healthy", error) from error
+
+
 @contextmanager
 def services_stopped(stack: ComposeStack, running: Sequence[str], problems: list[str]) -> Iterator[None]:
     """Stop the services meanwhile, then start those `running` before, even after an error.
@@ -859,7 +937,7 @@ def backup(env_file: Path | None, output_dir: Path) -> None:
     """Back up the deployment's data.
 
     Archives the data, fuseki and jobs volumes to a new folder, named with the project and the time. The services are
-    stopped meanwhile, then started again if they were running.
+    stopped meanwhile, then started again if they were running, and it waits until they're healthy.
 
     Keep the backup secret: it holds the key that signs sign-ins, and the users' email addresses.
     """
@@ -898,6 +976,8 @@ def backup(env_file: Path | None, output_dir: Path) -> None:
         click.echo(f"  {name}  {(folder / name).stat().st_size / 1000:,.0f} kB")
     if problems:
         raise CliError(f"the backup is complete, but {' and '.join(problems)}")
+    if running:
+        wait_until_healthy(stack, config, running, "the backup is complete")
 
 
 @main.command()
@@ -909,7 +989,8 @@ def restore(env_file: Path | None, yes: bool, folder: Path) -> None:
     """Replace the deployment's data with a backup's.
 
     FOLDER is one that `browl backup` made. Everything on the volumes it holds is deleted, after the backup is checked
-    and you confirm. The services are stopped meanwhile, then started, even if they weren't running before.
+    and you confirm. The services are stopped meanwhile, then started, even if they weren't running before,
+    and it waits until they're healthy.
     """
     stack, _ = deployment(env_file)
     check_docker()
@@ -963,7 +1044,8 @@ def restore(env_file: Path | None, yes: bool, folder: Path) -> None:
         return
     if not run_to_the_end(stack, "start", *created):
         raise CliError(f"the backup is restored, but the services didn't start: {HOW_TO_START}")
-    click.echo("The backup is restored, and the services are started.")
+    wait_until_healthy(stack, config, created, "the backup is restored")
+    click.echo("The backup is restored, and the services are healthy.")
 
 
 @main.command()
