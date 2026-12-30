@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from pydantic import HttpUrl, ValidationError
 
+from browl.enums import EntityType
 from browl.settings import UNTAGGED, Settings, confirm_unique, load_settings
 
 AUTH = {
@@ -29,6 +30,21 @@ DEFAULTS = [
         "low_confidence_name_properties",
         ["oboInOwl:hasBroadSynonym", "oboInOwl:hasNarrowSynonym", "oboInOwl:hasRelatedSynonym"],
     ),
+    ("link_names", True),
+    ("link_name_properties", []),
+    ("blocked_link_name_properties", []),
+    ("link_stop_words", True),
+    (
+        "link_entity_types",
+        [
+            EntityType.CLASS,
+            EntityType.OBJECT_PROPERTY,
+            EntityType.DATA_PROPERTY,
+            EntityType.ANNOTATION_PROPERTY,
+            EntityType.NAMED_INDIVIDUAL,
+        ],
+    ),
+    ("link_deprecated", False),
     ("language_ranking", ["en", UNTAGGED]),
     ("extra_prefixes", {}),
     ("page_cache_size", 2000),
@@ -145,6 +161,9 @@ def test_base_url_is_required(settings_env: pytest.MonkeyPatch) -> None:
         ("ID_PROPERTIES", '["ex:RadLexID"]', ["ex:RadLexID"]),
         ("ID_PROPERTIES", "[]", []),
         ("LOW_CONFIDENCE_NAME_PROPERTIES", "[]", []),
+        ("LINK_ENTITY_TYPES", '["class", "named_individual"]', [EntityType.CLASS, EntityType.NAMED_INDIVIDUAL]),
+        ("LINK_ENTITY_TYPES", "[]", []),
+        ("LINK_NAMES", "false", False),
         ("EXTRA_PREFIXES", '{"ex": "http://example.org/", "": "urn:x:"}', {"ex": "http://example.org/", "": "urn:x:"}),
         ("SEED_ADMINS", '["Admin@Example.org"]', ["admin@example.org"]),
         ("SEED_ADMINS", '[" J.Doe@Gmail.com", "j.doe@example.org"]', ["j.doe@gmail.com", "j.doe@example.org"]),
@@ -255,6 +274,10 @@ def test_only_uppercase_env_names_are_read(
         ("ID_PROPERTIES", '["ex:id", "ex:id"]', f"{DUPLICATES}: ex:id$"),
         ("ID_PROPERTIES.0", '["label"]', "not an IRI or a CURIE: 'label'$"),
         ("LOW_CONFIDENCE_NAME_PROPERTIES", '["ex:a", "ex:a"]', f"{DUPLICATES}: ex:a$"),
+        ("LINK_NAME_PROPERTIES", '["ex:a", "ex:a"]', f"{DUPLICATES}: ex:a$"),
+        ("BLOCKED_LINK_NAME_PROPERTIES", '["ex:a", "ex:a"]', f"{DUPLICATES}: ex:a$"),
+        ("LINK_ENTITY_TYPES", '["class", "class"]', f"{DUPLICATES}: class$"),
+        ("LINK_ENTITY_TYPES.0", '["property"]', "should be 'ontology', 'class'"),
         ("EXTRA_PREFIXES.1x.[key]", '{"1x": "http://example.org/"}', "not a prefix name: '1x'$"),
         ("EXTRA_PREFIXES.ex", '{"ex": "example.org/"}', "not a valid IRI: 'example.org/'$"),
         ("EXTRA_PREFIXES.ex", '{"ex": "http://example.org/a b"}', "not a valid IRI: 'http://example.org/a b'$"),

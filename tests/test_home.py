@@ -25,6 +25,7 @@ from browl.jobtypes import ImportResult
 from browl.pages import LIST_FOLD, MAX_IRI_CHARS, MAX_LITERAL_CHARS, VALUE_FOLD
 from browl.rdf import DC, DCTERMS, FOAF, IRI, OWL, RDF, RDFS, XSD
 from tests.helpers import (
+    Elements,
     TestClient,
     connect,
     derived_stage,
@@ -565,7 +566,8 @@ def annotations_order(app: FastAPI, monkeypatch: pytest.MonkeyPatch, properties:
     monkeypatch.setattr(browl.overview, "fetch_value_annotations", no_value_annotations)
     declared = [(iri, EntityType.ANNOTATION_PROPERTY) for iri in properties if not iri.startswith((RDFS, OWL))]
     text = page(app, derived_stage([*ENTITIES, *declared], ONTOLOGY, "x"))
-    return re.findall(r'<bdi class="value">(.*?)</bdi>', panel_of(text, "annotations"))
+    # Their text, as a description that is an entity's IRI has a link in it (P-89).
+    return [each.text for each in Elements(panel_of(text, "annotations")).tagged("bdi", class_="value")]
 
 
 def test_well_known_first(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:

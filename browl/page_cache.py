@@ -65,7 +65,7 @@ def page_size(page: CachedPage) -> int:
 def page_cache(settings: Settings) -> PageCache:
     """Return a new page cache, of `PAGE_CACHE_SIZE` entries and `PAGE_CACHE_MAX_MB` MiB, if that isn't 0."""
     maxbytes = settings.page_cache_max_mb * 1024 * 1024 or None
-    return PageCache(settings.page_cache_size, maxbytes, page_size, max_page_bytes(maxbytes))
+    return PageCache(settings.page_cache_size, maxbytes, lambda _, page: page_size(page), max_page_bytes(maxbytes))
 
 
 def max_page_bytes(maxbytes: int | None) -> int:

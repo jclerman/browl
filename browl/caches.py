@@ -10,6 +10,7 @@ The page cache (`browl.page_cache`) is the app's, not the module's, so the repor
 """
 
 import functools
+import threading
 from collections import OrderedDict
 from collections.abc import Callable, Hashable
 from typing import NamedTuple, Protocol
@@ -110,14 +111,14 @@ class LRUCache[K: Hashable, V]:
 
     For values cached other than by calling a function, such as pages, whose key and value an async handler works out.
     A plain `OrderedDict`, as no maintained package that browl uses has one with statistics; cachetools' `LRUCache`,
-    which isn't a dependency, can bound by size, but only by one measure, and keeps no statistics.
+    which isn't a dependency, can bound by size, but only by one measure, and keeps no statistics. Threads can share it.
 
     Args:
         maxsize: The most entries it keeps; 0 keeps none.
-        maxbytes: The most bytes its values take in all, as `sizeof` gives them; None for no limit. It evicts the least
-            recently used values until both limits hold.
-        sizeof: A value's size in bytes; needed with `maxbytes` or `maxentrybytes`.
-        maxentrybytes: The most bytes one value takes, as `sizeof` gives it; None for no limit. A larger value isn't
+        maxbytes: The most bytes its entries take in all, as `sizeof` gives them; None for no limit. It evicts the least
+            recently used entries until both limits hold.
+        sizeof: An entry's size in bytes, given its key and value; needed with `maxbytes` or `maxentrybytes`.
+        maxentrybytes: The most bytes one entry takes, as `sizeof` gives it; None for no limit. A larger one isn't
             kept, and counts as rejected (`rejected`).
 
     Raises:
@@ -128,16 +129,17 @@ class LRUCache[K: Hashable, V]:
         self,
         maxsize: int,
         maxbytes: int | None = None,
-        sizeof: Callable[[V], int] | None = None,
+        sizeof: Callable[[K, V], int] | None = None,
         maxentrybytes: int | None = None,
     ) -> None:
         """Start empty."""
         if (maxbytes is not None or maxentrybytes is not None) and sizeof is None:
-            raise ValueError("a byte limit needs a way to size values")
+            raise ValueError("a byte limit needs a way to size entries")
         self.maxsize = maxsize
         self.maxbytes = maxbytes
         self.maxentrybytes = maxentrybytes
         self._sizeof = sizeof
+        self._lock = threading.Lock()
         self._entries: OrderedDict[K, tuple[V, int]] = OrderedDict()
         self._bytes = 0
         self._hits = 0
@@ -146,7 +148,7 @@ class LRUCache[K: Hashable, V]:
 
     @property
     def currbytes(self) -> int:
-        """Return how many bytes its values take, as `sizeof` gives them; 0 without it."""
+        """Return how many bytes its entries take, as `sizeof` gives them; 0 without it."""
         return self._bytes
 
     @property
@@ -156,45 +158,49 @@ class LRUCache[K: Hashable, V]:
 
     @property
     def largest(self) -> int | None:
-        """Return the bytes of its largest value, as `sizeof` gives it; None if it's empty."""
-        return max((size for _, size in self._entries.values()), default=None)
+        """Return the bytes of its largest entry, as `sizeof` gives it; None if it's empty."""
+        with self._lock:
+            return max((size for _, size in self._entries.values()), default=None)
 
     def get(self, key: K) -> V | None:
         """Return a key's value, as most recently used, counting a hit; None if it has none, counting a miss."""
-        entry = self._entries.get(key)
-        if entry is None:
-            self._misses += 1
-            return None
-        self._hits += 1
-        self._entries.move_to_end(key)
-        return entry[0]
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is None:
+                self._misses += 1
+                return None
+            self._hits += 1
+            self._entries.move_to_end(key)
+            return entry[0]
 
     def put(self, key: K, value: V) -> None:
         """Keep a key's value, as most recently used, evicting the least recently used past `maxsize` or `maxbytes`.
 
-        A value larger than `maxentrybytes` isn't kept, and counts as rejected; one larger than `maxbytes` alone evicts
+        An entry larger than `maxentrybytes` isn't kept, and counts as rejected; one larger than `maxbytes` alone evicts
         every other, and isn't kept.
         """
         if self.maxsize <= 0:
             return
-        size = 0 if self._sizeof is None else self._sizeof(value)
-        if self.maxentrybytes is not None and size > self.maxentrybytes:
-            self._rejected += 1
-            return
-        old = self._entries.pop(key, None)
-        if old is not None:
-            self._bytes -= old[1]
-        self._entries[key] = (value, size)
-        self._bytes += size
-        while self._entries and (
-            len(self._entries) > self.maxsize or (self.maxbytes is not None and self._bytes > self.maxbytes)
-        ):
-            self._bytes -= self._entries.popitem(last=False)[1][1]
+        size = 0 if self._sizeof is None else self._sizeof(key, value)
+        with self._lock:
+            if self.maxentrybytes is not None and size > self.maxentrybytes:
+                self._rejected += 1
+                return
+            old = self._entries.pop(key, None)
+            if old is not None:
+                self._bytes -= old[1]
+            self._entries[key] = (value, size)
+            self._bytes += size
+            while self._entries and (
+                len(self._entries) > self.maxsize or (self.maxbytes is not None and self._bytes > self.maxbytes)
+            ):
+                self._bytes -= self._entries.popitem(last=False)[1][1]
 
     def cache_clear(self) -> None:
         """Remove every entry, and reset the statistics, as `functools`' `cache_clear()` does."""
-        self._entries.clear()
-        self._bytes = self._hits = self._misses = self._rejected = 0
+        with self._lock:
+            self._entries.clear()
+            self._bytes = self._hits = self._misses = self._rejected = 0
 
     def cache_info(self) -> CacheInfo:
         """Return its statistics, with `functools`' fields: entries, not bytes (`currbytes`)."""

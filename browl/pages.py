@@ -220,9 +220,15 @@ class OntologyLink:
 NO_LINK = OntologyLink()
 
 
+def kept_chars(text: str, limit: int) -> int:
+    """Return how many of a text's characters `cut_text` keeps, not counting the `…` it adds."""
+    return len(text) if len(text) <= limit else limit - 1
+
+
 def cut_text(text: str, limit: int) -> str:
     """Return text cut to `limit` characters, ending with `…` if it was longer."""
-    return text if len(text) <= limit else f"{text[: limit - 1]}…"
+    kept = kept_chars(text, limit)
+    return text if kept == len(text) else f"{text[:kept]}…"
 
 
 def cut_name(name: str) -> str:

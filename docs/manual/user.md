@@ -168,7 +168,19 @@ Below, in tabs:
 - **Individuals**, on a class that has any: the named individuals whose type is the class itself, not one of its
   subclasses, with their count, by name, in pages of 50 ([Individuals](#individuals)).
 
-Every entity mentioned anywhere is a link to its page.
+Every entity mentioned in an axiom or as a value is a link to its page. So are the entities that definitions, comments
+and other prose mention, here and on the home page, by name (a label or an exact synonym), by CURIE or ID, or by IRI.
+Point at such a link to see the entity's name, if the text puts it differently.
+
+- A mention with a dotted underline can mean several entities, for example two with the same synonym. Click it, or press
+  Enter on it, to choose one from a list; press Escape or click elsewhere to close the list. A list has at most 50, and
+  says if there are more.
+- The page's own entity isn't linked. In such a list, it's marked "this page".
+- Deprecated entities aren't linked, unless the site's operator turned that on.
+- The match is by words alone, so a link can be wrong: a word in a definition may be another entity's name by
+  coincidence. The operator can turn off links by name.
+- Annotations on an annotation, and very long text past the part that's shown, have no such links. If a page has a great
+  deal of prose, or mentions a great many entities, only the first part of it may have them.
 
 ![The page of the class "dog": its hierarchy column on the left, then its annotations (labels in three languages, a cross-reference, a definition with its source, synonyms) and its logical axioms](screenshots/entity-overview.png)
 

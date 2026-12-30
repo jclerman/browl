@@ -33,6 +33,7 @@ from browl import (
     logs,
     lookup,
     pages,
+    prose,
     robot,
     search,
     search_page,
@@ -45,6 +46,7 @@ from browl.enums import JobStage
 from browl.fuseki import FusekiClient, dataset_graphs, ping
 from browl.generations import Generations
 from browl.jobs import STATE_DB, JobContext, JobRunner, JobState, StageFunction
+from browl.mentions import MentionFinder
 from browl.page_cache import clear_page_cache, page_cache
 from browl.pages import API_PATH, LOAD_PROGRESS_PATH, PageFrame, SiteGate, derived_not_current
 from browl.prctl import forbid_inspection
@@ -194,6 +196,7 @@ def create_app(
         app.state.conversions = download.Conversions()  # one at a time (`browl.download._convert`)
         # One entity at a time: Fuseki builds its RDF in its heap (`browl.entity_rdf.entity_rdf`).
         app.state.rdf_serializations = anyio.CapacityLimiter(1)
+        app.state.mention_lookups = anyio.CapacityLimiter(prose.LOOKUP_THREADS)
         app.state.requests = RequestsInProgress()
         app.state.open_streams = anyio.CapacityLimiter(settings.max_download_streams)
         app.state.renderer = renderer or RenderPool.from_settings(settings)
@@ -223,6 +226,7 @@ def create_app(
             tables = app.state.usage_tables = UsageTables(settings.data_dir, app.state.sparql, keys)
             build_tables = stages is None if usage_tables is None else usage_tables
             app.state.derived = DerivedReader(settings.data_dir, keys)
+            app.state.mentions = MentionFinder(app.state.derived, settings)
             generations = Generations(settings, client, app.state.derived, tables, app.state.requests)
 
             async def on_ready(context: JobContext) -> None:
