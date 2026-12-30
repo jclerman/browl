@@ -50,6 +50,9 @@ def texts(connection: sqlite3.Connection) -> dict[str, str]:
         "different IRIs": " ".join(iri for (iri,) in iris),
         "the same short name": f"{min((v for (v,) in names if len(v) > 2 and v.isalpha()), key=len)} " * 250_000,
         "punctuation": "." * 1_000_000,
+        # U+0F73 decomposes to two marks, so it's the slowest to normalize.
+        "combining marks, all on one letter": "x" + "\u0f73" * 999_999,
+        "combining marks, 30 to a letter": f"x{'\u0f73' * 30} " * 31_250,
     }
 
 

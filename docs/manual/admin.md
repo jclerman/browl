@@ -354,13 +354,15 @@ curl -H "Authorization: Bearer browl_…" -H "Content-Type: application/json" \
   -d '{"text": "The left lung and the heart.", "type": ["class"]}' "https://your.site/_browl/api/v1/mentions"
 ```
 
-The answer has three parts:
+The answer has three main parts:
 
 - `mentions`: each place in the text, in order, without overlaps. `offset` and `length` say where it is in the text you
   sent, and `match` is the number of its match, from 0.
-- `matches`: what the mentions match, each once however often the text has it: how it matched (`matched_by`), the IRIs
-  of the entities it can mean, and the names that matched.
+- `matches`: what the mentions match, each once however often the text has it: how it matched (`matched_by`: `name`,
+  `curie`, `id` or `iri`), the IRIs of the entities it can mean, and the names that matched.
 - `entities`: each of those entities by IRI, with its name, page (`href`), CURIE and types, and whether it's deprecated.
+
+It also repeats the `units` that `offset` and `length` are in, so that a saved answer is clear on its own.
 
 Only `text` is required. The other options are:
 
@@ -369,7 +371,7 @@ Only `text` is required. The other options are:
 | `language` | none | The text's language, such as `en`: names tagged with another language aren't found |
 | `names` | `true` | `false` finds entities only by IRI, CURIE and ID |
 | `type` | all but `ontology` | The types of entity to find, as a list. The ontology itself is left out because its own annotations, such as credits, are easily mistaken for names. To leave out relations such as "contains", leave out the property types |
-| `property` | those by which pages link names | The properties whose values are names to find, as a list of IRIs, sub-properties included |
+| `property` | those by which pages link names | The properties whose values are names to find, as a list of up to 100 IRIs, sub-properties included. One with no names to find is refused |
 | `low_confidence` | `false` | `true` also finds low-confidence names, such as broad, narrow and related synonyms (`LOW_CONFIDENCE_NAME_PROPERTIES` in the [settings](operator.md#settings)) |
 | `stop_words` | `true` | `false` leaves out names made only of common words, such as "with" |
 | `deprecated` | `true` | `false` leaves out mentions that name only deprecated entities |
@@ -380,8 +382,8 @@ or `low`, and `stop_word`, which is true for a name made only of common words, s
 
 A text can have up to 100,000 characters, unless the site's operator changed that (`MENTIONS_MAX_CHARS`); a longer one is
 refused with a 413. If there's too much to give for a text, `next_offset` isn't null: send the text again from that
-offset on for the rest, and add it to the offsets you get. If the site is busy with other long texts, you get a 503;
-try again after the seconds in its `Retry-After`.
+offset on for the rest, and add it to the offsets you get. If the site is busy with other long texts, you get a 503,
+at once if many are waiting already; try again after the seconds in its `Retry-After`.
 
 ## Creating a token for a user
 

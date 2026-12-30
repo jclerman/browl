@@ -1839,7 +1839,8 @@ whitespace is ignored, in the query and in values, and a blank query finds nothi
 offset, for paging, and says whether more results follow.
 
 **Normalization:** Unicode NFKD, accents removed, case folded, leading whitespace removed. The same function is used
-at index and query time.
+at index and query time. Runs of combining marks are cut to 30 first (`browl.names.MAX_MARKS`, as Unicode's Stream-Safe
+Text Format does), because normalizing takes quadratic time in a run's length and holds the GIL.
 
 **Proposed: wider search** (U-49, U-50, A-11, O-13; P-44, P-46). Not yet built; the rest of this section
 describes search as built (P-19, P-20, P-41, P-42).
@@ -4268,10 +4269,11 @@ Settled in P-33:
   can call the public routes, and the others with a token; a session cookie is never sent cross-origin. With
   `AUTH_DISABLED`, when no route needs a token, they send no CORS headers, and preflights aren't approved (2.11).
   Preflights approve only `GET`, and only `POST` for `mentions`, which just reads, so another site's page can't change
-  users, tokens or the caches, even with a token.
+  users, tokens or the caches, even with a token. `Access-Control-Expose-Headers` lets its script read `Retry-After`.
 - **Errors and availability.** Errors are JSON (FastAPI's `{"detail": …}`): an unknown IRI is 404, a bad parameter 400,
-  with each error's type, place and message but not the input, which JSON can't always carry back, and an unexpected
-  error 500, without its details, with the CORS header too (`browl.api.server_error`, which Starlette calls outside the
+  with the first 20 errors at most (`MAX_BAD_PARAMETERS`; one body could otherwise get a response of 100 MB), each one's
+  type, place and message but not the input, which JSON can't always carry back, and an unexpected error 500, without
+  its details, with the CORS header too (`browl.api.server_error`, which Starlette calls outside the
   middleware). Failing to record a token's last use is logged, not an error. While no ontology is ready, the site gate
   (above) answers `api/v1/` routes, but `info`, the docs and `users`, with 503 and a JSON body, with `Retry-After` while
   a load runs, rather than the "loading" page.
@@ -4885,38 +4887,38 @@ mentions aren't usages: the Usage tab (U-26) lists only axioms.
     the terms are cached, and 0.8 to 0.9 ms if none are. All the terms of HPO's, Uberon's or RadLex's prose fit in it.
 - **The route** _(P-90; `browl.api_mentions`)_: `POST api/v1/mentions`, access as for the other entity routes (2.13). It
   only reads, but takes the text in the body, as text to annotate can be long.
-  - **The request** has the text, and which mentions to find; an unknown field is refused. `language` is the text's, if
-    known. `names=false` leaves only IRIs, CURIEs and IDs. `type` lists the types of entity: by default, all but
-    the ontology itself, for the same reason as on pages (`browl.settings.MENTIONED_TYPES` is the default of both), whatever
-    `LINK_ENTITY_TYPES` is. Deprecated entities are found, unlike on pages by default, and the response says which
-    are; `deprecated=false` leaves them out, though they still hide shorter names within theirs. `stop_words=false` leaves
-    out names of only stop words before overlaps are resolved, which a client can't do from the response.
-  - **Whose names:** `property` lists the properties, sub-properties included, whatever their confidence. One that has no
-    names to find is a 400, not ignored. By default, they're those by which pages link names (`MentionIndex.linked`), and
-    with `low_confidence=true`, the low-confidence ones too, but for the blocked. No other setting for the pages' links
-    applies, `LINK_NAMES` included.
-  - **The response** has three parts, so that what's repeated is given once: `mentions`, each with its `offset`, `length`
-    and the number of its match; `matches`, each with how it matched, its entities' IRIs, and the names that matched,
-    each with its value as written, property, language, confidence and whether it's only stop words; and `entities`, by
-    IRI, each with its name, page, CURIE, types and deprecation.
+  - **The request** (`MentionsRequest`) has the text, and which mentions to find. An unknown field is refused, so that a
+    misspelled option isn't ignored.
+  - **Entities:** by default, all types but the ontology itself, for the same reason as on pages (`MENTIONED_TYPES` is
+    the default of both), whatever `LINK_ENTITY_TYPES` is. Deprecated entities are found, unlike on pages by default,
+    and marked. Left out (`deprecated=false`), they still hide shorter names within theirs.
+  - **Whose names:** by default, those by which pages link names, and with `low_confidence=true`, the low-confidence
+    ones too, but for the blocked. No other setting for the pages' links applies, `LINK_NAMES` included. The names of
+    the properties a client lists count whatever their confidence; one that has no names to find is a 400, not ignored.
+    `stop_words=false` leaves names out before overlaps are resolved, which a client can't do from the response.
+  - **The response** (`Mentions`) gives what's repeated once: `mentions` have only their place and the number of their
+    match, `matches` the names and the entities' IRIs, and `entities` what's said of each. Equal matches, such as those
+    of an ID's spellings, are one.
   - **Spans** are into the text as sent, not its normalized form (which can differ in length), so a client can wrap each
-    in a link without searching the text again. A name mentioned twice is two mentions. Mentions don't overlap (the
-    longest match wins), so a client can apply them in order.
-  - **Units:** Unicode code points by default, as Python counts them; `units=utf-16` gives UTF-16 code units, as
-    JavaScript strings count them, since the two differ for characters outside the Basic Multilingual Plane.
-  - **The text's limit** is a setting, `MENTIONS_MAX_CHARS`, 100,000 characters by default; a longer one gets 413. The
-    body's limit follows from it, at 12 bytes a character, the most that JSON's escapes take, and 64 KiB for the rest.
-    A body over that gets the framework's 413, in plain text, as on the admin routes.
+    in a link without searching the text again. Mentions don't overlap (the longest match wins), so a client can apply
+    them in order.
+  - **Units:** Unicode code points by default, as Python counts them, or UTF-16 code units, as JavaScript strings count
+    them, since the two differ for characters outside the Basic Multilingual Plane. The response repeats which, so that
+    a saved one is clear on its own.
+  - **The text's limit** is a setting, `MENTIONS_MAX_CHARS`, as how long is reasonable depends on the server. The body's
+    limit follows from it, so that a text within it is accepted however its JSON is escaped. A body over that gets the
+    framework's 413, in plain text, as on the admin routes.
   - **The response's limit** is 8 MB (`MAX_RESPONSE_BYTES`), of the JSON as sent. The mentions from the first that
-    doesn't fit are left out, and `next_offset` says where that is, so a client can send the text from there. A name's
-    value is cut at 1,000 characters, and says so (`value_truncated`). IRIs aren't cut, so a mention of entities with
-    enormous ones could be too large alone; `next_offset` is then where the text starts.
-  - **Load:** the lookup and the JSON are made in the thread pool. Texts over 5,000 characters (`UNQUEUED_CHARS`, as on
-    pages) are looked up one at a time (`LOOKUP_THREADS`), apart from the pages' own; one that waits over 10 s
-    (`LOOKUP_WAIT_S`) gets 503, with `Retry-After`. The terms' cache is shared with the pages.
-  - **Measured** ([P-90 findings](../research/P-90/README.md)): 100,000 characters of an ontology's own prose take 0.3 to
-    0.4 s and give 0.8 MB; hostile ones, 1 to 2 s and up to 5.8 MB. Beside one such text after another, a small read's
-    p95 stays under 1 ms, though a few wait up to 0.13 s. A million hostile characters would take up to 15 s, which is
+    doesn't fit are left out, and `next_offset` says where that is, so a client can send the text from there. Long names
+    are cut, and say so. IRIs aren't, so a mention of entities with enormous ones could be too large alone;
+    `next_offset` is then 0. Entities are read about 100 at a time, so few more than fit are read.
+  - **Load:** the lookup and the JSON are made in the thread pool. Long texts (`UNQUEUED_CHARS`, as on pages) are looked
+    up one at a time, apart from the pages' own, as more at once disturb other requests more and don't finish sooner.
+    One that waits over 10 s gets 503, with `Retry-After`, and so at once does one that finds 10 waiting
+    (`MAX_WAITING`), since each holds its text and options in memory. The terms' cache is shared with the pages.
+  - **Measured** ([P-90 findings](../research/P-90/README.md)): 100,000 characters of an ontology's own prose take 0.2 to
+    0.3 s and give 0.8 MB; hostile ones, at worst 1.7 s and 5.8 MB. Beside one such text after another, a small read's
+    p95 stays under 1 ms, though a few wait up to 0.1 s. A million hostile characters would take up to 14 s, which is
     why the default isn't higher.
 
 **Editing, and keeping the derived data current** _(post-log)_. If browl later allows editing, an edit written to
