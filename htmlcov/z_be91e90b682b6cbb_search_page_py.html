@@ -59,8 +59,8 @@
             </div>
         </aside>
         <h2>
-            <span class="text">275 statements &nbsp;</span>
-            <button type="button" class="run button_toggle_run" value="run" data-shortcut="r" title="Toggle lines run">273<span class="text"> run</span></button>
+            <span class="text">274 statements &nbsp;</span>
+            <button type="button" class="run button_toggle_run" value="run" data-shortcut="r" title="Toggle lines run">272<span class="text"> run</span></button>
             <button type="button" class="mis show_mis button_toggle_mis" value="mis" data-shortcut="m" title="Toggle lines missing">2<span class="text"> missing</span></button>
             <button type="button" class="exc show_exc button_toggle_exc" value="exc" data-shortcut="x" title="Toggle lines excluded">0<span class="text"> excluded</span></button>
         </h2>
@@ -70,7 +70,7 @@
             <a id="nextFileLink" class="nav" href="z_be91e90b682b6cbb_settings_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.17.3">coverage.py v7.17.3</a>,
-            created at 2026-12-29 20:46 +0000
+            created at 2026-12-30 00:42 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -99,7 +99,7 @@
     <p class="run"><span class="n"><a id="t12" href="#t12">12</a></span><span class="t"><span class="key">from</span> <span class="nam">fastapi</span><span class="op">.</span><span class="nam">responses</span> <span class="key">import</span> <span class="nam">Response</span>&nbsp;</span><span class="r"><label for="ctxs12" class="ctx">(empty)</label></span></p>
     <p class="run"><span class="n"><a id="t13" href="#t13">13</a></span><span class="t"><span class="key">from</span> <span class="nam">pydantic</span> <span class="key">import</span> <span class="nam">ValidationError</span>&nbsp;</span><span class="r"><label for="ctxs13" class="ctx">(empty)</label></span></p>
     <p class="pln"><span class="n"><a id="t14" href="#t14">14</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t15" href="#t15">15</a></span><span class="t"><span class="key">from</span> <span class="nam">browl</span><span class="op">.</span><span class="nam">derived</span> <span class="key">import</span> <span class="nam">PROPERTY_TYPES</span><span class="op">,</span> <span class="nam">TYPE_LABELS</span><span class="op">,</span> <span class="nam">ready_generation</span>&nbsp;</span><span class="r"><label for="ctxs15" class="ctx">(empty)</label></span></p>
+    <p class="run"><span class="n"><a id="t15" href="#t15">15</a></span><span class="t"><span class="key">from</span> <span class="nam">browl</span><span class="op">.</span><span class="nam">derived</span> <span class="key">import</span> <span class="nam">PROPERTY_TYPES</span><span class="op">,</span> <span class="nam">TYPE_LABELS</span><span class="op">,</span> <span class="nam">placeholders</span><span class="op">,</span> <span class="nam">ready_generation</span>&nbsp;</span><span class="r"><label for="ctxs15" class="ctx">(empty)</label></span></p>
     <p class="run"><span class="n"><a id="t16" href="#t16">16</a></span><span class="t"><span class="key">from</span> <span class="nam">browl</span><span class="op">.</span><span class="nam">entity_lists</span> <span class="key">import</span> <span class="nam">EntityList</span><span class="op">,</span> <span class="nam">read_list_page</span>&nbsp;</span><span class="r"><label for="ctxs16" class="ctx">(empty)</label></span></p>
     <p class="run"><span class="n"><a id="t17" href="#t17">17</a></span><span class="t"><span class="key">from</span> <span class="nam">browl</span><span class="op">.</span><span class="nam">enums</span> <span class="key">import</span> <span class="nam">EntityKind</span><span class="op">,</span> <span class="nam">EntityType</span><span class="op">,</span> <span class="nam">SearchMatchedBy</span><span class="op">,</span> <span class="nam">kind_of</span>&nbsp;</span><span class="r"><label for="ctxs17" class="ctx">(empty)</label></span></p>
     <p class="run"><span class="n"><a id="t18" href="#t18">18</a></span><span class="t"><span class="key">from</span> <span class="nam">browl</span><span class="op">.</span><span class="nam">links</span> <span class="key">import</span> <span class="nam">EntityLink</span><span class="op">,</span> <span class="nam">read_entity_links</span>&nbsp;</span><span class="r"><label for="ctxs18" class="ctx">(empty)</label></span></p>
@@ -408,9 +408,9 @@
     <p class="pln"><span class="n"><a id="t321" href="#t321">321</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t322" href="#t322">322</a></span><span class="t"><span class="key">def</span> <span class="nam">read_ids</span><span class="op">(</span><span class="nam">connection</span><span class="op">:</span> <span class="nam">sqlite3</span><span class="op">.</span><span class="nam">Connection</span><span class="op">,</span> <span class="nam">iris</span><span class="op">:</span> <span class="nam">Sequence</span><span class="op">[</span><span class="nam">str</span><span class="op">]</span><span class="op">)</span> <span class="op">-&gt;</span> <span class="nam">dict</span><span class="op">[</span><span class="nam">str</span><span class="op">,</span> <span class="nam">EntityId</span><span class="op">]</span><span class="op">:</span>&nbsp;</span><span class="r"><label for="ctxs322" class="ctx">(empty)</label></span></p>
     <p class="pln"><span class="n"><a id="t323" href="#t323">323</a></span><span class="t">    <span class="str">&quot;&quot;&quot;Return each entity&#x27;s `EntityId`, by IRI, given at most `browl.search.MAX_LIMIT` of them.&quot;&quot;&quot;</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t324" href="#t324">324</a></span><span class="t">    <span class="nam">placeholders</span> <span class="op">=</span> <span class="str">&quot;, &quot;</span><span class="op">.</span><span class="nam">join</span><span class="op">(</span><span class="str">&quot;?&quot;</span> <span class="op">*</span> <span class="nam">len</span><span class="op">(</span><span class="nam">iris</span><span class="op">)</span><span class="op">)</span>&nbsp;</span><span class="r"><label for="ctxs324" class="ctx">(empty)</label></span></p>
-    <p class="run"><span class="n"><a id="t325" href="#t325">325</a></span><span class="t">    <span class="nam">rows</span> <span class="op">=</span> <span class="nam">connection</span><span class="op">.</span><span class="nam">execute</span><span class="op">(</span>&nbsp;</span><span class="r"><label for="ctxs325" class="ctx">(empty)</label></span></p>
-    <p class="run run2"><span class="n"><a id="t326" href="#t326">326</a></span><span class="t">        <span class="fst">f&quot;</span><span class="fst">SELECT iri, max(curie), max(undeclared) FROM entity WHERE iri IN (</span><span class="op">{</span><span class="nam">placeholders</span><span class="op">}</span><span class="fst">) GROUP BY iri</span><span class="fst">&quot;</span><span class="op">,</span> <span class="nam">list</span><span class="op">(</span><span class="nam">iris</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t324" href="#t324">324</a></span><span class="t">    <span class="nam">rows</span> <span class="op">=</span> <span class="nam">connection</span><span class="op">.</span><span class="nam">execute</span><span class="op">(</span>&nbsp;</span><span class="r"><label for="ctxs324" class="ctx">(empty)</label></span></p>
+    <p class="run run2"><span class="n"><a id="t325" href="#t325">325</a></span><span class="t">        <span class="fst">f&quot;</span><span class="fst">SELECT iri, max(curie), max(undeclared) FROM entity WHERE iri IN (</span><span class="op">{</span><span class="nam">placeholders</span><span class="op">(</span><span class="nam">iris</span><span class="op">)</span><span class="op">}</span><span class="fst">) GROUP BY iri</span><span class="fst">&quot;</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t326" href="#t326">326</a></span><span class="t">        <span class="nam">list</span><span class="op">(</span><span class="nam">iris</span><span class="op">)</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t327" href="#t327">327</a></span><span class="t">    <span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t328" href="#t328">328</a></span><span class="t">    <span class="key">return</span> <span class="op">{</span><span class="nam">iri</span><span class="op">:</span> <span class="nam">EntityId</span><span class="op">(</span><span class="nam">curie</span><span class="op">,</span> <span class="nam">bool</span><span class="op">(</span><span class="nam">undeclared</span><span class="op">)</span><span class="op">)</span> <span class="key">for</span> <span class="nam">iri</span><span class="op">,</span> <span class="nam">curie</span><span class="op">,</span> <span class="nam">undeclared</span> <span class="key">in</span> <span class="nam">rows</span><span class="op">}</span>&nbsp;</span><span class="r"><label for="ctxs328" class="ctx">(empty)</label></span></p>
     <p class="pln"><span class="n"><a id="t329" href="#t329">329</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
@@ -809,7 +809,7 @@
             <a class="nav" href="z_be91e90b682b6cbb_settings_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.17.3">coverage.py v7.17.3</a>,
-            created at 2026-12-29 20:46 +0000
+            created at 2026-12-30 00:42 +0000
         </p>
     </div>
 </footer>
