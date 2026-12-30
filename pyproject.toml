@@ -86,11 +86,11 @@ name = "PyPI"
 priority = "primary"
 
 [tool.poetry.dependencies]
-fastapi = "^0.167.0"
+fastapi = "^0.169.1"
 pydantic-settings = "^2.16.3"
 pydantic = "^2.14.3"
 iana-bcp47 = "0.2.1"  # exact, as browl uses a private module of it (browl.language_tags)
-uvicorn = "^0.56.0"
+uvicorn = "^0.58.0"
 httpx2 = "^2.16.0"
 httpcore2 = "^2.16.0"
 jpype1 = "^1.7.1"

@@ -698,10 +698,11 @@ def test_role_link_current(client: TestClient, google: FakeGoogle, data_dir: Pat
     named = re.compile(r'<span class="current-browse">: ([^<]*)</span>')  # by the menu's button, on narrow screens
     pages = [UPLOAD, "/_browl/admin/status", "/_browl/admin/users", TOKENS]
     marked = {SEED: {path: ["Admin"] for path in pages}, "user@example.org": {TOKENS: ["API tokens"], UPLOAD: []}}
+    unmarked: dict[str, list[str]] = {"/onto": [], "/_browl/search": []}
     for email, expected in marked.items():
         client.cookies.clear()
         client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, email))
-        for path, labels in (expected | {"/onto": [], "/_browl/search": []}).items():
+        for path, labels in (expected | unmarked).items():
             text = client.get(path).text
             assert (current.findall(text), named.findall(text)) == (labels, labels), (email, path)
         assert not current.search(client.get("/_browl/tree/classes").text)

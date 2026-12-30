@@ -1,0 +1,6 @@
+# Poetry's settings for this project, for everyone who runs it here.
+
+[solver]
+# Resolve only to releases at least this many days old, as many bad ones are withdrawn within that time. To take an
+# urgent fix sooner: POETRY_SOLVER_MIN_RELEASE_AGE=0 poetry update --lock <package>
+min-release-age = 2

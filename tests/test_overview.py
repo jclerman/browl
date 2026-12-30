@@ -288,7 +288,7 @@ def test_rdf_syntax_error(
     assert MESSAGE in page.text
     assert str(error) not in page.text
     [record] = caplog.records
-    assert record.exc_info is not None and record.exc_info[1] is error
+    assert record.exc_info and record.exc_info[1] is error
 
 
 def test_escaped_illegal_iri(no_annotations: None, caplog: pytest.LogCaptureFixture) -> None:
