@@ -1,5 +1,8 @@
 """Tests for the caches' decorators, registry and LRU cache (`browl.caches`)."""
 
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 
 import browl.caches
@@ -74,7 +77,7 @@ def test_lru_off() -> None:
 
 def lengths() -> LRUCache[str, str]:
     """Return an `LRUCache` of 3 strings, of 5 bytes in all, sized by their length."""
-    return LRUCache(3, maxbytes=5, sizeof=len)
+    return LRUCache(3, maxbytes=5, sizeof=lambda _, value: len(value))
 
 
 def test_lru_bytes() -> None:
@@ -126,9 +129,29 @@ def test_lru_bytes_need_size() -> None:
         LRUCache(3, maxentrybytes=5)
 
 
+def test_lru_threads() -> None:
+    """Check that threads can share an `LRUCache`: none finds an entry gone midway, and its bytes stay right."""
+    lru = lengths()
+
+    def use(first: int) -> None:
+        for n in range(first, first + 20_000):
+            lru.put(str(n % 7), "x" * (n % 3))
+            lru.get(str((n + first) % 7))
+
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        with ThreadPoolExecutor(4) as pool:
+            list(pool.map(use, range(4)))
+    finally:
+        sys.setswitchinterval(interval)
+    kept = [value for key in map(str, range(7)) if (value := lru.get(key)) is not None]
+    assert lru.currbytes == sum(map(len, kept)) <= 5
+
+
 def test_lru_rejected() -> None:
     """Check that an `LRUCache` doesn't keep a value larger than `maxentrybytes`, counts it, and resets the count."""
-    lru: LRUCache[str, str] = LRUCache(3, maxbytes=10, sizeof=len, maxentrybytes=3)
+    lru: LRUCache[str, str] = LRUCache(3, maxbytes=10, sizeof=lambda _, value: len(value), maxentrybytes=3)
     lru.put("a", "xxx")
     lru.put("b", "xxxx")
     lru.put("a", "xxxxx")  # leaves the old value
