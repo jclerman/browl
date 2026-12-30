@@ -22,10 +22,11 @@ from browl import derived
 from browl.enums import EntityType, Reasoner
 from browl.names import curie_prefixes, name_property_iris
 from browl.precache import names, values
+from browl.precache.deprecated import is_true, mark_deprecated
 from browl.precache.entities import ENTITY_TYPES, Reserved, insert_entities
 from browl.precache.mentions import MAX_NAME_TOKENS, default_properties, fill_mentions, id_property_iris, placeholders
 from browl.prefixes import read_prefixes
-from browl.rdf import RDF, RDFS, Literal, parse_tsv_term
+from browl.rdf import OWL, RDF, RDFS, Literal, parse_tsv_term
 from browl.settings import Settings
 from browl.tokenizer import words
 from browl.urls import URLMapper
@@ -33,7 +34,7 @@ from browl.urls import URLMapper
 ROOT = Path(__file__).resolve().parent.parent.parent
 DATA = Path(__file__).resolve().parent / "data"
 RIOT = ROOT / ".cache/jena/bin/riot"
-TYPE, SUB_PROPERTY = f"<{RDF}type>", f"<{RDFS}subPropertyOf>"
+TYPE, SUB_PROPERTY, DEPRECATED = f"<{RDF}type>", f"<{RDFS}subPropertyOf>", f"<{OWL}deprecated>"
 BATCH = 50_000
 
 
@@ -50,12 +51,13 @@ def size_mb(connection, *tables: str) -> float:
     return connection.execute(f"SELECT sum(pgsize) FROM dbstat WHERE name IN ({marks})", tables).fetchone()[0] / 2**20
 
 
-def stage(path: Path, connection) -> tuple[dict[tuple[str, EntityType], None], dict[str, Counter[int]]]:
-    """Stage the file's string values and sub-properties; return its entities and each property's word counts."""
+def stage(path: Path, connection) -> tuple[dict[tuple[str, EntityType], None], dict[str, Counter[int]], set[str]]:
+    """Stage the file's string values and sub-properties; return its entities, word counts and deprecated IRIs."""
     entities: dict[tuple[str, EntityType], None] = {}
     kinds: dict[str, EntityType] = {}
     counts: defaultdict[str, Counter[int]] = defaultdict(Counter)
     rows, subs = [], []
+    deprecated: set[str] = set()
     with subprocess.Popen(
         [RIOT, "--output=ntriples", path], stdout=subprocess.PIPE, text=True, encoding="utf-8"
     ) as riot:
@@ -74,6 +76,8 @@ def stage(path: Path, connection) -> tuple[dict[tuple[str, EntityType], None], d
             elif rest.startswith('"'):
                 literal = parse_tsv_term(rest[:-3])
                 assert isinstance(literal, Literal)
+                if predicate == DEPRECATED and is_true(literal):
+                    deprecated.add(subject[1:-1])
                 if literal.language is None and literal.datatype != values.XSD_STRING:
                     continue
                 counts[predicate[1:-1]][len(literal.value.split())] += 1
@@ -94,7 +98,7 @@ def stage(path: Path, connection) -> tuple[dict[tuple[str, EntityType], None], d
             connection.execute("DELETE FROM value_staging WHERE property = ?", (prop,))
         else:
             entities[prop, EntityType.ANNOTATION_PROPERTY] = None
-    return entities, counts
+    return entities, counts, deprecated
 
 
 def kinds(connection, counts: dict[str, Counter[int]]) -> dict[str, list]:
@@ -120,11 +124,12 @@ def main() -> None:
     with derived.build(DATA / name, meta, {"research": "P-88"}) as connection:
         start = time.perf_counter()
         values.create_staging(connection)
-        entities, counts = stage(path, connection)
+        entities, counts, deprecated = stage(path, connection)
         insert_entities(entities, URLMapper(settings.base_url, settings.reserved_prefix), Reserved(), connection)
         report["entities"] = len(entities)
         del entities
         derived.create_indexes(connection, "entity")
+        report["deprecated"] = mark_deprecated(deprecated, connection)
         names.store_prefixes(prefixes, connection)
         names.set_curies(prefixes, connection)
         derived.create_indexes(connection, "entity.curie")
