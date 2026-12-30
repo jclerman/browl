@@ -131,7 +131,7 @@ def test_many_marks(marks: str, monkeypatch: pytest.MonkeyPatch) -> None:
         given.append(text)
         return unicodedata.normalize(form, text)
 
-    noted = SimpleNamespace(normalize=normalize_noted, combining=unicodedata.combining)
+    noted = SimpleNamespace(normalize=normalize_noted, combining=unicodedata.combining, category=unicodedata.category)
     monkeypatch.setattr(browl.names, "unicodedata", noted)
     text = f"x{marks * 500} y{marks * 500}z"
     fold(text)
@@ -154,7 +154,7 @@ def test_every_mark_cut() -> None:
         combining = [unicodedata.combining(each) > 0 for each in decomposed]
         if combining[0] or unicodedata.category(char).startswith("M"):
             assert sum(combining) <= 2, hex(ord(char))
-            assert browl.names._LONG_MARKS.fullmatch(char * (MAX_MARKS + 1)), hex(ord(char))
+            assert browl.names._is_mark(char), hex(ord(char))
         folded = [unicodedata.combining(each.casefold()[0]) > 0 for each in decomposed]
         assert all(was or not now for was, now in zip(combining, folded, strict=True)), hex(ord(char))
 

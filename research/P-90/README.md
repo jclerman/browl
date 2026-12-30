@@ -29,8 +29,8 @@ response in MB, without its limit. Each cell is for RadLex / HPO / Uberon:
 | Different IRIs | 578 / 368 / 345 | 0.9 / 0.8 / 0.8 | 6,542 / 4,131 / 3,977 | 9.4 / 8.5 / 8.3 |
 | One short name, repeated | 182 / 83 / 180 | 1.0 / 0 / 1.0 | 2,216 / 871 / 1,964 | 9.7 / 0 / 9.7 |
 | Punctuation | 141 / 135 / 137 | 0 | 1,695 / 1,473 / 1,476 | 0 |
-| Combining marks, all on one letter | 4 / 2 / 4 | 0 | 35 / 19 / 32 | 0 |
-| Combining marks, 30 to a letter | 49 / 20 / 39 | 0.1 / 0 / 0 | 559 / 200 / 399 | 1.3 / 0 / 0 |
+| Combining marks, all on one letter | 22 / 11 / 22 | 0 | 217 / 107 / 215 | 0 |
+| Combining marks, 30 to a letter | 102 / 51 / 87 | 0.1 / 0 / 0 | 1,127 / 521 / 913 | 1.3 / 0 / 0 |
 
 RadLex has less than 1,000,000 characters of prose. With the terms cached, 100,000 characters of prose take 80 to
 100 ms.
@@ -39,7 +39,8 @@ RadLex has less than 1,000,000 characters of prose. With the terms cached, 100,0
 - **`MAX_RESPONSE_BYTES` = 8 MB** cuts none of these at 100,000 characters.
 - **Combining marks** took 10 s, all on one letter, before runs of them were cut to 30 (`browl.names.MAX_MARKS`), and
   other threads stalled for up to 5.7 s at a time, as normalizing sorts a run in quadratic time and holds the GIL. Now
-  it's 4 ms, and 1 ms.
+  it's 22 ms, and 7 ms. A pattern of the `regex` package cuts them faster, in 4 ms, but would add about 2 MB to each
+  render worker, which imports the module and never uses it.
 - **Reading entities 100 at a time**, not each match's alone, takes 26 queries instead of 2,416 for RadLex's prose, and
   202 instead of 19,938 for the shortest names. With the terms cached, the times fell from 113 to 86 ms, and from 693 to
   410 ms.

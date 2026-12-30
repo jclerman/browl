@@ -1,12 +1,11 @@
 """Name values (DESIGN.md §2.6, §2.7): the name properties, language ranking, normalization and CURIE expansion."""
 
+import itertools
 import logging
 import sqlite3
 import unicodedata
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-
-import regex
 
 from browl.rdf import DC, DCTERMS, IRI, OWL, RDF, RDFS, XSD, Literal, RDFSyntaxError
 from browl.settings import UNTAGGED, Settings
@@ -37,10 +36,7 @@ MAX_MARKS = 30
 Normalization sorts them in quadratic time, in one call that holds the GIL: 99,000 would stop the whole app for several
 seconds."""
 
-# What normalization can sort: the characters that decompose to start with a combining character. They're marks, but for
-# the halfwidth katakana sound marks, which are letters.
-_MARK = r"[\p{M}\uff9e\uff9f]"
-_LONG_MARKS = regex.compile(rf"({_MARK}{{{MAX_MARKS}}}){_MARK}++")
+_LETTER_MARKS = "\uff9e\uff9f"  # halfwidth katakana sound marks: letters, but they decompose to marks
 
 
 def expand_curie(name: str, prefixes: Mapping[str, str]) -> str:
@@ -145,8 +141,15 @@ def without_accents(text: str) -> str:
 def _nfkd(text: str) -> str:
     """Return a text in NFKD, its runs of marks cut to `MAX_MARKS` first."""
     if len(text) > MAX_MARKS:  # else it has no longer run: most names and words skip the search for one
-        text = _LONG_MARKS.sub(r"\1", text)
+        runs = itertools.groupby(text, _is_mark)
+        text = "".join("".join(itertools.islice(run, MAX_MARKS) if marks else run) for marks, run in runs)
     return unicodedata.normalize("NFKD", text)
+
+
+def _is_mark(char: str) -> bool:
+    """Return whether normalization can sort a character: whether it decomposes to start with a combining one."""
+    # Not `regex`'s `\p{M}`: render workers import this module, and it would add about 2 MB to each.
+    return unicodedata.category(char)[0] == "M" or char in _LETTER_MARKS
 
 
 def word_starts(normalized: str) -> list[int]:
