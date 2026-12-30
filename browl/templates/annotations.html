@@ -5,7 +5,7 @@
 {% macro linked_text(segments) -%}
 {%- for segment in segments -%}
 {%- if segment.link is not none -%}
-<a href="{{ segment.link.href }}"{% if segment.link.name != segment.text %} title="{{ segment.link.name }}"{% endif %}>{{ segment.text }}</a>
+<a href="{{ segment.link.href }}"{% if segment.link.name != segment.text %} title="{{ segment.link.name | isolate }}"{% endif %}>{{ segment.text }}</a>
 {%- elif segment.choice is not none -%}
 <button type="button" class="mention" popovertarget="mention-{{ segment.choice.number }}" aria-label="{{ segment.text }}: choose an entity">{{ segment.text }}</button>
 {%- else %}{{ segment.text }}{% endif -%}
@@ -18,16 +18,16 @@
 <div class="mention-choices" id="mention-{{ offered.number }}" popover role="group" aria-labelledby="mention-{{ offered.number }}-heading">
   <p id="mention-{{ offered.number }}-heading">Choose an entity</p>
   <ul>
-    {% set linked = offered.choices | rejectattr("is_page") | list %}
+    {% set focused = offered.choices | rejectattr("is_page") | first %}
     {% for choice in offered.choices %}
     <li>
       {%- if choice.is_page %}{{ link_name(choice.link) }} (this page)
-      {%- else %}{{ entity_link(choice.link, autofocus=choice == linked[0]) }}{% endif %}
+      {%- else %}{{ entity_link(choice.link, autofocus=choice == focused) }}{% endif %}
       <small><code dir="ltr">{{ (choice.curie or choice.link.iri) | cut_text(MAX_IRI_CHARS) | visible_iri }}</code> · {{ choice.types | join(", ") }}</small></li>
     {% endfor %}
   </ul>
   {% if offered.more %}
-  <p class="note">There may be more: too many entities share this name or ID to list them all.</p>
+  <p class="note">There are more: too many entities share this name or ID to list them all.</p>
   {% endif %}
 </div>
 {%- endmacro %}

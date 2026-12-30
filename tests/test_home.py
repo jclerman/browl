@@ -567,7 +567,7 @@ def annotations_order(app: FastAPI, monkeypatch: pytest.MonkeyPatch, properties:
     declared = [(iri, EntityType.ANNOTATION_PROPERTY) for iri in properties if not iri.startswith((RDFS, OWL))]
     text = page(app, derived_stage([*ENTITIES, *declared], ONTOLOGY, "x"))
     # Their text, as a description that is an entity's IRI has a link in it (P-89).
-    return [each.text for each in Elements(panel_of(text, "annotations")).all if each.attrs.get("class") == "value"]
+    return [each.text for each in Elements(panel_of(text, "annotations")).tagged("bdi", class_="value")]
 
 
 def test_well_known_first(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:

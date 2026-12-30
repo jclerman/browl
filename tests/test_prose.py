@@ -2,7 +2,7 @@
 
 import html
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import closing
 from typing import Any
 
@@ -11,15 +11,16 @@ import httpx2
 import pytest
 from fastapi import FastAPI
 
+import browl.mentions
 import browl.overview
 import browl.prose
 from browl import owl
 from browl.annotations import AnnotationValue, IRIValue, LiteralValue
 from browl.enums import EntityKind, EntityType, JobStage
-from browl.mentions import MAX_NAMES
-from browl.pages import MAX_LITERAL_CHARS, MAX_NAME_CHARS, VALUE_FOLD
+from browl.mentions import MAX_NAMES, Mention, MentionIndex, MentionLookup
+from browl.pages import MAX_IRI_CHARS, MAX_LITERAL_CHARS, MAX_NAME_CHARS, VALUE_FOLD, isolate
 from browl.precache.values import OBO_IN_OWL, PROSE_WORDS
-from browl.prose import prose_properties
+from browl.prose import MARKUP_CHARS
 from browl.rdf import DCTERMS, IRI, RDF, RDFS, XSD, XSD_ANY_URI, XSD_STRING
 from browl.trie import MAX_KEY_CHARS
 from tests.helpers import (
@@ -170,6 +171,11 @@ def mentions(panel: str) -> list[tuple[str, str]]:
     return found
 
 
+def value_elements(panel: str) -> list[Element]:
+    """Return the elements that hold a panel's literals."""
+    return Elements(panel).tagged("bdi", class_="value")
+
+
 def in_value(element: Element) -> bool:
     """Return whether an element is directly in a literal's text."""
     return element.parent is not None and element.parent.attrs.get("class") == "value"
@@ -208,14 +214,17 @@ def test_mentions_linked(site: Site, text: str, expected: list[tuple[str, str]])
     for name in ("Subject", ""):
         panel = site.show(text, name)
         assert mentions(panel) == expected
-        (value,) = [each for each in Elements(panel).all if each.attrs.get("class") == "value"]
+        (value,) = value_elements(panel)
         assert value.text == text
 
 
 def test_tooltip(site: Site) -> None:
-    """Check that a link's tooltip is the entity's name, unless that's the text."""
+    """Check that a link's tooltip is the entity's name, isolated because it can hold bidirectional overrides, or none.
+
+    There's none if the name is the text.
+    """
     links = [each for each in Elements(site.show("Lung, lung, ex:Lung")).all if in_value(each)]
-    assert [each.attrs.get("title") for each in links] == [None, "Lung", "Lung"]
+    assert [each.attrs.get("title") for each in links] == [None, isolate("Lung"), isolate("Lung")]
 
 
 @pytest.mark.parametrize("name", ["Subject", ""])
@@ -236,6 +245,37 @@ def test_choice(site: Site, name: str) -> None:
     links = [each for each in page.tagged("a") if each.parent is not None and each.parent.tag == "li"]
     assert [each.attrs["href"] for each in links] == ["/onto#TCell", "/onto#TLymphocyte"]
     assert ["autofocus" in each.attrs for each in links] == [True, False]
+
+
+def test_two_choices(site: Site) -> None:
+    """Check that each button opens its own entities' list, on a page with several."""
+    load(site.app, site.client, [*VALUES, (f"{NS}Lung", EXACT, "punned", None)])
+    panel = site.show("punned, T cell, punned")
+    page = Elements(panel)
+    targets = [str(each.attrs["popovertarget"]) for each in page.tagged("button", class_="mention")]
+    assert targets == ["mention-1", "mention-2", "mention-1"]
+    assert len(choices(panel)) == 2
+    assert ("ex:Pun" in page.by_id("mention-1").text, "ex:Pun" in page.by_id("mention-2").text) == (True, False)
+    assert ("ex:TCell" in page.by_id("mention-1").text, "ex:TCell" in page.by_id("mention-2").text) == (False, True)
+
+
+def test_choices_by_language(site: Site) -> None:
+    """Check that the same word in two languages has two lists, if it names other entities."""
+    banks = [("Rive", "fr"), ("Finance", "fr"), ("River", "en"), ("Money", "en")]
+    load(site.app, site.client, [*VALUES, *((f"{NS}{id_}", LABEL, "bank", language) for id_, language in banks)])
+    text = IRI(f"{RDF}langString")
+    site.annotate([(IRI(COMMENT), LiteralValue(lexical="bank", datatype=text, language=tag)) for tag in ("en", "fr")])
+    panel = site.panel()
+    page = Elements(panel)
+    lists = {
+        value.attrs["lang"]: page.by_id(str(button.attrs["popovertarget"])).text
+        for button in page.tagged("button", class_="mention")
+        if (value := button.parent) is not None
+    }
+    assert {tag: {id_ for id_, _ in banks if f"ex:{id_} " in text} for tag, text in lists.items()} == {
+        "en": {"River", "Money"},
+        "fr": {"Rive", "Finance"},
+    }
 
 
 def test_own_entity(site: Site) -> None:
@@ -307,6 +347,15 @@ def test_settings(site: Site, expected: list[str]) -> None:
     assert [text for text, _ in mentions(panel)] == expected
 
 
+@pytest.mark.parametrize("settings", [{"LINK_STOP_WORDS": False}])
+def test_stop_words_hide_nothing(site: Site) -> None:
+    """Check that a name of stop words that isn't linked doesn't keep one that overlaps it from being linked."""
+    load(
+        site.app, site.client, [*VALUES, (f"{NS}With", EXACT, "with the", None), (f"{NS}Lung", EXACT, "the lung", None)]
+    )
+    assert mentions(site.show("with the lung")) == [("the lung", "Lung")]
+
+
 @pytest.mark.parametrize(
     ("settings", "expected"),
     [
@@ -331,15 +380,21 @@ def test_name_properties(
 ) -> None:
     """Check which properties' names are linked: the chosen ones, else the guessed; and never the blocked.
 
-    A listed one, chosen or blocked, that has no names to link is logged. IDs are linked whatever the settings.
+    A listed one, chosen or blocked, that has no names to link is logged, and kept. IDs are linked whatever is listed.
     """
     properties = {"code": f"{NS}code", "acronym": f"{NS}acronym", "exact": EXACT, "related": RELATED, "label": LABEL}
     values = [(f"{NS}Named_{name}", property_, name, None) for name, property_ in properties.items()]
     load(site.app, site.client, values, sub_properties=[(f"{NS}acronym", EXACT)])
     panel = site.show(f"{', '.join(properties)}, {NS}Named_code")
     assert [text for text, _ in mentions(panel)] == [*expected, f"{NS}Named_code"]
-    warned = [each.getMessage() for each in caplog.records if "LINK_NAME_PROPERTIES" in each.getMessage()]
-    assert len(warned) == sum(f"{NS}none" in listed for listed in settings.values())
+    unmatched = {
+        setting: tuple(name for name in settings.get(setting, ()) if name == f"{NS}none")
+        for setting in ("LINK_NAME_PROPERTIES", "BLOCKED_LINK_NAME_PROPERTIES")
+    }
+    warned = [each.args for each in caplog.records if each.name == browl.mentions.__name__]
+    assert warned == [(setting, name) for setting, names in unmatched.items() for name in names]
+    with closing(connect(make_settings(), 2)) as connection:  # the site's fixture loaded the first
+        assert site.app.state.mentions.index(2, connection).unmatched == unmatched
 
 
 @pytest.mark.parametrize(
@@ -372,12 +427,14 @@ def test_only_prose(site: Site) -> None:
 
 def test_prose_properties(site: Site) -> None:
     """Check that properties are prose as classified, and a built-in one that wasn't classified too."""
-    with closing(connect(make_settings(), 1)) as connection:
+    settings = make_settings()
+    with closing(connect(settings, 1)) as connection:
         listed = {iri for (iri,) in connection.execute("SELECT iri FROM search_property")}
-        assert DESCRIPTION in listed  # though only the ontology has it
-        assert COMMENT not in listed
-        asked = [IRI(iri) for iri in (LABEL, EXACT, LONG, DESCRIPTION, COMMENT, f"{NS}unknown")]
-        assert prose_properties(connection, asked) == {LONG, DESCRIPTION, COMMENT}
+        prose = MentionIndex.read(connection, settings).prose
+    assert DESCRIPTION in listed  # though only the ontology has it
+    assert COMMENT not in listed
+    assert {LONG, DESCRIPTION, COMMENT} <= prose
+    assert prose.isdisjoint({LABEL, EXACT, f"{NS}unknown"})
 
 
 def test_values_shown_as_iris(site: Site) -> None:
@@ -423,10 +480,10 @@ def test_escaped(site: Site) -> None:
     panel = site.show(text)
     page = Elements(panel)
     assert not {"script", "b", "i", "u"} & {each.tag for each in page.all}
-    (value,) = [each for each in page.all if each.attrs.get("class") == "value"]
+    (value,) = value_elements(panel)
     assert value.text == text
     (link,) = [each for each in page.tagged("a") if in_value(each)]
-    assert (link.text, link.attrs["title"]) == ("<i>x</i>", HOSTILE)
+    assert (link.text, link.attrs["title"]) == ("<i>x</i>", isolate(HOSTILE))
     (button,) = page.tagged("button", class_="mention")
     assert button.attrs["aria-label"] == "<u>both</u>: choose an entity"
     escaped = str(html.escape(HOSTILE))
@@ -436,11 +493,28 @@ def test_escaped(site: Site) -> None:
     assert evil_choice == f"{HOSTILE} ex:{HOSTILE.replace(' ', '%20')} · Class"
 
 
+def test_quote_escaped(site: Site) -> None:
+    """Check that a quote in an ambiguous mention can't end its button's label."""
+    text = 'a" onclick="x'
+    load(site.app, site.client, [*VALUES, *((f"{NS}{id_}", EXACT, text, None) for id_ in ("Lung", "TCell"))])
+    (button,) = Elements(site.show(text)).tagged("button", class_="mention")
+    assert button.attrs["aria-label"] == f"{text}: choose an entity"
+    assert "onclick" not in button.attrs
+
+
+def test_long_curie_cut(site: Site) -> None:
+    """Check that a huge CURIE is cut short in a choice."""
+    names: dict[str, tuple[str | None, str | None]] = {f"{NS}TCell": ("T cell", f"ex:{'n' * MAX_IRI_CHARS}")}
+    load(site.app, site.client, VALUES, names)
+    codes = [each.text for each in Elements(site.show("T cell")).tagged("code") if each.text.startswith("ex:")]
+    assert [len(code) for code in codes] == [MAX_IRI_CHARS]
+
+
 def test_long_tooltip_cut(site: Site) -> None:
     """Check that a huge name is cut short in a tooltip."""
     load(site.app, site.client, VALUES, {f"{NS}Lung": ("n" * (MAX_NAME_CHARS + 1), None)})
     (link,) = [each for each in Elements(site.show("lung")).tagged("a") if in_value(each)]
-    assert len(str(link.attrs["title"])) == MAX_NAME_CHARS
+    assert len(str(link.attrs["title"])) == len(isolate("n" * MAX_NAME_CHARS))
 
 
 KEPT = MAX_LITERAL_CHARS - 1  # of a value cut short, before the "…"
@@ -462,7 +536,7 @@ def test_cut(site: Site, before: int, text: str, expected: list[tuple[str, str]]
     lexical = "." * (before - 1) + " " + text + " " + "." * MAX_LITERAL_CHARS
     panel = site.show(lexical)
     assert mentions(panel) == expected
-    (value,) = [each for each in Elements(panel).all if each.attrs.get("class") == "value"]
+    (value,) = value_elements(panel)
     assert value.text == f"{lexical[:KEPT]}…"
 
 
@@ -477,13 +551,13 @@ def test_cut_longer_name(site: Site) -> None:
 def test_long_value_read_in_part(site: Site, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that no more of a huge value is looked up than what's shown and the margin."""
     read: list[int] = []
-    find = browl.prose.find_mentions
+    find = MentionLookup.find
 
-    def recorded(connection: Any, text: str, *args: Any) -> Any:
+    def recorded(self: MentionLookup, text: str, language: str | None = None) -> list[Mention]:
         read.append(len(text))
-        return find(connection, text, *args)
+        return find(self, text, language)
 
-    monkeypatch.setattr(browl.prose, "find_mentions", recorded)
+    monkeypatch.setattr(MentionLookup, "find", recorded)
     site.show("lung " * 100_000)
     assert read == [KEPT + MAX_KEY_CHARS]
 
@@ -491,28 +565,46 @@ def test_long_value_read_in_part(site: Site, monkeypatch: pytest.MonkeyPatch) ->
 def test_page_limit(site: Site, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that prose past the page's limit is shown whole, without links, in the page's order.
 
-    Values that aren't prose don't count.
+    Prose that fills the limit exactly is within it. Values that aren't prose don't count.
     """
-    monkeypatch.setattr(browl.prose, "MAX_PROSE_CHARS", 12)
+    monkeypatch.setattr(browl.prose, "MAX_PROSE_CHARS", len("lung") + len("lung 1"))
     site.annotate(
         [*literals(EXACT, ["a long synonym, not prose"]), *literals(COMMENT, ["lung 1", "lung 2", "lung 3", "lung"])]
     )
     panel = site.panel()
-    shown = [each for each in Elements(panel).all if each.attrs.get("class") == "value"]
-    in_order = [each.text for each in shown if each.text.startswith("lung")]
+    in_order = [each.text for each in value_elements(panel) if each.text.startswith("lung")]
     assert in_order == ["lung", "lung 1", "lung 2", "lung 3"]
     assert mentions(panel) == [("lung", "Lung")] * 2
 
 
 def test_many_entities(site: Site) -> None:
-    """Check that a mention of more entities than are listed says so, even if few are left."""
+    """Check that a mention of more entities than are listed has a choice of the first, and says that there are more."""
     many = [(f"{NS}Many{n}", LABEL, "many", None) for n in range(MAX_NAMES + 1)]
-    load(site.app, site.client, [*VALUES, *many])
+    load(site.app, site.client, [*VALUES, *many, *((iri, EXACT, "most", None) for iri, *_ in many[1:])])
     panel = site.show("many")
     assert mentions(panel) == [("many", "?")]
     assert [len(each) for each in choices(panel)] == [MAX_NAMES]
-    assert "There may be more" in panel
-    assert "There may be more" not in site.show("T cell")
+    assert "There are more" in panel
+    panel = site.show("most")
+    assert [len(each) for each in choices(panel)] == [MAX_NAMES]
+    assert "There are more" not in panel
+
+
+def test_one_of_many(site: Site, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a mention that can name others too isn't a link, even if only one entity is listed."""
+    monkeypatch.setattr(browl.mentions, "MAX_NAMES", 1)
+    panel = site.show("T cell")
+    assert mentions(panel) == [("T cell", "?")]
+    assert [len(each) for each in choices(panel)] == [1]
+    assert "There are more" in panel
+
+
+@pytest.mark.parametrize("settings", [{}, {"LINK_DEPRECATED": True}], ids=["off", "on"])
+def test_current_among_many_deprecated(site: Site) -> None:
+    """Check that a current entity is linked however many deprecated ones share its name."""
+    old = [(iri, EXACT, "lungs", None) for iri in DEPRECATED] * MAX_NAMES
+    load(site.app, site.client, [*VALUES, *old, (f"{NS}Lung", EXACT, "lungs", None)])
+    assert mentions(site.show("lungs")) == [("lungs", "Lung")]
 
 
 def test_choices_order(site: Site) -> None:
@@ -528,18 +620,100 @@ def test_choices_order(site: Site) -> None:
     assert [each.partition(" ex:")[0] for each in listed] == ["Mass", "Breast mass", "lung mass", "mass effect"]
 
 
-def test_choices_limit(site: Site, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that a mention whose choices exceed the page's limit is text; repeats don't count, and links stay."""
-    many = [(f"{NS}Many{n}", LABEL, "many", None) for n in range(3)]
-    load(site.app, site.client, [*VALUES, *many])
-    text = "many, T cell, T-cell, many, Lung"
-    monkeypatch.setattr(browl.prose, "MAX_CHOICES", 5)
-    assert [found for found, _ in mentions(site.show(text))] == ["many", "T cell", "T-cell", "many", "Lung"]
-    monkeypatch.setattr(browl.prose, "MAX_CHOICES", 4)
-    panel = site.show(text)
-    assert [found for found, _ in mentions(panel)] == ["many", "many", "Lung"]
+def cost(*entities: tuple[str, str]) -> int:
+    """Return what links to entities, or a list of them, cost, given their URLs' ends and names."""
+    return sum(MARKUP_CHARS + len(f"/onto#{end}") + len(name) for end, name in entities)
+
+
+T_CELLS = cost(("TCell", "T cell"), ("TLymphocyte", f"{NS}TLymphocyte"))
+
+
+@pytest.mark.parametrize(
+    ("budget", "linked"),
+    [
+        (LUNG := cost(("Lung", "Lung")), 1),
+        (LUNG + MARKUP_CHARS + T_CELLS - 1, 1),  # the list doesn't fit, so it isn't cut
+        (LUNG + MARKUP_CHARS + T_CELLS, 2),
+        (LUNG + 2 * MARKUP_CHARS + T_CELLS, 3),  # a repeated choice costs only its button
+        (2 * LUNG + 2 * MARKUP_CHARS + T_CELLS, 4),
+    ],
+)
+def test_link_budget(site: Site, monkeypatch: pytest.MonkeyPatch, budget: int, linked: int) -> None:
+    """Check that a page's links and choices, over all its values, stop at the first that its budget doesn't cover.
+
+    What's left is text, though a later one would fit.
+    """
+    monkeypatch.setattr(browl.prose, "MAX_LINK_CHARS", budget)
+    texts = ["1 lung", "2 T cell", "3 T-cell", "4 lung"]
+    site.annotate(literals(COMMENT, texts))
+    panel = site.panel()
+    assert [text for text, _ in mentions(panel)] == ["lung", "T cell", "T-cell", "lung"][:linked]
+    assert [len(each) for each in choices(panel)] == [2] * (linked > 1)
+    assert [each.text for each in value_elements(panel)] == texts
+
+
+def test_link_reads_bounded(site: Site, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that no more entities' links are read than about as many as the page's characters suffice for."""
+    values = [(f"{NS}Many{n}_{entity}", EXACT, f"many{n}", None) for n in range(10) for entity in range(3)]
+    load(site.app, site.client, [*VALUES, *values])
+    monkeypatch.setattr(browl.prose, "MAX_LINK_CHARS", 7 * MARKUP_CHARS)
+    read: list[int] = []
+    links = browl.prose.read_entity_links
+
+    def recorded(connection: Any, iris: Iterable[IRI], *args: Any) -> Any:
+        wanted = list(iris)
+        read.append(len(wanted))
+        return links(connection, wanted, *args)
+
+    monkeypatch.setattr(browl.prose, "read_entity_links", recorded)
+    panel = site.show(" ".join(f"many{n}" for n in range(10)))
+    assert read == [9]  # three choices' entities: the third exceeds it
     assert [len(each) for each in choices(panel)] == [3]
-    assert text in Elements(panel).tagged("bdi", class_="value")[0].text
+
+
+def test_page_size(site: Site) -> None:
+    """Check that prose full of a short name with a huge IRI doesn't make a huge page."""
+    iri = f"{NS}Q{'x' * 2000}"
+    load(site.app, site.client, [*VALUES, (iri, EXACT, "q", None)])
+    site.annotate(literals(COMMENT, (f"{'q ' * 490}{n}" for n in range(20))))
+    panel = site.panel()
+    assert 0 < len(mentions(panel)) < 100
+    assert len(panel) < 1.5 * browl.prose.MAX_LINK_CHARS
+
+
+def test_lookups_shared(site: Site, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a common name in another case is read once, in however many values a page has it, and then never.
+
+    Each reading goes through every one of its values.
+    """
+    load(site.app, site.client, [*VALUES, *((f"{NS}Aluminum{n}", LABEL, "al", None) for n in range(100))])
+    read: list[int] = []
+    values = MentionLookup._values
+
+    def recorded(self: MentionLookup, term: int, *args: Any) -> Any:
+        read.append(term)
+        return values(self, term, *args)
+
+    monkeypatch.setattr(MentionLookup, "_values", recorded)
+    site.annotate(literals(COMMENT, (f"AL {n}" for n in range(500))))
+    assert mentions(site.panel()) == []
+    assert len(read) == 1
+    site.panel()
+    assert len(read) == 1
+
+
+def test_lookup_limit(site: Site, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a page looks up only so many terms that aren't cached, over its values, so it has more links later.
+
+    A mention that isn't looked up is text, and so are those within it.
+    """
+    monkeypatch.setattr(browl.prose, "MAX_LOOKUPS", 2)
+    site.annotate(literals(COMMENT, ["1 heart, heart", "2 lung, lung", "3 left lung", "4 punned"]))
+    everything = [("heart", "Heart_1")] * 2 + [("lung", "Lung")] * 2 + [("left lung", "LeftLung"), ("punned", "Pun")]
+    assert mentions(site.panel()) == everything[:4]
+    assert mentions(site.panel()) == everything
+    load(site.app, site.client, VALUES)  # a new generation starts anew
+    assert mentions(site.panel()) == everything[:4]
 
 
 def test_api_unchanged(site: Site) -> None:
@@ -556,15 +730,15 @@ def test_api_unchanged(site: Site) -> None:
         assert not re.search(r"mention|segment|choice|#TCell|#Lung", response.text)
 
 
+@pytest.mark.parametrize("texts", [["a lung"], ["a lung", "2 lungs"]], ids=["one value", "together"])
 @pytest.mark.parametrize("long", [True, False])
-def test_lookups_limited(site: Site, monkeypatch: pytest.MonkeyPatch, long: bool) -> None:
+def test_lookups_limited(site: Site, monkeypatch: pytest.MonkeyPatch, long: bool, texts: Sequence[str]) -> None:
     """Check that a page with long prose waits for its turn, without a thread, while other pages are served.
 
-    One with little prose doesn't wait.
+    One with little prose, all its values together, doesn't wait.
     """
-    text = "a lung"
-    monkeypatch.setattr(browl.prose, "UNQUEUED_CHARS", len(text) - long)
-    site.annotate(literals(COMMENT, [text]))
+    monkeypatch.setattr(browl.prose, "UNQUEUED_CHARS", sum(map(len, texts)) - long)
+    site.annotate(literals(COMMENT, texts))
     limiter: anyio.CapacityLimiter = site.app.state.mention_lookups
 
     async def wait_then_serve() -> tuple[int, bool]:

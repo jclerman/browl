@@ -6,7 +6,7 @@ link, or a choice among several entities, which `templates/annotations.html` ren
 
 import itertools
 import sqlite3
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import NamedTuple
@@ -15,14 +15,13 @@ import anyio
 from fastapi import Request
 
 from browl.annotations import AnnotationValue, LiteralValue
-from browl.derived import TYPE_LABELS, Entity, placeholders, ready_generation
+from browl.derived import TYPE_LABELS, Entity, ready_generation
 from browl.enums import EntityType
 from browl.jobs import JobState
-from browl.links import LOOKUP_BATCH, EntityLink, read_entity_links
-from browl.mentions import Mention, MentionFinder, MentionIndex, find_mentions
+from browl.links import EntityLink, read_entity_links
+from browl.mentions import Mention, MentionFinder, MentionIndex, MentionLookup
 from browl.overview import AnnotationsPanel, shown_iri
 from browl.pages import MAX_LITERAL_CHARS, cut_text, kept_chars, links_root, read_derived
-from browl.precache.values import PROSE_PROPERTIES
 from browl.rdf import IRI
 from browl.settings import Settings
 from browl.tokenizer import words
@@ -30,11 +29,18 @@ from browl.trie import MAX_KEY_CHARS
 
 MAX_PROSE_CHARS = 20_000
 """The most characters of prose, as shown, whose mentions are looked up for a page, in the page's order. The values past
-that are shown without links. The most on a page of HPO, Uberon or RadLex is 2,848 (`research/P-89`)."""
+that are shown without links."""
 
-MAX_CHOICES = 500
-"""The most entities that a page's choices offer in all, because each mention can name `browl.mentions.MAX_NAMES`. A
-mention whose choices would exceed that is shown as text. The most on a page of those ontologies is 17."""
+MAX_LOOKUPS = 250
+"""The most terms looked up for a page that aren't cached (`browl.mentions.MentionLookup`). What it mentions by others
+is shown as text, so a page can have more links once they're cached."""
+
+MAX_LINK_CHARS = 200_000
+"""The most characters that links and choices add to a page, about: their URLs and names, and `MARKUP_CHARS`. From the
+first mention that would exceed it, all are shown as text."""
+
+MARKUP_CHARS = 150
+"""About how many characters the markup of a link, a choice's button or an entity in a choice's list has."""
 
 UNQUEUED_CHARS = 5_000
 """The most characters of literals, as shown, with which a page's lookup doesn't wait for its turn."""
@@ -161,75 +167,63 @@ def link_prose(
         prefix: The reserved prefix.
         root: The app's root path, for links (`browl.pages.link_root`).
     """
-    prose = prose_properties(connection, {property_ for property_, _ in literals})
-    found: list[tuple[tuple[IRI, LiteralValue], list[tuple[Mention, dict[IRI, list[Entity]]]]]] = []
-    offered = _Offered()
+    lookup = MentionLookup(
+        connection,
+        index,
+        index.linked if settings.link_names else (),
+        settings.link_entity_types,
+        deprecated=settings.link_deprecated,
+        stop_words=settings.link_stop_words,
+        limit=MAX_LOOKUPS,
+    )
+    found: dict[tuple[IRI, LiteralValue], list[Mention]] = {}
     room = MAX_PROSE_CHARS
     for property_, value in literals:
-        if property_ not in prose:
+        if property_ not in index.prose:
             continue
         kept = kept_chars(value.lexical, MAX_LITERAL_CHARS)
         room -= kept
         if room < 0:
             break
-        mentions = [
-            (mention, named)
-            for mention in find_mentions(
-                connection,
-                # Past the cut too, so that what's cut there isn't taken for a shorter name.
-                value.lexical[: kept + MAX_KEY_CHARS],
-                index,
-                index.linked if settings.link_names else (),
-                value.language,
-                settings.link_entity_types,
-            )
-            if mention.end <= kept
-            and (named := entities_to_link(mention, settings, page_iri))
-            and (
-                _is_link(mention, named)
-                or offered.add(_offer(value.lexical[mention.start : mention.end], mention, named), len(named))
-            )
+        # Past the cut too, so that what's cut there isn't taken for a shorter name.
+        mentions = lookup.find(value.lexical[: kept + MAX_KEY_CHARS], value.language)
+        found[property_, value] = [
+            mention
+            for mention in mentions
+            if mention.end <= kept and any(entity.iri != page_iri for entity in mention.entities)
         ]
-        if mentions:
-            found.append(((property_, value), mentions))
-    iris = (iri for _, mentions in found for _, named in mentions for iri in named)
-    links = read_entity_links(connection, iris, prefix, root)
-    lists: dict[_Offer, ChoiceList] = {}
-
-    def segment(text: str, mention: Mention, named: Mapping[IRI, Sequence[Entity]]) -> Segment:
-        if _is_link(mention, named):
-            (iri,) = named
-            return Segment(text, link=links[iri])
-        offer = _offer(text, mention, named)
-        if offer not in lists:
-            choices = [
-                Choice(links[iri], entities[0].curie, _type_labels(entities), iri == page_iri)
-                for iri, entities in named.items()
-            ]
-            choices.sort(key=lambda choice: _place(choice.link.name, offer.name))
-            lists[offer] = ChoiceList(len(lists) + 1, tuple(choices), mention.more)
-        return Segment(text, choice=lists[offer])
-
+    every = [
+        (_unique(value.lexical, mention), mention) for (_, value), mentions in found.items() for mention in mentions
+    ]
+    targets = _targets(connection, every, page_iri, prefix, root)
     segments: dict[tuple[IRI, AnnotationValue], Sequence[Segment]] = {}
-    for key, mentions in found:
+    lists: dict[int, ChoiceList] = {}
+    for key, mentions in found.items():
         shown = cut_text(key[1].lexical, MAX_LITERAL_CHARS)
         parts, end = [], 0
-        for mention, named in mentions:
+        # `targets` ends early once the page has had its links' characters; and it's last, so none is taken in vain.
+        for mention, target in zip(mentions, targets, strict=False):
             parts.append(Segment(shown[end : mention.start]))
-            parts.append(segment(shown[mention.start : mention.end], mention, named))
+            text = shown[mention.start : mention.end]
+            if isinstance(target, ChoiceList):
+                lists[target.number] = target
+                parts.append(Segment(text, choice=target))
+            else:
+                parts.append(Segment(text, link=target))
             end = mention.end
-        parts.append(Segment(shown[end:]))
-        segments[key] = [part for part in parts if part.text]
+        if parts:
+            parts.append(Segment(shown[end:]))
+            segments[key] = [part for part in parts if part.text]
     return LinkedProse(segments, tuple(lists.values()))
 
 
-class _Offer(NamedTuple):
-    """What decides a choice's list, which mentions that agree on it share.
+class _Unique(NamedTuple):
+    """What decides what a mention becomes, so that mentions that agree on it become the same.
 
     Attributes:
-        name: The words of the text, normalized, because entities with that name come first.
-        entities: The entities' ids.
-        more: Whether there are more (`Mention.more`).
+        name: The words of its text, normalized, because entities with that name come first in a choice.
+        entities: The ids of the entities it names.
+        more: Whether it can name others too (`Mention.more`).
     """
 
     name: tuple[str, ...]
@@ -237,69 +231,86 @@ class _Offer(NamedTuple):
     more: bool
 
 
-class _Offered:
-    """What a page's choices offer so far, each list once: at most `MAX_CHOICES` entities in all."""
-
-    def __init__(self) -> None:
-        self._offers: set[_Offer] = set()
-        self._room = MAX_CHOICES
-
-    def add(self, offer: _Offer, size: int) -> bool:
-        """Add a list of this many entities if there's room; return whether it's offered."""
-        if offer in self._offers:
-            return True
-        if size > self._room:
-            return False
-        self._offers.add(offer)
-        self._room -= size
-        return True
+def _unique(lexical: str, mention: Mention) -> _Unique:
+    """Return what decides what a mention in a literal becomes."""
+    ids = tuple(entity.id for entity in mention.entities)
+    return _Unique(tuple(words(lexical[mention.start : mention.end])), ids, mention.more)
 
 
-def _offer(text: str, mention: Mention, named: Mapping[IRI, Sequence[Entity]]) -> _Offer:
-    """Return what decides the list of a mention with this text."""
-    ids = tuple(entity.id for entities in named.values() for entity in entities)
-    return _Offer(tuple(words(text)), ids, mention.more)
+def _by_iri(entities: Iterable[Entity]) -> dict[IRI, list[Entity]]:
+    """Return entities by IRI: those of a punned one are one entity to a reader."""
+    named: dict[IRI, list[Entity]] = {}
+    for entity in entities:
+        named.setdefault(entity.iri, []).append(entity)
+    return named
 
 
-def _place(name: str, wanted: tuple[str, ...]) -> tuple[bool, str]:
-    """Return an entity's sort key in a list, by its display name: first those with the name wanted, then by name."""
-    return tuple(words(name)) != wanted, name.casefold()
+def _targets(
+    connection: sqlite3.Connection,
+    mentions: Sequence[tuple[_Unique, Mention]],
+    page_iri: str | None,
+    prefix: str,
+    root: str,
+) -> Iterator[EntityLink | ChoiceList]:
+    """Yield what each of a page's mentions becomes, a link or a choice, until `MAX_LINK_CHARS` is spent.
+
+    Each unique mention is decided once. A choice's list counts once, and is never cut. The other arguments are
+    `link_prose`'s.
+    """
+    # Those whose markup alone fits, and the first whose doesn't: so few entities' links are read, whatever is found.
+    named: dict[_Unique, dict[IRI, list[Entity]]] = {}
+    room = MAX_LINK_CHARS
+    for unique, mention in mentions:
+        if unique not in named:
+            named[unique] = _by_iri(mention.entities)
+            room -= MARKUP_CHARS * len(named[unique])
+            if room < 0:
+                break
+    links = read_entity_links(connection, (iri for entities in named.values() for iri in entities), prefix, root)
+    decided: dict[_Unique, EntityLink | ChoiceList] = {}
+    lists = itertools.count(1)
+    room = MAX_LINK_CHARS
+    for unique, _ in mentions:
+        repeated = unique in decided
+        if not repeated:
+            decided[unique] = _target(unique, named[unique], links, page_iri, lists)
+        target = decided[unique]
+        if isinstance(target, EntityLink):
+            room -= _cost(target)
+        else:
+            room -= MARKUP_CHARS + (0 if repeated else sum(_cost(choice.link) for choice in target.choices))
+        if room < 0:
+            return
+        yield target
 
 
-def _is_link(mention: Mention, named: Mapping[IRI, Sequence[Entity]]) -> bool:
-    """Return whether a mention of these entities, by IRI, is a link, rather than a choice."""
-    return len(named) == 1 and not mention.more
+def _target(
+    unique: _Unique,
+    named: Mapping[IRI, Sequence[Entity]],
+    links: Mapping[IRI, EntityLink],
+    page_iri: str | None,
+    numbers: Iterator[int],
+) -> EntityLink | ChoiceList:
+    """Return what a unique mention becomes, given the entities it names, by IRI, and the numbers left for lists.
+
+    A choice's list has first those whose display name is the mention's text.
+    """
+    if len(named) == 1 and not unique.more:
+        return links[next(iter(named))]
+    choices = [
+        Choice(links[iri], entities[0].curie, _type_labels(entities), iri == page_iri)
+        for iri, entities in named.items()
+    ]
+    choices.sort(key=lambda choice: (tuple(words(choice.link.name)) != unique.name, choice.link.name.casefold()))
+    return ChoiceList(next(numbers), tuple(choices), unique.more)
+
+
+def _cost(link: EntityLink) -> int:
+    """Return about how many characters a link to an entity adds to a page."""
+    return MARKUP_CHARS + len(link.href or "") + len(link.name)
 
 
 def _type_labels(entities: Iterable[Entity]) -> tuple[str, ...]:
     """Return the labels of entities' types, in the order pages list them."""
     types = {entity.type for entity in entities}
     return tuple(TYPE_LABELS[type_] for type_ in EntityType if type_ in types)
-
-
-def prose_properties(connection: sqlite3.Connection, properties: Iterable[IRI]) -> set[IRI]:
-    """Return those of the properties that are prose: as pre-caching classified them, else if built in as such.
-
-    Pre-caching doesn't classify a property without a string value, but its other values are on pages too.
-    """
-    wanted = list(properties)
-    classified: dict[str, bool] = {}
-    for batch in itertools.batched(wanted, LOOKUP_BATCH):
-        rows = connection.execute(f"SELECT iri, prose FROM search_property WHERE iri IN ({placeholders(batch)})", batch)
-        classified.update((iri, bool(prose)) for iri, prose in rows)
-    return {iri for iri in wanted if classified.get(iri, iri in PROSE_PROPERTIES)}
-
-
-def entities_to_link(mention: Mention, settings: Settings, page_iri: str | None) -> dict[IRI, list[Entity]]:
-    """Return the entities a mention is linked to, by IRI, those of a punned IRI together; none if it isn't linked.
-
-    Deprecated ones are left out if there's a current one, or `LINK_DEPRECATED` is off. The page's own is kept only
-    with others, as one of the choices.
-    """
-    if not settings.link_stop_words and any(name.stop_word for name in mention.names):
-        return {}
-    current = [entity for entity in mention.entities if not entity.deprecated]
-    named: dict[IRI, list[Entity]] = {}
-    for entity in current or (mention.entities if settings.link_deprecated else ()):
-        named.setdefault(entity.iri, []).append(entity)
-    return {} if named.keys() == {page_iri} else named
