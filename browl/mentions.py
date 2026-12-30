@@ -193,6 +193,7 @@ class MentionIndex:
         linked: The IRIs of those by which pages link names (`browl.prose`): the ones in `LINK_NAME_PROPERTIES`, or
             sub-properties of one, whatever their confidence; if it's empty, all but the low-confidence ones. Either way
             without those in `BLOCKED_LINK_NAME_PROPERTIES`, or sub-properties of one.
+        blocked: The IRIs of those that are in `BLOCKED_LINK_NAME_PROPERTIES`, or sub-properties of one.
         prose: The IRIs of the prose properties: as pre-caching classified them, and the built-in ones that it didn't,
             because they have no string value.
         unmatched: The entries of `LINK_NAME_PROPERTIES` and `BLOCKED_LINK_NAME_PROPERTIES`, by setting, that change
@@ -204,6 +205,7 @@ class MentionIndex:
     properties: Mapping[str, int]
     low_confidence: frozenset[str]
     linked: frozenset[str]
+    blocked: frozenset[str]
     prose: frozenset[str]
     unmatched: Mapping[str, Sequence[str]]
     terms: LRUCache[_Key, _Named] = field(
@@ -221,8 +223,7 @@ class MentionIndex:
 
         def under(listed: Collection[str]) -> frozenset[str]:
             """Return the IRIs of the properties that a setting lists, or sub-properties of one."""
-            ids = with_sub_properties(connection, properties_by_iri(listed, settings))
-            return frozenset(iri for iri, id_ in properties.items() if id_ in ids)
+            return names_under(connection, properties, properties_by_iri(listed, settings))
 
         chosen = {name: under([name]) for name in settings.link_name_properties}
         blocked = {name: under([name]) for name in settings.blocked_link_name_properties}
@@ -235,14 +236,30 @@ class MentionIndex:
                 logger.warning("%s has %r, by which this ontology has no names that can be linked", setting, name)
         low = under(settings.low_confidence_name_properties)
         linked = frozenset().union(*chosen.values()) if chosen else properties.keys() - low
+        all_blocked = frozenset[str]().union(*blocked.values())
         return cls(
             TokenTrie.from_bytes(data),
             properties,
             low,
-            frozenset(linked).difference(*blocked.values()),
+            frozenset(linked) - all_blocked,
+            all_blocked,
             frozenset(prose),
             unmatched,
         )
+
+
+def names_under(
+    connection: sqlite3.Connection, properties: Mapping[str, int], listed: Collection[str]
+) -> frozenset[str]:
+    """Return the IRIs of the properties with names to find that are listed, or are sub-properties of one listed.
+
+    Args:
+        connection: The derived database.
+        properties: The properties with names to find (`MentionIndex.properties`).
+        listed: IRIs of properties, whether they have such names or not.
+    """
+    ids = with_sub_properties(connection, listed)
+    return frozenset(iri for iri, id_ in properties.items() if id_ in ids)
 
 
 class MentionFinder:

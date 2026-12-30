@@ -1,5 +1,6 @@
 """Name values (DESIGN.md §2.6, §2.7): the name properties, language ranking, normalization and CURIE expansion."""
 
+import itertools
 import logging
 import sqlite3
 import unicodedata
@@ -29,6 +30,13 @@ BLANK = " \t\n\r"
 
 LAST_CHAR = "\U0010ffff"
 """Sorts after any other character, as UTF-8 bytes too: strings that start with `p` sort before `p + LAST_CHAR`."""
+
+MAX_MARKS = 30
+"""The most combining marks kept in a row, as in Unicode's Stream-Safe Text Format (UAX #15); words have a few at most.
+Normalization sorts them in quadratic time, in one call that holds the GIL: 99,000 would stop the whole app for several
+seconds."""
+
+_LETTER_MARKS = "\uff9e\uff9f"  # halfwidth katakana sound marks: letters, but they decompose to marks
 
 
 def expand_curie(name: str, prefixes: Mapping[str, str]) -> str:
@@ -113,21 +121,35 @@ def normalize(text: str) -> str:
 
 
 def fold(text: str) -> str:
-    """Return a text in NFKD, without accents, and case folded."""
+    """Return a text in NFKD, without accents, and case folded. Runs of marks are cut (`MAX_MARKS`)."""
     if text.isascii():
         # The same, as NFKD leaves ASCII as it is and folds its case as lower() does, but 20 times faster: it saves
         # 2.4 s of NCBITaxon's 3.0 M CURIEs' local parts (research/P-52).
         return text.lower()
     # Unicode's compatibility caseless matching (D146) normalizes again after folding, as folding can leave a string
     # unnormalized (U+0345, a combining mark, folds to a letter that may need reordering against the marks around it).
-    return without_accents(unicodedata.normalize("NFKD", text).casefold())
+    return without_accents(_nfkd(text).casefold())
 
 
 def without_accents(text: str) -> str:
-    """Return a text in NFKD, without accents, its case kept."""
+    """Return a text in NFKD, without accents, its case kept. Runs of marks are cut (`MAX_MARKS`)."""
     if text.isascii():
         return text
-    return "".join(char for char in unicodedata.normalize("NFKD", text) if not unicodedata.combining(char))
+    return "".join(char for char in _nfkd(text) if not unicodedata.combining(char))
+
+
+def _nfkd(text: str) -> str:
+    """Return a text in NFKD, its runs of marks cut to `MAX_MARKS` first."""
+    if len(text) > MAX_MARKS:  # else it has no longer run: most names and words skip the search for one
+        runs = itertools.groupby(text, _is_mark)
+        text = "".join("".join(itertools.islice(run, MAX_MARKS) if marks else run) for marks, run in runs)
+    return unicodedata.normalize("NFKD", text)
+
+
+def _is_mark(char: str) -> bool:
+    """Return whether normalization can sort a character: whether it decomposes to start with a combining one."""
+    # Not `regex`'s `\p{M}`: render workers import this module, and it would add about 2 MB to each.
+    return unicodedata.category(char)[0] == "M" or char in _LETTER_MARKS
 
 
 def word_starts(normalized: str) -> list[int]:

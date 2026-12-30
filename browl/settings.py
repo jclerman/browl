@@ -18,6 +18,11 @@ logger = logging.getLogger(__name__)
 UNTAGGED = "none"
 """Reserved `LANGUAGE_RANKING` entry for values without a language tag."""
 
+MENTIONED_TYPES = tuple(type_ for type_ in EntityType if type_ != EntityType.ONTOLOGY)
+"""The types of entity that a text's mentions are of by default, on pages and in the JSON API (DESIGN.md §3, Entity
+mentions in prose). Not the ontology, because its short annotations, such as credits and OBO tools' settings, would
+count as its names."""
+
 MIN_RSS_OVER_HEAP = 192 * 2**20
 """How far `RENDER_WORKER_MAX_RSS` must be above `RENDER_WORKER_HEAP`: a render worker's resident memory besides its
 heap, about 150–170 MB once settled (210–230 MB with a 64 MB heap; research/P-35), and some room, so a worker isn't
@@ -91,9 +96,9 @@ class Settings(BaseSettings):
         blocked_link_name_properties: The annotation properties, sub-properties included, by whose values they aren't
             found; CURIEs or IRIs.
         link_stop_words: Whether those links include names made only of stop words (`browl.mentions.MatchedName`).
-        link_entity_types: The types of entity that prose links to. The ontology's own is left out by default, because
-            its short annotations, such as credits and OBO tools' settings, would count as its names.
+        link_entity_types: The types of entity that prose links to. By default, `MENTIONED_TYPES`.
         link_deprecated: Whether prose links to a deprecated entity, if a mention names no current one.
+        mentions_max_chars: The longest text, in characters, whose mentions the JSON API finds (`browl.api_mentions`).
         language_ranking: Language tags, best first, lowercased; `UNTAGGED` is appended when not listed (O-5).
         extra_prefixes: CURIE prefix → namespace, overriding the ontology's own and the built-in ones (O-11).
         page_cache_size: Rendered pages kept in memory; 0 turns the cache off (O-10).
@@ -153,8 +158,9 @@ class Settings(BaseSettings):
     link_name_properties: list[CurieOrIRI] = []
     blocked_link_name_properties: list[CurieOrIRI] = []
     link_stop_words: bool = True
-    link_entity_types: list[EntityType] = [type_ for type_ in EntityType if type_ != EntityType.ONTOLOGY]
+    link_entity_types: list[EntityType] = list(MENTIONED_TYPES)
     link_deprecated: bool = False
+    mentions_max_chars: int = Field(default=100_000, gt=0)
     language_ranking: list[str] = ["en"]
     extra_prefixes: dict[PrefixName, IRI] = {}
     page_cache_size: int = Field(default=2000, ge=0)

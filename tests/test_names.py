@@ -1,10 +1,25 @@
 """Tests for choosing among name values."""
 
+import sys
+import typing
+import unicodedata
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from browl.names import BUILTIN_PREFIXES, best_values, expand_curie, language_rank, name_property_iris, normalize
+import browl.names
+from browl.names import (
+    BUILTIN_PREFIXES,
+    MAX_MARKS,
+    best_values,
+    expand_curie,
+    fold,
+    language_rank,
+    name_property_iris,
+    normalize,
+    without_accents,
+)
 from browl.rdf import RDF_LANG_STRING, XSD_STRING, Literal
 from browl.settings import UNTAGGED
 from tests.helpers import make_settings
@@ -92,6 +107,56 @@ def test_normalize(text: str, expected: str) -> None:
 def test_normalize_ascii(text: str) -> None:
     """ASCII text, which `normalize` takes a short cut for, is normalized as it is followed by a non-ASCII character."""
     assert normalize(text) + "e" == normalize(text + "é")
+
+
+def longest_marks(text: str) -> int:
+    """Return how many combining characters a text in NFKD has in a row, at most: what normalizing it sorts at once."""
+    longest = run = 0
+    for char in unicodedata.normalize("NFKD", text):
+        run = run + 1 if unicodedata.combining(char) else 0
+        longest = max(longest, run)
+    return longest
+
+
+@pytest.mark.parametrize(
+    "marks",
+    ["\u0301", "\u0f73", "\u0301\u0316", "\u0345\u0301", "\uff9e\u0316", "\uff9e\uff9f", "\u0903\u0f73\u0316"],
+    ids=["acute", "class 0", "two classes", "folds to a letter", "a letter", "letters", "spacing"],
+)
+def test_many_marks(marks: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that long runs of marks are cut before they're normalized, which takes quadratic time."""
+    given: list[str] = []
+
+    def normalize_noted(form: typing.Literal["NFKD"], text: str) -> str:
+        given.append(text)
+        return unicodedata.normalize(form, text)
+
+    noted = SimpleNamespace(normalize=normalize_noted, combining=unicodedata.combining, category=unicodedata.category)
+    monkeypatch.setattr(browl.names, "unicodedata", noted)
+    text = f"x{marks * 500} y{marks * 500}z"
+    fold(text)
+    without_accents(text)
+    assert len(given) == 3  # twice to fold
+    assert max(map(longest_marks, given)) <= 2 * MAX_MARKS  # a mark decomposes to two at most (`test_every_mark_cut`)
+
+
+def test_marks_kept() -> None:
+    """Check that only what's past `MAX_MARKS` in a row is cut, so that no real name changes: shown by spacing marks."""
+    kept = "\u0915" + "\u0903" * MAX_MARKS
+    assert fold(kept) == without_accents(kept) == kept
+    assert fold(f"{kept}\u0903\u0903 {kept}\u0903x") == f"{kept} {kept}x"
+
+
+def test_every_mark_cut() -> None:
+    """Check that every character that can lengthen a run normalization sorts is one that's cut, and case adds none."""
+    for char in map(chr, range(sys.maxunicode + 1)):
+        decomposed = unicodedata.normalize("NFKD", char)
+        combining = [unicodedata.combining(each) > 0 for each in decomposed]
+        if combining[0] or unicodedata.category(char).startswith("M"):
+            assert sum(combining) <= 2, hex(ord(char))
+            assert browl.names._is_mark(char), hex(ord(char))
+        folded = [unicodedata.combining(each.casefold()[0]) > 0 for each in decomposed]
+        assert all(was or not now for was, now in zip(combining, folded, strict=True)), hex(ord(char))
 
 
 def test_name_property_iris(data_dir: Path, caplog: pytest.LogCaptureFixture) -> None:

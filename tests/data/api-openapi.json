@@ -3387,6 +3387,369 @@
         "title": "MatchedBy",
         "type": "string"
       },
+      "MentionMatch": {
+        "description": "What one or more mentions match.",
+        "properties": {
+          "entities": {
+            "description": "The IRIs of the entities it names. If they're several, the text doesn't tell which is meant.",
+            "items": {
+              "examples": [
+                "https://schema.org/Person",
+                "http://www.w3.org/2004/02/skos/core#Concept",
+                "http://www.wikidata.org/entity/Q42",
+                "urn:isbn:0451450523"
+              ],
+              "format": "iri",
+              "type": "string"
+            },
+            "title": "Entities",
+            "type": "array"
+          },
+          "matched_by": {
+            "$ref": "#/components/schemas/MentionMatchedBy",
+            "description": "What in the text matched. `name`: a name of the entity, such as a label or synonym. `curie`: its CURIE, exactly. `iri`: its IRI, exactly. `id`: another ID of its own, which is the end of its IRI or a value of an ID property, or any of its IDs written differently, such as in another case."
+          },
+          "more_entities": {
+            "default": false,
+            "description": "Whether the text can mean other entities too, which aren't listed. At most 50 are.",
+            "title": "More Entities",
+            "type": "boolean"
+          },
+          "names": {
+            "description": "The names that matched, if `matched_by` is `name`; else empty, as a match by ID is certain. An entity can have several. If there are very many, only the first of each entity's is given.",
+            "items": {
+              "$ref": "#/components/schemas/MentionName"
+            },
+            "title": "Names",
+            "type": "array"
+          }
+        },
+        "required": [
+          "matched_by",
+          "entities",
+          "names"
+        ],
+        "title": "MentionMatch",
+        "type": "object"
+      },
+      "MentionMatchedBy": {
+        "description": "How a text mentions an entity.",
+        "enum": [
+          "name",
+          "curie",
+          "id",
+          "iri"
+        ],
+        "title": "MentionMatchedBy",
+        "type": "string"
+      },
+      "MentionName": {
+        "description": "A name that a text has, as the ontology gives it.",
+        "properties": {
+          "confidence": {
+            "$ref": "#/components/schemas/NameConfidence",
+            "description": "How far it can be taken to mean the entity, by its property. `exact`: the property gives names of the entity itself, such as labels. `low`: this site rates the property as one whose values often name something else, such as broad synonyms."
+          },
+          "entity": {
+            "description": "The IRI of the entity it's a name of.",
+            "examples": [
+              "https://schema.org/Person",
+              "http://www.w3.org/2004/02/skos/core#Concept",
+              "http://www.wikidata.org/entity/Q42",
+              "urn:isbn:0451450523"
+            ],
+            "format": "iri",
+            "title": "Entity",
+            "type": "string"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "examples": [
+                  "en",
+                  "en-us",
+                  "zh-hant-tw",
+                  "es-419"
+                ],
+                "pattern": "^[a-z]+(?:-[a-z0-9]+)*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its language tag; null if it has none.",
+            "title": "Language"
+          },
+          "property": {
+            "description": "The IRI of the property it's asserted with.",
+            "examples": [
+              "https://schema.org/Person",
+              "http://www.w3.org/2004/02/skos/core#Concept",
+              "http://www.wikidata.org/entity/Q42",
+              "urn:isbn:0451450523"
+            ],
+            "format": "iri",
+            "title": "Property",
+            "type": "string"
+          },
+          "stop_word": {
+            "description": "Whether it's made only of common English words, such as \"with\" or \"in\", so that the text may well not mean the entity. It doesn't lower `confidence`.",
+            "title": "Stop Word",
+            "type": "boolean"
+          },
+          "value": {
+            "description": "The name, as written in the ontology. If it has more than 1,000 characters, it's cut short to that many, the last a \"\u2026\".",
+            "title": "Value",
+            "type": "string"
+          },
+          "value_truncated": {
+            "default": false,
+            "description": "Whether `value` was cut short.",
+            "title": "Value Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "entity",
+          "value",
+          "property",
+          "language",
+          "confidence",
+          "stop_word"
+        ],
+        "title": "MentionName",
+        "type": "object"
+      },
+      "MentionedEntity": {
+        "description": "An entity that a text mentions.",
+        "properties": {
+          "curie": {
+            "anyOf": [
+              {
+                "examples": [
+                  "schema:Person",
+                  "skos:Concept",
+                  "wd:Q42"
+                ],
+                "pattern": "^([A-Za-z_][A-Za-z0-9._-]*)?:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its CURIE; null if no prefix covers it.",
+            "title": "Curie"
+          },
+          "deprecated": {
+            "default": false,
+            "description": "Whether it's deprecated: its IRI is annotated `owl:deprecated` true. A mention names deprecated entities only if it names no current one.",
+            "title": "Deprecated",
+            "type": "boolean"
+          },
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its page's root-relative link.",
+            "title": "Href"
+          },
+          "name": {
+            "description": "Its name, as its page shows it: its display name, else its IRI, cut short if it's long.",
+            "title": "Name",
+            "type": "string"
+          },
+          "types": {
+            "description": "Its types, all of them, whichever were asked for; a punned IRI has several.",
+            "items": {
+              "$ref": "#/components/schemas/EntityType"
+            },
+            "title": "Types",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "href",
+          "curie",
+          "types"
+        ],
+        "title": "MentionedEntity",
+        "type": "object"
+      },
+      "Mentions": {
+        "description": "The mentions of entities in a text.",
+        "properties": {
+          "entities": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MentionedEntity"
+            },
+            "description": "The entities that the matches name, by IRI.",
+            "propertyNames": {
+              "examples": [
+                "https://schema.org/Person",
+                "http://www.w3.org/2004/02/skos/core#Concept",
+                "http://www.wikidata.org/entity/Q42",
+                "urn:isbn:0451450523"
+              ],
+              "format": "iri"
+            },
+            "title": "Entities",
+            "type": "object"
+          },
+          "matches": {
+            "description": "What they match, each once, however often the text has it.",
+            "items": {
+              "$ref": "#/components/schemas/MentionMatch"
+            },
+            "title": "Matches",
+            "type": "array"
+          },
+          "mentions": {
+            "description": "The mentions, in the text's order. No two overlap: of overlapping matches, the longest is given.",
+            "items": {
+              "$ref": "#/components/schemas/TextMention"
+            },
+            "title": "Mentions",
+            "type": "array"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null if every mention is given. If they'd make the response too large, the offset of the first mention left out. To get the rest, send the text from there on, and add this number to each `offset` of the next response. If it's 0, the mention at the start of the text is too large to give, even alone.",
+            "title": "Next Offset"
+          },
+          "units": {
+            "$ref": "#/components/schemas/TextUnits",
+            "description": "What each `offset` and `length`, and `next_offset`, count: the `units` asked for."
+          }
+        },
+        "required": [
+          "mentions",
+          "matches",
+          "entities",
+          "units"
+        ],
+        "title": "Mentions",
+        "type": "object"
+      },
+      "MentionsRequest": {
+        "additionalProperties": false,
+        "description": "A text whose mentions of entities to find, and which to find. Any other field is refused.",
+        "properties": {
+          "deprecated": {
+            "default": true,
+            "description": "Whether to give mentions that name only deprecated entities. If not, their text is still taken: a shorter name within it isn't found instead.",
+            "title": "Deprecated",
+            "type": "boolean"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "examples": [
+                  "en",
+                  "en-us",
+                  "zh-hant-tw",
+                  "es-419"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The text's language tag, such as `en`, if known: names tagged with another language aren't found.",
+            "title": "Language"
+          },
+          "low_confidence": {
+            "default": false,
+            "description": "Whether to also find names whose confidence is `low`, such as broad synonyms. It changes nothing if `property` is given, as the names of the properties listed are found whatever their confidence.",
+            "title": "Low Confidence",
+            "type": "boolean"
+          },
+          "names": {
+            "default": true,
+            "description": "Whether to find entities by name, or only by IRI, CURIE and ID.",
+            "title": "Names",
+            "type": "boolean"
+          },
+          "property": {
+            "anyOf": [
+              {
+                "items": {
+                  "examples": [
+                    "https://schema.org/Person",
+                    "http://www.w3.org/2004/02/skos/core#Concept",
+                    "http://www.wikidata.org/entity/Q42",
+                    "urn:isbn:0451450523"
+                  ],
+                  "format": "iri",
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The IRIs of the properties whose values are names to find; their sub-properties' values are too. If left out, the properties by which this site's own pages link names. Only properties that `search/properties` marks `by_default`, and their sub-properties, have names to find. A property is refused if neither it nor any of its sub-properties is one of those.",
+            "title": "Property"
+          },
+          "stop_words": {
+            "default": true,
+            "description": "Whether to find names made only of common English words, such as \"with\". If not, they're as if the ontology didn't have them, so they can't hide a mention that overlaps them.",
+            "title": "Stop Words",
+            "type": "boolean"
+          },
+          "text": {
+            "description": "The text. The longest accepted is a setting of the site, 100,000 characters by default.",
+            "title": "Text",
+            "type": "string"
+          },
+          "type": {
+            "default": [
+              "class",
+              "object-property",
+              "data-property",
+              "annotation-property",
+              "named-individual"
+            ],
+            "description": "The entity types to find, e.g. `class`. If left out, all but `ontology`, because the ontology's own short annotations, such as credits, would count as its names. Entities of other types are as if the ontology didn't have them. To leave out relations such as \"contains\", leave out the property types.",
+            "items": {
+              "$ref": "#/components/schemas/EntityType"
+            },
+            "maxItems": 6,
+            "minItems": 1,
+            "title": "Type",
+            "type": "array"
+          },
+          "units": {
+            "$ref": "#/components/schemas/TextUnits",
+            "default": "code-points",
+            "description": "What each mention's `offset` and `length` count."
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "MentionsRequest",
+        "type": "object"
+      },
       "Meta": {
         "description": "What the derived database was built from: the ontology's header, and the load that read it.\n\nThe IRIs, title and version info are the upload's, unchecked: a page may link an IRI only if it's `http` or `https`, since autoescaping doesn't stop a `javascript:` IRI in an `href`, and so should an API client.",
         "properties": {
@@ -3476,6 +3839,15 @@
         ],
         "title": "Meta",
         "type": "object"
+      },
+      "NameConfidence": {
+        "description": "How far a name found in a text can be taken to mean its entity.",
+        "enum": [
+          "exact",
+          "low"
+        ],
+        "title": "NameConfidence",
+        "type": "string"
       },
       "NegativeDataPropertyAssertion": {
         "description": "A negative data property assertion.",
@@ -5648,6 +6020,45 @@
         "title": "SymmetricObjectProperty",
         "type": "object"
       },
+      "TextMention": {
+        "description": "A place in the text that mentions an entity, or one of several.",
+        "properties": {
+          "length": {
+            "description": "How long it is there, in the same units.",
+            "exclusiveMinimum": 0.0,
+            "title": "Length",
+            "type": "integer"
+          },
+          "match": {
+            "description": "What it matches: an index into `matches`, from 0.",
+            "minimum": 0.0,
+            "title": "Match",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Where it starts in the text as sent, from 0, in the `units` asked for.",
+            "minimum": 0.0,
+            "title": "Offset",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "offset",
+          "length",
+          "match"
+        ],
+        "title": "TextMention",
+        "type": "object"
+      },
+      "TextUnits": {
+        "description": "What a mention's `offset` and `length` count.",
+        "enum": [
+          "code-points",
+          "utf-16"
+        ],
+        "title": "TextUnits",
+        "type": "string"
+      },
       "TokenType": {
         "description": "What an API token lets a request do at most, as `api_token.type` stores it; its owner's role limits it too.",
         "enum": [
@@ -6063,7 +6474,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -6212,7 +6623,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -6331,7 +6742,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -6450,7 +6861,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -6569,7 +6980,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -6709,7 +7120,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -6781,7 +7192,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -6853,7 +7264,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -6925,7 +7336,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -7043,7 +7454,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -7133,7 +7544,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -7233,7 +7644,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -7358,7 +7769,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -7430,7 +7841,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -7549,7 +7960,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -7582,6 +7993,88 @@
         "summary": "Info",
         "tags": [
           "Public"
+        ]
+      }
+    },
+    "/_browl/api/v1/mentions": {
+      "post": {
+        "description": "Find the entities that a text mentions, by IRI, CURIE, ID or name. It changes nothing on the site.\n\nEach mention says where it is in the text as sent, so you can turn each into a link without searching the text\nagain. They're found by the same rules as the links in definitions on this site's pages: whole words, ignoring\naccents, and case but for short names. Names match by their words alone, not by the text's meaning, so some\nmatches are wrong. Each name's `confidence` and `stop_word` help you decide which to use.\n\nUnlike the pages' links by default, it finds deprecated entities too, where a mention names no current one,\nunless `deprecated` is false.",
+        "operationId": "mentions__browl_api_v1_mentions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MentionsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mentions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "The text is too long. For a request far over the limit, the answer is in plain text"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "No ontology is ready, or the server is busy with other long texts"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Mentions",
+        "tags": [
+          "Ontology"
         ]
       }
     },
@@ -7690,7 +8183,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -7905,7 +8398,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -7993,7 +8486,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -8083,7 +8576,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -8141,7 +8634,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           },
           "401": {
             "content": {
@@ -8280,7 +8773,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           },
           "401": {
             "content": {
@@ -8370,7 +8863,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           },
           "401": {
             "content": {
@@ -8477,7 +8970,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           },
           "401": {
             "content": {
@@ -8577,7 +9070,7 @@
                 }
               }
             },
-            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+            "description": "Bad parameter: the first validation errors, as a list, or the route's own message"
           },
           "401": {
             "content": {

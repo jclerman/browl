@@ -45,6 +45,7 @@ from browl.api_models import (
     LeftOut,
     ListedEntity,
     ListedIndividual,
+    MentionedEntity,
     OWLEntityType,
     SearchResult,
     Section,
@@ -52,6 +53,8 @@ from browl.api_models import (
 )
 from browl.api_models import EntityType as ApiEntityType
 from browl.api_models import MatchedBy as ApiMatchedBy
+from browl.api_models import MentionMatchedBy as ApiMentionMatchedBy
+from browl.api_models import NameConfidence as ApiNameConfidence
 from browl.api_tokens import LAST_USED_STEP, MAX_TOKENS, TOKEN_PREFIX, TokenStore, digest, is_token, new_token
 from browl.database_file import DatabaseFile
 from browl.entity_lists import EntityList, match_count
@@ -123,6 +126,8 @@ API_ENUMS: dict[type[StrEnum], type[StrEnum]] = {
     LeftOut: browl.enums.AnnotationsLeftOut,
     AxiomCountKind: enums.AxiomCountKind,
     ApiMatchedBy: SearchMatchedBy,
+    ApiMentionMatchedBy: enums.MentionMatchedBy,
+    ApiNameConfidence: enums.NameConfidence,
 }
 """Each API enum (`browl.api_models`), with the enum whose values it spells (`kebab`), member for member."""
 
@@ -332,6 +337,7 @@ def test_openapi(client: TestClient) -> None:
                     "individual/types",
                     "search",
                     "search/properties",
+                    "mentions",
                     "caches",
                     "users",
                     "users/tokens",
@@ -2135,7 +2141,7 @@ def test_openapi_curies(client: TestClient) -> None:
         for name, schema in schemas.items()
         if "curie" in schema.get("properties", {})
     }
-    assert set(curies) == {"EntityHeader", "ListedEntity", "ListedIndividual", "SearchResult"}
+    assert set(curies) == {"EntityHeader", "ListedEntity", "ListedIndividual", "MentionedEntity", "SearchResult"}
     for curie in curies.values():
         string, null = curie["anyOf"]
         assert null == {"type": "null"}
@@ -2354,7 +2360,7 @@ def test_clear_caches_database_error(secured: TestClient, monkeypatch: pytest.Mo
     assert response.json()["detail"] == "Couldn't check the request's access."
 
 
-@pytest.mark.parametrize("model", [EntityHeader, ListedEntity, ListedIndividual, SearchResult])
+@pytest.mark.parametrize("model", [EntityHeader, ListedEntity, ListedIndividual, MentionedEntity, SearchResult])
 def test_curie_checked(model: type[BaseModel]) -> None:
     """Check that each model with a `curie` refuses one that isn't a CURIE."""
     with pytest.raises(ValidationError) as raised:

@@ -42,6 +42,7 @@ from browl.rdf import IRI, RDFSyntaxError
 from browl.rdf_formats import FORMAT_SPECS, FORMATS_DOC, Alternate, RdfFormat, alternate, alternates, link_header
 from browl.settings import Settings
 from browl.tabs import with_query
+from browl.turns import BusyError, turn
 from browl.usages import ready_store
 
 logger = logging.getLogger(__name__)
@@ -139,23 +140,21 @@ async def entity_rdf(request: Request, state: JobState, iri: str, format_: RdfFo
     spec = FORMAT_SPECS[format_]
     limiter: anyio.CapacityLimiter = request.app.state.rdf_serializations
     try:
-        with anyio.fail_after(SERIALIZATION_WAIT_S):
-            await limiter.acquire()
-    except TimeoutError:
+        async with turn(limiter, SERIALIZATION_WAIT_S):
+            fragment = await fetch_fragment(sparql, dataset, iri, graphs, max_bytes=settings.rdf_max_bytes, whole=True)
+            fragment = await declared(request, generation, fragment, iri)
+            # The checked N-Triples are a valid template: Fuseki writes them as they are, blank nodes and all.
+            template = f"CONSTRUCT {{\n{fragment.ntriples.decode()}\n}}\nWHERE {{}}\n"
+            # No prologue: Fuseki would write its prefixes in the result.
+            query = NamedQuery("entity-rdf", template, prologue="", entity=IRI(iri))
+            body = await sparql.construct_as(dataset, query, spec.media_type)
+    except BusyError:
         logger.warning("Refused the RDF of %s: another entity's is being served", logged_iri(iri))
         return JSONResponse(
             {"detail": "The server is busy serving other entities' RDF; try again shortly."},
             status.HTTP_503_SERVICE_UNAVAILABLE,
             headers={"Retry-After": str(SERIALIZATION_WAIT_S)},
         )
-    try:
-        fragment = await fetch_fragment(sparql, dataset, iri, graphs, max_bytes=settings.rdf_max_bytes, whole=True)
-        fragment = await declared(request, generation, fragment, iri)
-        # The checked N-Triples are a valid template: Fuseki writes them as they are, blank nodes and all.
-        template = f"CONSTRUCT {{\n{fragment.ntriples.decode()}\n}}\nWHERE {{}}\n"
-        # No prologue: Fuseki would write its prefixes in the result.
-        query = NamedQuery("entity-rdf", template, prologue="", entity=IRI(iri))
-        body = await sparql.construct_as(dataset, query, spec.media_type)
     except TooManyAxiomsError as error:
         logger.warning(
             "Not serving the RDF of %s: %s (RDF_MAX_BYTES=%d)", logged_iri(iri), error, settings.rdf_max_bytes
@@ -171,8 +170,6 @@ async def entity_rdf(request: Request, state: JobState, iri: str, format_: RdfFo
     except (SparqlError, RDFSyntaxError):
         logger.exception("Couldn't serve the RDF of %s", logged_iri(iri))
         return JSONResponse({"detail": "This entity's RDF couldn't be read."}, status.HTTP_500_INTERNAL_SERVER_ERROR)
-    finally:
-        limiter.release()
     headers["Content-Security-Policy"] = SANDBOXED
     if download:
         headers["Content-Disposition"] = disposition(file_name(iri, format_))
