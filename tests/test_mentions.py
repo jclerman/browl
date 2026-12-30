@@ -14,7 +14,7 @@ import pytest
 import browl.mentions
 from browl.derived import PROPERTY_TYPES, DerivedReader, NotCurrentError
 from browl.enums import EntityType, MentionMatchedBy, NameConfidence
-from browl.mentions import MAX_NAMES, Mention, MentionFinder, MentionIndex, MentionLookup
+from browl.mentions import MAX_ENTITIES, MAX_NAMES, Mention, MentionFinder, MentionIndex, MentionLookup
 from browl.mentions import find_mentions as find_with_index
 from browl.precache.keys import build_keys
 from browl.precache.mentions import MAX_NAME_TOKENS, MAX_VALUE_CHARS
@@ -37,7 +37,7 @@ DEFAULT = "http://example.net/"
 PREFIXES = {"ex": EX, "HP": f"{OBO}HP_", "": f"{DEFAULT}default#"}
 CLASS, INDIVIDUAL = EntityType.CLASS, EntityType.NAMED_INDIVIDUAL
 RELATION = EntityType.OBJECT_PROPERTY
-RELATIONS = {f"{OBO}RO_0001019", *(f"{EX}relation{n}" for n in range(MAX_NAMES + 1))}
+RELATIONS = {f"{OBO}RO_0001019", *(f"{EX}relation{n}" for n in range(MAX_ENTITIES + 1))}
 
 type Value = tuple[str, str, str, str | None]  # entity's IRI, property, value, language
 
@@ -215,7 +215,7 @@ def test_confidence(data_dir: Path) -> None:
         (f"{EX}Lung", LABEL, "lung", None),
         (f"{EX}Lung", RELATED, "Lung", None),
         (f"{EX}Lobe", ACRONYM, "LUNG", None),
-        *((f"{EX}{n}", RELATED, "lung", None) for n in range(MAX_NAMES)),
+        *((f"{EX}{n}", RELATED, "lung", None) for n in range(MAX_ENTITIES)),
     ]
     build(settings, values)
     exact, low = NameConfidence.EXACT, NameConfidence.LOW
@@ -233,15 +233,35 @@ def test_confidence(data_dir: Path) -> None:
         assert rated(properties={LABEL, ACRONYM}, settings=chosen) == ({(LABEL, low), (ACRONYM, exact)}, False)
 
 
+def test_entities_counted(data_dir: Path) -> None:
+    """Check that the limit counts entities, not their names: many names of one can't hide another, nor seem more.
+
+    Each entity has at least one name given.
+    """
+    settings = make_settings()
+    spellings = [f"T{' ' * n}cell" for n in range(1, 2 * MAX_NAMES + 1)]
+    values: list[Value] = [
+        *((f"{EX}A", LABEL, spelling, None) for spelling in spellings),
+        *((f"{EX}B", property_, value, None) for property_ in (LABEL, EXACT) for value in ("lung", *["Lung"] * 60)),
+        (f"{EX}C", EXACT, "lung", None),
+    ]
+    build(settings, values)
+    with closing(connect(settings, 1)) as connection:
+        cell, lung = find_mentions(connection, "T-cell, lung")
+    assert ([entity.iri for entity in cell.entities], len(cell.names), cell.more) == ([f"{EX}A"], MAX_NAMES, False)
+    assert ([entity.iri for entity in lung.entities], lung.more) == ([f"{EX}B", f"{EX}C"], False)
+    assert {name.entity for name in lung.names} == {entity.id for entity in lung.entities}
+
+
 @pytest.mark.parametrize("name", ["lung", "with"], ids=["any case", "its own case"])
 @pytest.mark.parametrize(
     ("exact", "low", "given", "more"),
     [
-        (2, MAX_NAMES, (2, MAX_NAMES - 2), True),
-        (2, MAX_NAMES - 2, (2, MAX_NAMES - 2), False),
-        (MAX_NAMES, 1, (MAX_NAMES, 0), True),
-        (MAX_NAMES, 0, (MAX_NAMES, 0), False),
-        (MAX_NAMES + 1, 1, (MAX_NAMES, 0), True),
+        (2, MAX_ENTITIES, (2, MAX_ENTITIES - 2), True),
+        (2, MAX_ENTITIES - 2, (2, MAX_ENTITIES - 2), False),
+        (MAX_ENTITIES, 1, (MAX_ENTITIES, 0), True),
+        (MAX_ENTITIES, 0, (MAX_ENTITIES, 0), False),
+        (MAX_ENTITIES + 1, 1, (MAX_ENTITIES, 0), True),
     ],
 )
 def test_exact_names_first(data_dir: Path, name: str, exact: int, low: int, given: tuple[int, int], more: bool) -> None:
@@ -319,7 +339,7 @@ def test_current_first(data_dir: Path) -> None:
     doesn't mention a current one that shares the ID.
     """
     settings = make_settings()
-    old = [f"{EX}old{n}" for n in range(MAX_NAMES + 1)]
+    old = [f"{EX}old{n}" for n in range(MAX_ENTITIES + 1)]
     upper, lower = f"{EX}Disease", f"{EX}disease"
     values: list[Value] = [
         *((iri, property_, value, None) for iri in old for property_, value in ((LABEL, "lung"), (OWN, "ID:1"))),
@@ -350,7 +370,7 @@ def test_current_first(data_dir: Path) -> None:
         only_current = find_mentions(connection, text, include_low_confidence=True, deprecated=False)
         assert found(text, only_current) == [*current, ("Ct", ["Lung"]), *ids]
         (many,) = find_mentions(connection, "lung")  # not by the related synonym
-        assert (len(many.entities), many.more) == (MAX_NAMES, True)
+        assert (len(many.entities), many.more) == (MAX_ENTITIES, True)
 
 
 def test_languages(built: sqlite3.Connection) -> None:
@@ -573,12 +593,12 @@ def find_counting_steps(connection: sqlite3.Connection, text: str, index: Mentio
 def test_shared_id_work(data_dir: Path) -> None:
     """Check that the work for an ID, however many spellings of it a text has, doesn't grow with the entities it's of.
 
-    One of them has it as its CURIE, and is found though it's past the first `MAX_NAMES`.
+    One of them has it as its CURIE, and is found though it's past the first `MAX_ENTITIES`.
     """
     settings = make_settings()
     text = " ".join(map("".join, itertools.product("eE", "xX", ":", "zZ", "yY", "wW")))
     steps = []
-    for generation, count in enumerate((2 * MAX_NAMES, 20 * MAX_NAMES), 1):
+    for generation, count in enumerate((2 * MAX_ENTITIES, 20 * MAX_ENTITIES), 1):
         shared: list[Value] = [(f"{EX}{n}", f"{OBO_IN_OWL}id", "ex:zyw", None) for n in range(count)]
         asyncio.run(build_async(settings, [*shared, (f"{EX}zyw", LABEL, "last", None)], generation))
         with closing(connect(settings, generation)) as connection:
@@ -588,31 +608,31 @@ def test_shared_id_work(data_dir: Path) -> None:
         assert found(text, [first]) == [("ex:zyw", ["zyw"])]
         assert (first.by, first.more) == (MentionMatchedBy.CURIE, False)
         assert len(others) == 2**5 - 1
-        assert {(m.by, len(m.entities), m.more) for m in others} == {(MentionMatchedBy.ID, MAX_NAMES, True)}
+        assert {(m.by, len(m.entities), m.more) for m in others} == {(MentionMatchedBy.ID, MAX_ENTITIES, True)}
     assert steps[1] < steps[0] * 1.1
 
 
-@pytest.mark.parametrize("count", [MAX_NAMES, MAX_NAMES + 1])
+@pytest.mark.parametrize("count", [MAX_ENTITIES, MAX_ENTITIES + 1])
 def test_shared_id_limit(data_dir: Path, count: int) -> None:
-    """Check that an ID gives at most `MAX_NAMES` entities, and says if there are more."""
+    """Check that an ID gives at most `MAX_ENTITIES` entities, and says if there are more."""
     settings = make_settings()
     build(settings, [(f"{EX}{n}", f"{OBO_IN_OWL}id", "ZZ:1", None) for n in range(count)])
     with closing(connect(settings, 1)) as connection:
         (mention,) = find_mentions(connection, "ZZ:1")
-    assert (len(mention.entities), mention.more) == (MAX_NAMES, count > MAX_NAMES)
+    assert (len(mention.entities), mention.more) == (MAX_ENTITIES, count > MAX_ENTITIES)
 
 
 def test_shared_stop_word_work(data_dir: Path) -> None:
     """Check that the values of a name whose case matters are read once, in however many cases a text has it."""
     settings = make_settings()
-    build(settings, [(f"{EX}{n}", LABEL, "with the", None) for n in range(20 * MAX_NAMES)])
+    build(settings, [(f"{EX}{n}", LABEL, "with the", None) for n in range(20 * MAX_ENTITIES)])
     cases = list(map("".join, itertools.product("wW", "iI", "tT", "hH", " ", "tT", "hH", "eE")))
     with closing(connect(settings, 1)) as connection:
         index = MentionIndex.read(connection, settings)
         none, once = find_counting_steps(connection, "With the", index)
         mentions, often = find_counting_steps(connection, ", ".join(cases), index)
     assert none == []
-    assert [(m.start, len(m.names), m.more) for m in mentions] == [(0, MAX_NAMES, True)]
+    assert [(m.start, len(m.names), m.more) for m in mentions] == [(0, MAX_ENTITIES, True)]
     assert often < once * 1.5
 
 
@@ -674,8 +694,8 @@ def test_bounds(data_dir: Path) -> None:
         (f"{EX}Wide", LABEL, "w" * MAX_KEY_CHARS, None),
         (f"{EX}Spaced", LABEL, "spaced out".center(MAX_VALUE_CHARS), None),
         (f"{EX}Sparse", LABEL, "too spaced out".center(MAX_VALUE_CHARS + 1), None),
-        *((f"{EX}{n}", LABEL, "common", None) for n in range(MAX_NAMES + 1)),
-        *((f"{EX}{n}", LABEL, "shared", None) for n in range(MAX_NAMES)),
+        *((f"{EX}{n}", LABEL, "common", None) for n in range(MAX_ENTITIES + 1)),
+        *((f"{EX}{n}", LABEL, "shared", None) for n in range(MAX_ENTITIES)),
     ]
     build(settings, values)
     with closing(connect(settings, 1)) as connection:
@@ -685,16 +705,16 @@ def test_bounds(data_dir: Path) -> None:
         assert find_mentions(connection, "w" * MAX_KEY_CHARS) == []
         assert found("too spaced out", find_mentions(connection, "too spaced out")) == [("spaced out", ["Spaced"])]
         (common, shared) = find_mentions(connection, "common, shared")
-        assert (len(common.entities), len(common.names), common.more) == (MAX_NAMES, MAX_NAMES, True)
-        assert (len(shared.entities), shared.more) == (MAX_NAMES, False)
+        assert (len(common.entities), len(common.names), common.more) == (MAX_ENTITIES, MAX_ENTITIES, True)
+        assert (len(shared.entities), shared.more) == (MAX_ENTITIES, False)
 
 
 def test_limit_after_filters(data_dir: Path) -> None:
     """Check that values in another language, or of a short name in another case, can't crowd out those that count."""
     settings = make_settings()
     values: list[Value] = [
-        *((f"{EX}{n}", LABEL, "main", "fr") for n in range(MAX_NAMES + 1)),
-        *((f"{EX}{n}", LABEL, "PH", None) for n in range(MAX_NAMES + 1)),
+        *((f"{EX}{n}", LABEL, "main", "fr") for n in range(MAX_ENTITIES + 1)),
+        *((f"{EX}{n}", LABEL, "PH", None) for n in range(MAX_ENTITIES + 1)),
         (f"{EX}Z", LABEL, "main", "en"),
         (f"{EX}Z", LABEL, "pH", None),
     ]

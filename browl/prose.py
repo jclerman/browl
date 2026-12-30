@@ -295,7 +295,7 @@ def _target(
 
     A choice's list has first those whose display name is the mention's text.
     """
-    if len(named) == 1 and not unique.more:
+    if len(named) == 1:
         return links[next(iter(named))]
     choices = [
         Choice(links[iri], entities[0].curie, _type_labels(entities), iri == page_iri)

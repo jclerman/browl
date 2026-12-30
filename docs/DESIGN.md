@@ -4760,12 +4760,13 @@ mentions aren't usages: the Usage tab (U-26) lists only axioms.
     isn't even split into tokens. So a walk reads at most that much from each token of the text, however long the text
     or its tokens, and the work grows with the text's length, not its square. All the names and IDs together may cost
     750 MB (`KEY_BUDGET_BYTES`, 1.8 times NCBITaxon's; 2.5, The mentions' trie), or the load fails. So the trie, at most
-    1.1 times as large as they are, fits in a SQLite value, of at most 1 GB. A name on very many entities gives at most
-    50 names (`MAX_NAMES`), exact ones before low-confidence ones, and an ID of very many at most 50 entities; the
-    mention says there are more. No more than that are read for an ID, however many spellings of it the text has. The
-    guards on case and language apply before that limit, so a name on more entities is still found in the text's
-    language. For that, all of a name's values may be read, but once per text, in however many cases the text has it.
-    The caller limits the text's length.
+    1.1 times as large as they are, fits in a SQLite value, of at most 1 GB. A name or ID of very many entities gives at
+    most 50 (`MAX_ENTITIES`), those with an exact name before those with a low-confidence one, and the mention says
+    there are more. An entity can have any number of names that match ("T cell", "T-cell"), so past 50 names
+    (`MAX_NAMES`), only the first of each entity's is given. No more than that are read for an ID, however many
+    spellings of it the text has. The guards on case and language apply before that limit, so a name on more entities is
+    still found in the text's language. For that, all of a name's values may be read, but once per text, in however many
+    cases the text has it. The caller limits the text's length.
   - **Cache:** what each term names, "nothing" included, is kept in an LRU cache with the index of its generation
     (`MentionIndex.terms`), so a new load starts with an empty one. All requests share it. It takes at most about 32 MiB
     (`TERM_CACHE_BYTES`): about 22,000 terms that name one entity each, or 600 that name 50. An entry's key is the
@@ -4815,9 +4816,8 @@ mentions aren't usages: the Usage tab (U-26) lists only axioms.
     and closes, on Escape or a press outside too, without JavaScript. Its first link takes the focus (`autofocus`), so
     the keyboard goes straight into it, though it's at the panel's end: a block can't be in a value's `<bdi>`, and
     mentions of the same entities by the same name share one list. CSS anchor positioning puts it by the mention;
-    browsers without that show it in the window's middle. A punned IRI is one entity, with several types. If more names
-    matched than a mention gives (50, `MAX_NAMES`), the list has the entities of those, with a note at its end that there
-    are more.
+    browsers without that show it in the window's middle. A punned IRI is one entity, with several types. If a mention
+    names more entities than the lookup gives (50, `MAX_ENTITIES`), a note at the list's end says so.
   - **Which entities:** current ones; deprecated ones only if there's no current one and `LINK_DEPRECATED` is on. If
     only the page's own entity is left, the mention isn't linked; among others, it's listed as "this page", not as a
     link. A choice lists first those whose display name is the text, so "mass" before "breast mass", then the others by

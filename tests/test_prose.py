@@ -17,7 +17,7 @@ import browl.prose
 from browl import owl
 from browl.annotations import AnnotationValue, IRIValue, LiteralValue
 from browl.enums import EntityKind, EntityType, JobStage
-from browl.mentions import MAX_NAMES, Mention, MentionIndex, MentionLookup
+from browl.mentions import MAX_ENTITIES, Mention, MentionIndex, MentionLookup
 from browl.pages import MAX_IRI_CHARS, MAX_LITERAL_CHARS, MAX_NAME_CHARS, VALUE_FOLD, isolate
 from browl.precache.values import OBO_IN_OWL, PROSE_WORDS
 from browl.prose import MARKUP_CHARS
@@ -579,30 +579,27 @@ def test_page_limit(site: Site, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_many_entities(site: Site) -> None:
     """Check that a mention of more entities than are listed has a choice of the first, and says that there are more."""
-    many = [(f"{NS}Many{n}", LABEL, "many", None) for n in range(MAX_NAMES + 1)]
+    many = [(f"{NS}Many{n}", LABEL, "many", None) for n in range(MAX_ENTITIES + 1)]
     load(site.app, site.client, [*VALUES, *many, *((iri, EXACT, "most", None) for iri, *_ in many[1:])])
     panel = site.show("many")
     assert mentions(panel) == [("many", "?")]
-    assert [len(each) for each in choices(panel)] == [MAX_NAMES]
+    assert [len(each) for each in choices(panel)] == [MAX_ENTITIES]
     assert "There are more" in panel
     panel = site.show("most")
-    assert [len(each) for each in choices(panel)] == [MAX_NAMES]
+    assert [len(each) for each in choices(panel)] == [MAX_ENTITIES]
     assert "There are more" not in panel
 
 
-def test_one_of_many(site: Site, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that a mention that can name others too isn't a link, even if only one entity is listed."""
-    monkeypatch.setattr(browl.mentions, "MAX_NAMES", 1)
-    panel = site.show("T cell")
-    assert mentions(panel) == [("T cell", "?")]
-    assert [len(each) for each in choices(panel)] == [1]
-    assert "There are more" in panel
+def test_one_entity_many_names(site: Site) -> None:
+    """Check that a mention of one entity is a link, however many of its names match."""
+    load(site.app, site.client, [*VALUES, *((f"{NS}Many", EXACT, f"many{' ' * n}names", None) for n in range(1, 99))])
+    assert mentions(site.show("many names")) == [("many names", "Many")]
 
 
 @pytest.mark.parametrize("settings", [{}, {"LINK_DEPRECATED": True}], ids=["off", "on"])
 def test_current_among_many_deprecated(site: Site) -> None:
     """Check that a current entity is linked however many deprecated ones share its name."""
-    old = [(iri, EXACT, "lungs", None) for iri in DEPRECATED] * MAX_NAMES
+    old = [(iri, EXACT, "lungs", None) for iri in DEPRECATED] * MAX_ENTITIES
     load(site.app, site.client, [*VALUES, *old, (f"{NS}Lung", EXACT, "lungs", None)])
     assert mentions(site.show("lungs")) == [("lungs", "Lung")]
 

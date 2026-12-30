@@ -47,9 +47,12 @@ STOP_WORDS = frozenset(
 """English words that say how others relate. A name made only of them matches only as it's written too, however long:
 "US", for ultrasound, isn't "us"."""
 
+MAX_ENTITIES = 50
+"""The most entities a mention gives (`Mention.more`), because any number can share a name or ID. Those with exact names
+come before those with low-confidence ones, which only fill the places left."""
+
 MAX_NAMES = 50
-"""The most names a mention gives, or entities by ID (`Mention.more`), because any number of entities can share either.
-Exact names come before low-confidence ones, which only fill the places left."""
+"""Once a mention has this many names, it gives only the first of each entity's, because one can have any number."""
 
 TERM_CACHE_BYTES = 32 * 1024 * 1024
 """The most memory that what's cached of the terms looked up takes, about (`MentionIndex.terms`)."""
@@ -97,10 +100,10 @@ class Mention:
         end: Where it ends.
         by: How it matched.
         entities: The entities it names, by IRI, then type: a punned IRI has one for each of its types.
-        names: The names that matched, in the entities' order; none unless `by` is `NAME`. A mention by ID has none:
-            it's always certain.
-        more: Whether more than `MAX_NAMES` names matched, or entities by ID, so it doesn't give them all. If it gives
-            any low-confidence name, it gives every exact one.
+        names: The names that matched, in the entities' order: at least one of each entity's, and all unless they're
+            many (`MAX_NAMES`). None unless `by` is `NAME`: a mention by ID is always certain.
+        more: Whether it names more entities than `MAX_ENTITIES`, so it doesn't give them all. If it gives one by a
+            low-confidence name alone, it gives every one with an exact name.
     """
 
     start: int
@@ -324,7 +327,7 @@ def find_mentions(
 
     The time it takes grows with the text's length, not its square: a token starts at most
     `browl.precache.mentions.MAX_NAME_TOKENS` matches, each found within `browl.trie.MAX_KEY_CHARS` characters and
-    giving at most `MAX_NAMES` names or entities, exact names before low-confidence ones. To find names, it may read
+    giving at most `MAX_ENTITIES` entities, exact names before low-confidence ones. To find names, it may read
     past all of a name's values in other languages, or cases if case matters, but only once per text, in however many
     cases the text has the name. What a term names is cached (`MentionIndex.terms`). The caller limits the text's
     length. To limit the terms looked up for several texts together, use `MentionLookup`.
@@ -539,15 +542,16 @@ class MentionLookup:
         return exact if exact.hides else tied
 
     def _by_id(self, term: int) -> _Named:
-        """Return the first `MAX_NAMES` entities whose own ID a term is: current ones, or if none are, deprecated ones.
+        """Return the first `MAX_ENTITIES` entities whose own ID a term is: current, or if none are, deprecated ones.
 
         Whether it's tied counts both, because the text can be exactly the IRI of a deprecated one.
         """
-        current = self._with_id(term, MAX_NAMES + 1, deprecated=False)
+        current = self._with_id(term, MAX_ENTITIES + 1, deprecated=False)
         wanted = not current and self._options.deprecated
-        old = self._with_id(term, MAX_NAMES + 1 if wanted else 1, deprecated=True)
+        old = self._with_id(term, MAX_ENTITIES + 1 if wanted else 1, deprecated=True)
         ids = current or old
-        return self._named(self._entities(ids[:MAX_NAMES]), more=len(ids) > MAX_NAMES, tied=len(current) + len(old) > 1)
+        more, tied = len(ids) > MAX_ENTITIES, len(current) + len(old) > 1
+        return self._named(self._entities(ids[:MAX_ENTITIES]), more=more, tied=tied)
 
     def _with_id(self, term: int, limit: int, *, deprecated: bool) -> list[int]:
         """Return the ids of the first entities with an ID, given its number in the trie."""
@@ -577,28 +581,33 @@ class MentionLookup:
             language: The text's primary language.
         """
         named = {}
-        for case, names in self._values(term, cases, language).items():
-            entities = self._entities({matched.entity for matched in names[:MAX_NAMES]})
+        for case, (names, more) in self._values(term, cases, language).items():
+            entities = self._entities({matched.entity for matched in names})
             order = {entity.id: place for place, entity in enumerate(entities)}
             ordered = sorted(
-                names[:MAX_NAMES],
+                names,
                 key=lambda matched: (order[matched.entity], matched.property, matched.value, matched.language or ""),
             )
-            named[case] = self._named(entities, ordered, more=len(names) > MAX_NAMES)
+            named[case] = self._named(entities, ordered, more=more)
         return named
 
-    def _values(self, term: int, cases: Collection[_Case], language: str | None) -> dict[_Case, list[MatchedName]]:
-        """Return a name's values that count, by case, at most one more than `MAX_NAMES` for each, exact ones first.
+    def _values(
+        self, term: int, cases: Collection[_Case], language: str | None
+    ) -> dict[_Case, tuple[list[MatchedName], bool]]:
+        """Return a name's values that count, by case, exact ones first, and whether more entities have it.
 
         They're those of current entities, or if a case has none, of deprecated ones: just one if those aren't wanted.
-        The rows are read once for each, and only until every case has enough, so values that don't count can't crowd
-        out those that do, nor low-confidence ones the exact. The arguments are `_by_name`'s.
+        The rows are read once for each, and only until every case has one entity more than `MAX_ENTITIES`, so values
+        that don't count can't crowd out those that do, nor low-confidence ones the exact. The arguments are
+        `_by_name`'s.
         """
         stop_words = {case for case in cases if case is not None and _is_stop_word(case)}
         wanted = set(cases) if self._options.stop_words else set(cases) - stop_words
         values: defaultdict[_Case, list[MatchedName]] = defaultdict(list)
+        owners: defaultdict[_Case, set[int]] = defaultdict(set)
+        more = set()
         for deprecated in (False, True):
-            most = MAX_NAMES if self._options.deprecated or not deprecated else 0
+            only_whether = deprecated and not self._options.deprecated
             unfilled = wanted - values.keys()
             if not unfilled:
                 break
@@ -607,12 +616,17 @@ class MentionLookup:
                     case = None if None in cases else tuple(cased_words(value))
                     if case not in unfilled:
                         continue
-                    values[case].append(MatchedName(entity, value, property_, tag, confidence, case in stop_words))
-                    if len(values[case]) > most:
+                    new = entity not in owners[case]
+                    if new and len(owners[case]) == MAX_ENTITIES:
+                        more.add(case)
+                    elif new or len(values[case]) < MAX_NAMES:
+                        owners[case].add(entity)
+                        values[case].append(MatchedName(entity, value, property_, tag, confidence, case in stop_words))
+                    if case in more or only_whether:
                         unfilled.remove(case)
                         if not unfilled:
                             break
-        return values
+        return {case: (names, case in more) for case, names in values.items()}
 
     def _rows(
         self, term: int, language: str | None, *, deprecated: bool
