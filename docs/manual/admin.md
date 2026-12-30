@@ -368,7 +368,7 @@ Only `text` is required. The other options are:
 | --- | --- | --- |
 | `language` | none | The text's language, such as `en`: names tagged with another language aren't found |
 | `names` | `true` | `false` finds entities only by IRI, CURIE and ID |
-| `type` | all | The types of entity to find, as a list. To leave out relations such as "contains", list all but the property types |
+| `type` | all but `ontology` | The types of entity to find, as a list. The ontology itself is left out because its own annotations, such as credits, are easily mistaken for names. To leave out relations such as "contains", leave out the property types |
 | `property` | those by which pages link names | The properties whose values are names to find, as a list of IRIs, sub-properties included |
 | `low_confidence` | `false` | `true` also finds low-confidence names, such as broad, narrow and related synonyms (`LOW_CONFIDENCE_NAME_PROPERTIES` in the [settings](operator.md#settings)) |
 | `units` | `code-points` | What `offset` and `length` count. Use `utf-16` in JavaScript or Java, whose strings count some characters, such as emoji, as two |

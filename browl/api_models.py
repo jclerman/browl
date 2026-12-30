@@ -48,6 +48,7 @@ from browl.links import EntityLink, no_link
 from browl.overview import shown_name
 from browl.rdf import IRI, Curie, LanguageTag, PrefixName
 from browl.search import encodable
+from browl.settings import MENTIONED_TYPES
 from browl.token_labels import MAX_LABEL_CHARS, parse_label
 
 API_TITLE = "browl JSON API"
@@ -996,8 +997,9 @@ class MentionsRequest(Documented, BaseModel):
         text: The text. The longest accepted is a setting of the site, 100,000 characters by default.
         language: The text's language tag, such as `en`, if known: names tagged with another language aren't found.
         names: Whether to find entities by name, or only by IRI, CURIE and ID.
-        type: The entity types to find, e.g. `class`; all if left out. Entities of other types are as if the ontology
-            didn't have them. To leave out relations such as "contains", list all but the property types.
+        type: The entity types to find, e.g. `class`. If left out, all but `ontology`, because the ontology's own short
+            annotations, such as credits, would count as its names. Entities of other types are as if the ontology
+            didn't have them. To leave out relations such as "contains", leave out the property types.
         property: The properties by whose values to find names, by IRI, sub-properties included. If left out, those by
             which this site's own pages link names. It must be one that `search/properties` marks `by_default`, or a
             sub-property of one: no others have names to find.
@@ -1011,7 +1013,7 @@ class MentionsRequest(Documented, BaseModel):
     text: Annotated[str, AfterValidator(encodable)]
     language: Annotated[str, AfterValidator(_language), Field(examples=list(LANGUAGE_TAG_EXAMPLES))] | None = None
     names: bool = True
-    type: Annotated[list[EntityType], Field(min_length=1)] | None = None
+    type: Annotated[list[EntityType], Field(min_length=1)] = [api_value(EntityType, type_) for type_ in MENTIONED_TYPES]
     property: Annotated[list[IRI], Field(min_length=1, max_length=MAX_MENTION_PROPERTIES)] | None = None
     low_confidence: bool = False
     units: TextUnits = TextUnits.CODE_POINTS

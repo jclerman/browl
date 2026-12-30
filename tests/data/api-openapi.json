@@ -3705,20 +3705,20 @@
             "type": "string"
           },
           "type": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/EntityType"
-                },
-                "minItems": 1,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
+            "default": [
+              "class",
+              "object-property",
+              "data-property",
+              "annotation-property",
+              "named-individual"
             ],
-            "description": "The entity types to find, e.g. `class`; all if left out. Entities of other types are as if the ontology didn't have them. To leave out relations such as \"contains\", list all but the property types.",
-            "title": "Type"
+            "description": "The entity types to find, e.g. `class`. If left out, all but `ontology`, because the ontology's own short annotations, such as credits, would count as its names. Entities of other types are as if the ontology didn't have them. To leave out relations such as \"contains\", leave out the property types.",
+            "items": {
+              "$ref": "#/components/schemas/EntityType"
+            },
+            "minItems": 1,
+            "title": "Type",
+            "type": "array"
           },
           "units": {
             "$ref": "#/components/schemas/TextUnits",
@@ -7980,7 +7980,7 @@
     },
     "/_browl/api/v1/mentions": {
       "post": {
-        "description": "Find the entities that a text mentions, by IRI, CURIE, ID or name. It changes nothing on the site.\n\nEach mention says where it is in the text as sent, so you can turn each into a link without searching the text\nagain. They're found by the same rules as the links in definitions on this site's pages: whole words, ignoring\naccents, and case but for short names. Names match by their words alone, not by the text's meaning, so some\nmatches are wrong. Each name's `confidence` and `stop_word` help you decide which to use.\n\nUnlike the pages' links, it finds entities of every type unless `type` is given, deprecated ones included.",
+        "description": "Find the entities that a text mentions, by IRI, CURIE, ID or name. It changes nothing on the site.\n\nEach mention says where it is in the text as sent, so you can turn each into a link without searching the text\nagain. They're found by the same rules as the links in definitions on this site's pages: whole words, ignoring\naccents, and case but for short names. Names match by their words alone, not by the text's meaning, so some\nmatches are wrong. Each name's `confidence` and `stop_word` help you decide which to use.\n\nUnlike the pages' links by default, it finds deprecated entities too, where a mention names no current one.",
         "operationId": "mentions__browl_api_v1_mentions_post",
         "requestBody": {
           "content": {

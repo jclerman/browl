@@ -56,6 +56,7 @@ VALUES: Sequence[Value] = [
     (f"{NS}With", LABEL, "with", None),
     (f"{NS}contains", LABEL, "contains", None),
 ]
+ONTOLOGY = f"{NS}onto"
 ENTITIES = [
     *((iri, CLASS) for iri in dict.fromkeys(iri for iri, *_ in VALUES) if iri != f"{NS}contains"),
     (f"{NS}Pun", EntityType.NAMED_INDIVIDUAL),
@@ -66,11 +67,13 @@ ENTITIES = [
 
 def load(client: TestClient, values: Sequence[Value] = VALUES) -> None:
     """Load an ontology with the values, and `ENTITIES`."""
-    known = {iri for iri, _ in ENTITIES}
+    known = {ONTOLOGY, *(iri for iri, _ in ENTITIES)}
     listed = [*ENTITIES, *((iri, CLASS) for iri in dict.fromkeys(iri for iri, *_ in values) if iri not in known)]
     names = {iri: (value, f"ex:{iri.removeprefix(NS)}") for iri, property_, value, _ in values if property_ == LABEL}
     stage = derived_stage(
         listed,
+        ONTOLOGY,
+        "The Onto",
         names=names,
         annotation_values=values,
         sub_properties=[(ACRONYM, EXACT)],
@@ -211,6 +214,13 @@ def test_choices(client: TestClient) -> None:
     # A property's sub-properties count too, and one listed counts whatever its confidence.
     assert found(client, text, property=[EXACT]) == [default[3], acronym]
     assert found(client, text, property=[RELATED]) == [("broken heart", ["Failure"]), default[3]]
+
+
+def test_ontology(client: TestClient) -> None:
+    """Check that the ontology itself is found only if asked for, as its annotations are often mistaken for names."""
+    load(client, [*VALUES, (ONTOLOGY, EXACT, "GO", None)])
+    assert found(client, f"GO {ONTOLOGY} heart") == [("heart", ["Heart_1"])]
+    assert found(client, f"GO {ONTOLOGY}", type=["ontology"]) == [("GO", ["onto"]), (ONTOLOGY, ["onto"])]
 
 
 def test_confidence_and_stop_words(client: TestClient) -> None:
