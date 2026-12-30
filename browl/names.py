@@ -6,6 +6,8 @@ import unicodedata
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 
+import regex
+
 from browl.rdf import DC, DCTERMS, IRI, OWL, RDF, RDFS, XSD, Literal, RDFSyntaxError
 from browl.settings import UNTAGGED, Settings
 
@@ -29,6 +31,16 @@ BLANK = " \t\n\r"
 
 LAST_CHAR = "\U0010ffff"
 """Sorts after any other character, as UTF-8 bytes too: strings that start with `p` sort before `p + LAST_CHAR`."""
+
+MAX_MARKS = 30
+"""The most combining marks kept in a row, as in Unicode's Stream-Safe Text Format (UAX #15); words have a few at most.
+Normalization sorts them in quadratic time, in one call that holds the GIL: 99,000 would stop the whole app for several
+seconds."""
+
+# What normalization can sort: the characters that decompose to start with a combining character. They're marks, but for
+# the halfwidth katakana sound marks, which are letters.
+_MARK = r"[\p{M}\uff9e\uff9f]"
+_LONG_MARKS = regex.compile(rf"({_MARK}{{{MAX_MARKS}}}){_MARK}++")
 
 
 def expand_curie(name: str, prefixes: Mapping[str, str]) -> str:
@@ -113,21 +125,28 @@ def normalize(text: str) -> str:
 
 
 def fold(text: str) -> str:
-    """Return a text in NFKD, without accents, and case folded."""
+    """Return a text in NFKD, without accents, and case folded. Runs of marks are cut (`MAX_MARKS`)."""
     if text.isascii():
         # The same, as NFKD leaves ASCII as it is and folds its case as lower() does, but 20 times faster: it saves
         # 2.4 s of NCBITaxon's 3.0 M CURIEs' local parts (research/P-52).
         return text.lower()
     # Unicode's compatibility caseless matching (D146) normalizes again after folding, as folding can leave a string
     # unnormalized (U+0345, a combining mark, folds to a letter that may need reordering against the marks around it).
-    return without_accents(unicodedata.normalize("NFKD", text).casefold())
+    return without_accents(_nfkd(text).casefold())
 
 
 def without_accents(text: str) -> str:
-    """Return a text in NFKD, without accents, its case kept."""
+    """Return a text in NFKD, without accents, its case kept. Runs of marks are cut (`MAX_MARKS`)."""
     if text.isascii():
         return text
-    return "".join(char for char in unicodedata.normalize("NFKD", text) if not unicodedata.combining(char))
+    return "".join(char for char in _nfkd(text) if not unicodedata.combining(char))
+
+
+def _nfkd(text: str) -> str:
+    """Return a text in NFKD, its runs of marks cut to `MAX_MARKS` first."""
+    if len(text) > MAX_MARKS:  # else it has no longer run: most names and words skip the search for one
+        text = _LONG_MARKS.sub(r"\1", text)
+    return unicodedata.normalize("NFKD", text)
 
 
 def word_starts(normalized: str) -> list[int]:
