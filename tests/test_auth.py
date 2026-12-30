@@ -568,6 +568,7 @@ API_ROUTES = {
     ("GET", "/_browl/api/v1/individuals"),
     ("GET", "/_browl/api/v1/search"),
     ("GET", "/_browl/api/v1/search/properties"),
+    ("POST", "/_browl/api/v1/mentions"),  # it only reads, so a read-only token will do
 }
 """The API's routes marked API in DESIGN.md §2.13, for users who aren't admins too, by session or token."""
 

@@ -65,6 +65,7 @@ ALLOWED_PACKAGES = frozenset(
         "pydantic",
         "pydantic_core",  # by pydantic
         "pydantic_settings",  # by browl.settings
+        "regex",  # by browl.names, for a pattern of combining marks, which `re` can't write (about 2.5 MB)
         "typing_extensions",  # by pydantic
         "typing_inspection",  # by pydantic
     }
