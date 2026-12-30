@@ -787,7 +787,8 @@ def refuse_upload(page: Page, server: OwnServer) -> tuple[asyncio.Event, list[tu
     """Submit the upload form, loaded before a job started, while that job runs, so it's refused (409).
 
     Returns:
-        The gate that lets the job end, and a list that records the page's navigations from then on, as (method, URL).
+        The gate that lets the job end, and a list that records the page's navigations, as (method, URL), from just
+        before the form is sent. Its POST is one only without JavaScript, as `static/upload.js` sends it otherwise.
     """
     jobs = server.app.state.jobs
     loaded = asyncio.Event()
@@ -796,11 +797,19 @@ def refuse_upload(page: Page, server: OwnServer) -> tuple[asyncio.Event, list[tu
     page.goto(f"{server.url}{UPLOAD}")
     server.call(jobs.start())
     page.set_input_files("#ontology", DATA / "routing.ttl")
+    navigations = record_navigations(page)
     with page.expect_response(lambda response: response.request.method == "POST") as response:
         page.click("button[type=submit]")
     assert response.value.status == 409
+    return loaded, navigations
+
+
+def expect_refusal(page: Page) -> None:
+    """Check that the page says why the upload was refused.
+
+    Only for tests with JavaScript: without it, the page may refresh, which drops the message, before it's checked.
+    """
     expect(page.get_by_role("alert")).to_have_text(re.compile("a load job is already running"))
-    return loaded, record_navigations(page)
 
 
 def test_refused_upload_page_updated(page: Page, status_server: OwnServer) -> None:
@@ -809,6 +818,7 @@ def test_refused_upload_page_updated(page: Page, status_server: OwnServer) -> No
     Reloading the page would re-send the form, which starts another upload (headless Chromium re-posts without asking).
     """
     loaded, navigations = refuse_upload(page, status_server)
+    expect_refusal(page)
     status_server.call(release(loaded))
     nav = page.get_by_role("navigation", name="Site")
     expect(nav.get_by_role("link", name="New ontology")).to_be_visible()
@@ -952,6 +962,7 @@ def test_update_ties_filters_to_new_load(page: Page, status_server: OwnServer, m
 def test_refused_upload_page_blocks_only_button(page: Page, status_server: OwnServer) -> None:
     """Check that a refused upload's page, while a load runs, blocks only the Upload button, which says why."""
     refuse_upload(page, status_server)
+    expect_refusal(page)
     expect(page.get_by_role("radio", name="ELK")).to_be_enabled()
     button = page.get_by_role("button", name="Upload")
     expect(button).to_be_disabled()
@@ -964,6 +975,7 @@ def test_refusal_shown_until_uploads_can_start(page: Page, status_server: OwnSer
     load_stage(status_server, derived_stage())
     removed = hold_removal(status_server)
     loaded, _ = refuse_upload(page, status_server)
+    expect_refusal(page)
     status_server.call(release(loaded))
     expect(page.locator(".notice")).to_have_text("Load finishing")
     expect(page.locator("#upload-error")).to_be_visible()
@@ -1023,8 +1035,9 @@ def test_refused_upload_page_refreshes_without_javascript(
     nav = page.get_by_role("navigation", name="Site")
     expect(nav.get_by_role("link", name="New ontology")).to_be_visible()
     page.wait_for_timeout(REFRESH_S * 2 * 1000)
-    assert navigations
-    assert set(navigations) == {("GET", f"{status_server.url}{UPLOAD}")}
+    posted, *refreshes = navigations
+    assert posted == ("POST", f"{status_server.url}{UPLOAD}")
+    assert set(refreshes) == {("GET", f"{status_server.url}{UPLOAD}")}
     assert status_server.call(status_server.app.state.jobs.current()).generation == 1
 
 
