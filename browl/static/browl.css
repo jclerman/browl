@@ -2141,11 +2141,11 @@ a.pager-arrow:focus-visible,
 
 /* Items (P-91): a frame's values, a fold's in it, and individuals. Each has a muted bullet, with its wrapped lines
    under its text, so a new item can't be taken for a wrapped line. It's text, as forced colors and printing drop a
-   background. The Usage tab's lines have none, as each starts with its keyword, in a column of its own. */
+   background. The Usage tab's lines have none, as nearly all start with a keyword, in a column of its own. */
 .frame dd,
 .frame dd > .list-fold li,
 .member-list li {
-  position: relative;
+  position: relative; /* holds its bullet, and a usage's visually hidden subject, which would make the page scroll */
   padding-left: var(--item-indent);
 }
 
@@ -2162,11 +2162,11 @@ a.pager-arrow:focus-visible,
 }
 
 /* An only item has its bullet only if it takes more than one line. CSS can't ask that, but its height tells: the
-   bullet's box is 0 high, and clips it, at up to 1.6 lines (an annotation's box makes one line a little taller), and a
-   line high past that. */
+   bullet's box is 0 high, and clips it, at up to 1.8 lines (annotations' boxes make one line taller: 1.62 with three
+   nested), and a line high past that. */
 .frame dt + dd:not(:has(+ dd))::before,
 .member-list li:only-child::before {
-  height: clamp(0px, (100% - 1.6lh) * 100, 1lh);
+  height: clamp(0px, (100% - 1.8lh) * 100, 1lh);
 }
 
 /* A fold isn't an item: its summary has a triangle there. */
@@ -2457,7 +2457,6 @@ a.pager-arrow:focus-visible,
 }
 
 .frame.usage-frame dd {
-  position: relative; /* holds its visually hidden subject, which would otherwise make the page scroll */
   grid-column: 2 / -1;
   max-width: none; /* axioms, not prose */
   padding-left: var(--sp-5);

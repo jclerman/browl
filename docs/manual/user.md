@@ -186,7 +186,7 @@ Point at such a link to see the entity's name, if the text puts it differently.
 
 ![The page of the class "dog": its hierarchy column on the left, then its annotations (labels in three languages, a cross-reference, a definition with its source, synonyms) and its logical axioms](screenshots/entity-overview.png)
 
-![The Usage tab of the class "person": four axioms of other entities that mention it](screenshots/entity-usage.png)
+![The Usage tab of the class "person": six axioms of other entities that mention it](screenshots/entity-usage.png)
 
 Beside the tabs, the **hierarchy column** shows where the entity sits: its ancestors, merged into one tree, and its
 direct children, with each node's number of children and of all descendants. It can show the entity's siblings, be

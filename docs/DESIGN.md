@@ -2475,10 +2475,10 @@ the entity list; the others are added by the entities hook (`browl.annotation_pr
   value starts, so a new value can't be taken for a wrapped line. Values are 2px apart. A label's only value has a bullet
   just when it takes more than one line; so with no bullet, a label has one value, on one line. That's CSS alone: the
   bullet's box is given a height from its item's. The same goes for a fold's values and the lists of individuals. The
-  bullets are text, not backgrounds, which printing and forced colors drop, and aren't copied. The Usage tab's lines have
-  none, as each starts with its keyword, in a column of its own; they keep a hanging indent. Nor do
-  the home page's Ontology panel's, where a name and a colon start each item: a link ("Classes: 47,948"), or in
-  semibold with its colon ("**Logical:** 131,302").
+  bullets are text, not backgrounds, which printing and forced colors drop, and aren't copied. The Usage tab's lines are
+  2px apart too, but have no bullets, as nearly all start with a keyword, in a column of its own; they keep a hanging
+  indent. The home page's Ontology panel has none either, as a name and a colon start each item: a link
+  ("Classes: 47,948"), or in semibold with its colon ("**Logical:** 131,302").
 
 **Panel data apart from its HTML** (for U-42): each panel and tab is built in two steps. First a function returns its
 content as typed data (Pydantic models), with no HTML in it: annotations grouped by property, axioms grouped by kind,
