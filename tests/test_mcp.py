@@ -943,4 +943,4 @@ def test_access_page(data_dir: Path, auth: bool) -> None:
     command = f'claude mcp add --scope user --transport http ontology "{SITE}{MCP}"'
     assert (f'{command} --header "Authorization: Bearer browl_…"' in text) == auth
     assert command in text
-    assert ("Can't: ChatGPT" in text) == auth
+    assert ("Can't: ChatGPT on the web" in text) == auth

@@ -405,9 +405,10 @@ in the app's settings, never in a chat.
 - **Claude's web, desktop and mobile apps:** add a custom connector with the address, and set its `Authorization` header
   to `Bearer browl_…`. On Team and Enterprise plans, an owner does this for everyone, with one token, for which a
   [service token](admin.md#the-json-api-and-its-tokens) suits.
-- **Other apps** need a setting for a remote MCP server's headers. Codex, Gemini CLI, VS Code and Cursor may have one, but
-  we haven't tested them.
-- **ChatGPT** can't send a token, so it can't be used yet.
+- **Codex, Gemini CLI, VS Code and Grok Build** (formerly Cursor) can send a token too, by their own docs: see what those
+  say about remote MCP servers. We've tried only Claude Code. Any other app needs a setting for the server's headers, or
+  for a bearer token.
+- **ChatGPT on the web** can't send a token, so it can't be used yet.
 
 If the app says that a token is needed, its settings have none. If it can't connect at all, check the token: a wrong or
 revoked one is refused. The page `/_browl/mcp-tools` describes what the app can do, tool by tool, and is open to anyone.
