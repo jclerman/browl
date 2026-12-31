@@ -1,5 +1,6 @@
 """Tests for the MCP endpoint, its tools, and the page that documents them (P-76; U-61; DESIGN.md §2.13)."""
 
+import gzip
 import json
 import logging
 import re
@@ -28,6 +29,7 @@ from browl.enums import EntityType, JobStage, Role, TokenType
 from browl.mcp_tools import MAX_SHOWN_ANNOTATIONS, MAX_TEXT_CHARS, SUBJECT_AXIOMS, TOOLS
 from browl.pages import api_access_url, mcp_url
 from browl.rdf import RDFS
+from tests import test_download
 from tests.helpers import (
     AUTH_ON,
     SEED_ADMIN,
@@ -188,7 +190,8 @@ def test_token(secured: TestClient, kind: str, mode: str) -> None:
         result = call(secured, tool, arguments, token, mode)
         assert not result.is_error, (tool, text_of(result))
     info = call(secured, "ontology_info", token=token, mode=mode)
-    assert json.loads(text_of(info))["access"] == "This connection may call every tool."
+    access = json.loads(text_of(info))
+    assert (access["access_granted"], access["to_get_access"]) == (True, None)
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -198,8 +201,10 @@ def test_no_token(secured: TestClient, mode: str) -> None:
     info = call(secured, "ontology_info", mode=mode)
     assert info.structured_content is not None
     assert info.structured_content["title"] == "Onto"
+    assert info.structured_content["access_granted"] is False
     assert GATED == ["search", "get_entity", "browse_hierarchy", "find_usages", "list_individuals", "find_mentions"]
-    for advice in (info.structured_content["access"], *(text_of(refused(secured, each, mode)) for each in GATED)):
+    to_get_access = info.structured_content["to_get_access"]
+    for advice in (to_get_access, *(text_of(refused(secured, each, mode)) for each in GATED)):
         assert f"{SITE}/_browl/api-access" in advice
         assert "settings" in advice and "not to paste it in the chat" in advice
 
@@ -481,17 +486,32 @@ def test_ontology_info(axioms: TestClient) -> None:
     assert label["value"] == "Axioms & <friends>"
 
 
+@pytest.mark.usefixtures("data_dir")
+@pytest.mark.parametrize("gzipped", [True, False])
+def test_ontology_info_downloads(gzipped: bool) -> None:
+    """Check that a file is offered plain and gzipped, and that the size given is that of the form it's stored in."""
+    plain = b"<rdf:RDF/>" * 100
+    stored = gzip.compress(plain) if gzipped else plain
+    with test_download.serving({"ontology.rdf.gz" if gzipped else "ontology.rdf": stored}) as client:
+        [file] = get(client, "ontology_info")["downloads"]
+        assert file["url"].startswith(f"{SITE}/") and file["gzipped_url"].startswith(f"{SITE}/")
+        assert client.get(file["url"]).content == plain
+        assert gzip.decompress(client.get(file["gzipped_url"]).content) == plain
+    sizes = (None, len(stored)) if gzipped else (len(stored), None)
+    assert (file["size"], file["gzipped_size"]) == sizes
+
+
 def test_get_entity(axioms: TestClient) -> None:
     """Check that an entity's details have all that the JSON API gives, over its pages, each entity named."""
     iri = f"{NS}Dog"
     first = get(axioms, "get_entity", iri=iri, page_size=2)
     assert first["entity"]["url"] == f"{SITE}/axioms#Dog"
     assert (first["page"], first["next_page"]) == (1, 2)
-    assert first["notes"] == ["There are more annotations or axioms: call get_entity again with page=2."]
+    assert first["omissions_and_tips"] == ["There are more annotations or axioms: call get_entity again with page=2."]
     pages = [first]
     while (number := pages[-1]["next_page"]) is not None:
         pages.append(get(axioms, "get_entity", iri=iri, page_size=2, page=number))
-    assert pages[-1]["notes"] == []
+    assert pages[-1]["omissions_and_tips"] == []
     served = axioms.get(f"{API}/entity/axioms", params={"iri": iri}).json()
     expected = [(section, each) for section in served["sections"] for each in section["axioms"]]
     found = [each for page in pages for each in page["axioms"]]
@@ -560,7 +580,7 @@ def test_find_usages_more(axioms: TestClient, monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(browl.mcp_tools, "SUBJECT_AXIOMS", 1)
     found = get(axioms, "find_usages", iri=f"{NS}Animal", page_size=50)
     assert any(each["total"] > 1 for each in found["usages"])
-    assert any("call find_usages with its iri as subject" in note for note in found["notes"])
+    assert any("call find_usages with its iri as subject" in note for note in found["omissions_and_tips"])
 
 
 def test_list_individuals(axioms: TestClient) -> None:
@@ -577,7 +597,7 @@ def test_list_individuals(axioms: TestClient) -> None:
     members = get(axioms, "list_individuals", class_iri=class_, query="x")
     of_class = axioms.get(f"{API}/class/individuals", params={"iri": class_}).json()
     assert [each["iri"] for each in members["individuals"]] == [each["iri"] for each in of_class["items"]]
-    assert members["notes"] == ["query was ignored, as it can't be used with class_iri."]
+    assert members["omissions_and_tips"] == ["query was ignored, as it can't be used with class_iri."]
 
 
 ENTITIES = [
@@ -629,7 +649,7 @@ def test_search(organs: TestClient) -> None:
     assert get(organs, "search", query="ex:Heart")["results"][0]["matched_by"] == "curie"
     nothing = get(organs, "search", query="kidney")
     assert (nothing["total"], nothing["next_page"]) == (0, None)
-    assert nothing["notes"] and "Try a synonym" in nothing["notes"][0]
+    assert nothing["omissions_and_tips"] and "Try a synonym" in nothing["omissions_and_tips"][0]
 
 
 def test_browse_hierarchy(organs: TestClient) -> None:
@@ -648,7 +668,7 @@ def test_browse_hierarchy(organs: TestClient) -> None:
     assert get(organs, "browse_hierarchy", iri=organ["iri"], direction="parents")["nodes"] == []
     noted = get(organs, "browse_hierarchy", direction="parents", hierarchy="object-properties")
     assert [each["iri"] for each in noted["nodes"]] == [f"{SITE}/pun"]
-    assert "direction was ignored" in noted["notes"][0]
+    assert "direction was ignored" in noted["omissions_and_tips"][0]
 
 
 def test_punned(organs: TestClient) -> None:
@@ -684,10 +704,10 @@ def test_find_mentions(organs: TestClient) -> None:
         }
     ]
     assert curie["entities"][0]["confidence"] is None
-    assert (found["next_offset"], found["notes"]) == (None, [])
+    assert (found["next_offset"], found["omissions_and_tips"]) == (None, [])
     cut = get(organs, "find_mentions", text=text, max_mentions=2)
     assert ([each["text"] for each in cut["mentions"]], cut["next_offset"]) == (["heart", "lung"], 24)
-    assert "from character 24 on" in cut["notes"][0]
+    assert "from character 24 on" in cut["omissions_and_tips"][0]
     rest = get(organs, "find_mentions", text=text[24:])
     assert [each["text"] for each in rest["mentions"]] == ["heart", "ex:Heart"]
     assert get(organs, "find_mentions", text=text, types=["named-individual"])["mentions"] == []
@@ -722,7 +742,7 @@ def test_cut_short(axioms: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(browl.mcp_tools, "MAX_TEXT_CHARS", 10)
     found = get(axioms, "get_entity", iri=f"{NS}Dog")
     assert all(len(each["axiom"]) <= 10 for each in found["axioms"])
-    [note] = found["notes"]
+    [note] = found["omissions_and_tips"]
     assert "is cut short" in note and f"{SITE}{API}/docs" in note
 
 
@@ -741,7 +761,7 @@ def test_panels_missing(axioms: TestClient, monkeypatch: pytest.MonkeyPatch, too
     found = get(axioms, "get_entity", iri=f"{NS}Dog")
     assert (found["annotation_total"], found["axiom_total"]) == (None, None)
     why = "there are too many" if too_many else "couldn't be read just now"
-    assert len(found["notes"]) == 2 and all(why in note for note in found["notes"])
+    assert len(found["omissions_and_tips"]) == 2 and all(why in note for note in found["omissions_and_tips"])
 
 
 # The tools' definitions, and the page.

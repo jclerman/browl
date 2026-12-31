@@ -4465,7 +4465,8 @@ ones that open with a handshake.
   `find_mentions`, all read-only, and marked so. They and the API's routes call the same functions
   (`browl.api_reads`, `browl.api_mentions`), and neither calls the other.
   - A result is made for a model to read: small pages, axioms in Manchester syntax alone, every entity it mentions with
-    its name and its page's absolute URL, and `notes` that say what was left out or cut short, and how to get it.
+    its name and its page's absolute URL, and `omissions_and_tips` that say what was left
+    out or cut short, and how to get it.
     `get_entity` reads the header, annotations and axioms from one generation, and pages the last two together.
   - Links are absolute because the request says so (`browl.pages.make_links_absolute`), where every link is made.
   - An error says what to try next, and nothing of the server's internals: an unexpected one is only logged. An argument

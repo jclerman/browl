@@ -6,8 +6,9 @@ choose it and to fill in its arguments, so they're short, and say which tool com
 
 They read what the JSON API's routes do, by the same functions (`browl.api_reads`), but answer in shapes of their own:
 small pages, only Manchester syntax for axioms, each entity named with its page's absolute URL
-(`browl.pages.make_links_absolute`), and `notes` that say what was left out and how to get it. They check neither access
-nor whether an ontology is served, as the endpoint does so before it runs one, and explains what they raise.
+(`browl.pages.make_links_absolute`), and `omissions_and_tips` that say what was left out and how to get it. They check
+neither access nor whether an ontology is served, as the endpoint does so before it runs one, and explains what they
+raise.
 """
 
 import math
@@ -69,7 +70,7 @@ from browl.pages import cut_text, front_href, route_href
 from browl.rdf import IRI
 
 MAX_TEXT_CHARS = 2_000
-"""The longest text a tool gives of one annotation value or axiom; a longer one is cut short, and `notes` says so."""
+"""The longest text a tool gives of one annotation value or axiom; a longer one is cut short, and the result says so."""
 
 MAX_SHOWN_ANNOTATIONS = 10
 """The most annotations a tool gives of one axiom, or of one annotation, as some have hundreds of sources."""
@@ -119,10 +120,11 @@ class Result(Documented, BaseModel):
     """What every tool's result has.
 
     Attributes:
-        notes: What was left out of this result, or cut short, and how to get it.
+        omissions_and_tips: What this result leaves out or cuts short, and how to get it; and other tips on the call,
+            such as that an argument was ignored. Empty if there are none.
     """
 
-    notes: list[str]
+    omissions_and_tips: list[str]
 
 
 class Paged(Result):
@@ -180,17 +182,21 @@ class SectionAxiom(AxiomText):
 
 
 class DownloadLink(Documented, BaseModel):
-    """A file of the whole ontology.
+    """A file of the whole ontology, which can be downloaded plain or gzipped.
 
     Attributes:
-        url: Where to download it.
         syntax: Its syntax, e.g. `Turtle`.
-        size: Its size in bytes, as stored.
+        url: Where to download it plain.
+        size: Its plain size in bytes; null if it's stored gzipped, so that isn't known.
+        gzipped_url: Where to download it gzipped, which is usually much smaller.
+        gzipped_size: Its gzipped size in bytes; null if it's stored plain, and so gzipped as it's sent.
     """
 
-    url: str
     syntax: str
-    size: int
+    url: str
+    size: int | None
+    gzipped_url: str
+    gzipped_size: int | None
 
 
 class OntologyResult(Result):
@@ -207,7 +213,8 @@ class OntologyResult(Result):
         axiom_counts: How many axioms it has, by kind.
         annotations: Its own annotations, such as its description and license.
         downloads: Files of the whole ontology, open to everyone.
-        access: Whether this connection may call the other tools, and if not, how to get access.
+        access_granted: Whether this connection may call the other tools.
+        to_get_access: How to get access to the other tools; null if this connection has it.
     """
 
     title: str | None
@@ -220,7 +227,8 @@ class OntologyResult(Result):
     axiom_counts: dict[AxiomCountKind, int]
     annotations: list[AnnotationText]
     downloads: list[DownloadLink]
-    access: str
+    access_granted: bool
+    to_get_access: str | None
 
 
 class Hit(Entity):
@@ -258,9 +266,9 @@ class EntityDetails(Paged):
         entity: The entity.
         undeclared: Whether the ontology uses it without declaring it, as some do annotation properties.
         equivalents: Its equivalent classes.
-        annotation_total: How many annotations it has; null if they can't be given, as `notes` says.
+        annotation_total: How many annotations it has; null if they can't be given, as `omissions_and_tips` says.
         annotations: This page of its annotations, such as definitions and synonyms.
-        axiom_total: How many axioms it has; null if they can't be given, as `notes` says.
+        axiom_total: How many axioms it has; null if they can't be given, as `omissions_and_tips` says.
         axioms: This page of the axioms about it, by section.
         entities: The names of the entities that this page's annotations and axioms mention.
     """
@@ -540,9 +548,19 @@ async def ontology_info(context: Context) -> OntologyResult:
         entity_counts=ontology.entity_counts,
         axiom_counts=ontology.axiom_counts,
         annotations=[text for text, _ in flat],
-        downloads=[DownloadLink(url=each.href, syntax=each.syntax, size=each.size) for each in ontology.downloads],
-        access=refusal or "This connection may call every tool.",
-        notes=list(notes),
+        downloads=[
+            DownloadLink(
+                syntax=each.syntax,
+                url=each.href,
+                size=None if each.gzipped else each.size,
+                gzipped_url=each.gzip_href,
+                gzipped_size=each.size if each.gzipped else None,
+            )
+            for each in ontology.downloads
+        ],
+        access_granted=refusal is None,
+        to_get_access=refusal,
+        omissions_and_tips=list(notes),
     )
 
 
@@ -599,7 +617,7 @@ async def search(
             )
             for each in found.items
         ],
-        notes=list(notes),
+        omissions_and_tips=list(notes),
     )
 
 
@@ -677,7 +695,7 @@ async def get_entity(
         axiom_total=axiom_total,
         axioms=axiom_texts,
         entities=_refs([*in_annotations, *mentioned], {**panel.entities, **axioms.entities}),
-        notes=list(notes),
+        omissions_and_tips=list(notes),
     )
 
 
@@ -746,7 +764,7 @@ async def browse_hierarchy(
         total=total,
         shown=shown,
         nodes=[_node(node, notes) for node in nodes],
-        notes=list(notes),
+        omissions_and_tips=list(notes),
     )
 
 
@@ -806,7 +824,7 @@ async def find_usages(
             for link, count, axioms in groups
         ],
         entities=_refs(axiom_iris(axiom for _, _, axioms in groups for axiom in axioms), entities),
-        notes=list(notes),
+        omissions_and_tips=list(notes),
     )
 
 
@@ -863,7 +881,7 @@ async def list_individuals(
             )
             for each, types, _ in rows
         ],
-        notes=list(notes),
+        omissions_and_tips=list(notes),
     )
 
 
@@ -910,7 +928,7 @@ def _mentions_found(request: Request, text: str, found: Mentions) -> MentionsFou
             f"There are more mentions, from character {found.next_offset} on. Call find_mentions again with the text"
             " from there, or with a higher max_mentions."
         )
-    return MentionsFound(mentions=mentions, next_offset=found.next_offset, notes=list(notes))
+    return MentionsFound(mentions=mentions, next_offset=found.next_offset, omissions_and_tips=list(notes))
 
 
 async def find_mentions(
