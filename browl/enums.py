@@ -271,3 +271,25 @@ class UsageSubjectGroup(IntEnum):
     NAMED = 0
     NO_SUBJECT = 1
     NOT_ENTITY = 2
+
+
+class ReadFailure(StrEnum):
+    """Why a read of the ontology failed (`browl.api_reads.ReadError`), so that a caller can say what to do.
+
+    Attributes:
+        OTHER: Another reason, which the error's detail says.
+        UNKNOWN_IRI: No entity has the IRI.
+        PAST_LAST_PAGE: The page is past the last.
+        NO_HIERARCHY: The entity is in no hierarchy.
+        NOT_A_CLASS: The entity isn't a class.
+        USAGES_TOO_LARGE: A page's usages are too large to give.
+        TEXT_TOO_LONG: The text is longer than the site accepts.
+    """
+
+    OTHER = "other"
+    UNKNOWN_IRI = "unknown_iri"
+    PAST_LAST_PAGE = "past_last_page"
+    NO_HIERARCHY = "no_hierarchy"
+    NOT_A_CLASS = "not_a_class"
+    USAGES_TOO_LARGE = "usages_too_large"
+    TEXT_TOO_LONG = "text_too_long"

@@ -7,7 +7,6 @@ the JSON API serves as it is, and the MCP endpoint explains by its `reason`. No 
 
 import sqlite3
 from collections.abc import Collection, Mapping, Sequence
-from enum import Enum, auto
 from typing import Annotated, Literal
 
 from fastapi import HTTPException, Query, Request, status
@@ -48,6 +47,7 @@ from browl.api_models import (
 )
 from browl.derived import Entity, entities_with_iri, read_meta, ready_generation
 from browl.entity_lists import EntityList, list_total, read_list_page
+from browl.enums import ReadFailure
 from browl.hierarchy import MAX_ANCESTORS, node_ids, read_ancestors_of, read_children, read_node, read_nodes
 from browl.home import read_home
 from browl.individuals import member_count, read_member_page
@@ -163,28 +163,6 @@ class SearchParams(BaseModel):
     page_size: Annotated[int, Field(ge=1, le=MAX_LIMIT, description="How many results a page holds.")] = SEARCH_PAGE
 
 
-class Reason(Enum):
-    """Why something couldn't be given, where a client can do something about it.
-
-    Attributes:
-        OTHER: Another reason, which the error's detail says.
-        UNKNOWN_IRI: No entity has the IRI.
-        PAST_LAST_PAGE: The page is past the last.
-        NO_HIERARCHY: The entity is in no hierarchy.
-        NOT_A_CLASS: The entity isn't a class.
-        USAGES_TOO_LARGE: A page's usages are too large to give.
-        TEXT_TOO_LONG: The text is longer than the site accepts.
-    """
-
-    OTHER = auto()
-    UNKNOWN_IRI = auto()
-    PAST_LAST_PAGE = auto()
-    NO_HIERARCHY = auto()
-    NOT_A_CLASS = auto()
-    USAGES_TOO_LARGE = auto()
-    TEXT_TOO_LONG = auto()
-
-
 class ReadError(HTTPException):
     """What was asked for can't be given: the JSON API's answer, and for other callers, why.
 
@@ -196,7 +174,7 @@ class ReadError(HTTPException):
         self,
         status_code: int,
         detail: str,
-        reason: Reason = Reason.OTHER,
+        reason: ReadFailure = ReadFailure.OTHER,
         headers: Mapping[str, str] | None = None,
     ) -> None:
         """Make the JSON API's answer, with the reason."""
@@ -205,10 +183,10 @@ class ReadError(HTTPException):
 
 
 def _not_found(iri: str) -> ReadError:
-    return ReadError(status.HTTP_404_NOT_FOUND, f"No entity has the IRI {iri!r}.", Reason.UNKNOWN_IRI)
+    return ReadError(status.HTTP_404_NOT_FOUND, f"No entity has the IRI {iri!r}.", ReadFailure.UNKNOWN_IRI)
 
 
-def bad(detail: str, reason: Reason = Reason.OTHER) -> ReadError:
+def bad(detail: str, reason: ReadFailure = ReadFailure.OTHER) -> ReadError:
     """Return the error of a request that asks for something that doesn't apply, such as a wrong hierarchy."""
     return ReadError(status.HTTP_400_BAD_REQUEST, detail, reason)
 
@@ -220,7 +198,7 @@ def unreadable(what: str) -> ReadError:
 
 def page_past(page: int) -> ReadError:
     """Return the error of a page past the last."""
-    return ReadError(status.HTTP_404_NOT_FOUND, f"Page {page} is past the last.", Reason.PAST_LAST_PAGE)
+    return ReadError(status.HTTP_404_NOT_FOUND, f"Page {page} is past the last.", ReadFailure.PAST_LAST_PAGE)
 
 
 async def known_entities(request: Request, state: JobState, iri: str) -> list[Entity]:
@@ -257,7 +235,8 @@ def choose_hierarchy(entities: Sequence[Entity], hierarchy: Hierarchy | None) ->
             return trees[0]
         if not trees:
             raise bad(
-                "The entity is in no hierarchy. An individual's types are at individual/types.", Reason.NO_HIERARCHY
+                "The entity is in no hierarchy. An individual's types are at individual/types.",
+                ReadFailure.NO_HIERARCHY,
             )
         raise bad(f"The entity is in several hierarchies; choose one with hierarchy=: {_slugs(trees)}.")
     tree = _TREES[hierarchy]
@@ -440,7 +419,9 @@ async def _usage_tab(
         )
     if usage.too_many:
         raise ReadError(
-            status.HTTP_500_INTERNAL_SERVER_ERROR, "The page's usages are too large to give.", Reason.USAGES_TOO_LARGE
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            "The page's usages are too large to give.",
+            ReadFailure.USAGES_TOO_LARGE,
         )
     if usage.table_failed:
         raise ReadError(
@@ -525,7 +506,7 @@ async def read_members(request: Request, state: JobState, iri: IRI, page: int, p
     entities = await known_entities(request, state, iri)
     class_ = next((each for each in entities if each.type == enums.EntityType.CLASS), None)
     if class_ is None:
-        raise bad("The entity isn't a class.", Reason.NOT_A_CLASS)
+        raise bad("The entity isn't a class.", ReadFailure.NOT_A_CLASS)
     prefix, root = links_root(request)
 
     def read(connection: sqlite3.Connection) -> Page[Individual]:

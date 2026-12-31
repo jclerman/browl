@@ -30,10 +30,10 @@ from starlette.types import Receive, Scope, Send
 
 import browl
 from browl.api_mentions import max_body_bytes
-from browl.api_reads import ReadError, Reason
+from browl.api_reads import ReadError
 from browl.api_tokens import bearer, refused, token_access
 from browl.derived import NotCurrentError
-from browl.enums import SiteState
+from browl.enums import ReadFailure, SiteState
 from browl.jobs import JobState
 from browl.mcp_tools import TOOLS
 from browl.pages import SITE_NAME, absolute_url, api_access_url, make_links_absolute, unavailable_detail
@@ -45,14 +45,14 @@ READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempot
 _OPEN_TOOLS = frozenset(tool.name for tool in TOOLS if tool.open)
 """The tools that anyone may call."""
 
-_ADVICE: Mapping[Reason, str] = {
-    Reason.UNKNOWN_IRI: "{detail} Find the entity's IRI with search, by its name, CURIE or ID.",
-    Reason.PAST_LAST_PAGE: "{detail} Ask for a lower page; the first is 1.",
-    Reason.NO_HIERARCHY: "The entity is in no hierarchy: only classes and properties are. For the classes of an"
+_ADVICE: Mapping[ReadFailure, str] = {
+    ReadFailure.UNKNOWN_IRI: "{detail} Find the entity's IRI with search, by its name, CURIE or ID.",
+    ReadFailure.PAST_LAST_PAGE: "{detail} Ask for a lower page; the first is 1.",
+    ReadFailure.NO_HIERARCHY: "The entity is in no hierarchy: only classes and properties are. For the classes of an"
     " individual, use get_entity.",
-    Reason.NOT_A_CLASS: '{detail} Give a class\'s IRI as class_iri. To find one, use search with types=["class"].',
-    Reason.USAGES_TOO_LARGE: "{detail} Ask for fewer, with a smaller page_size.",
-    Reason.TEXT_TOO_LONG: "{detail} Send it in parts, each in a call of its own.",
+    ReadFailure.NOT_A_CLASS: '{detail} Give a class\'s IRI as class_iri. To find one, use search with types=["class"].',
+    ReadFailure.USAGES_TOO_LARGE: "{detail} Ask for fewer, with a smaller page_size.",
+    ReadFailure.TEXT_TOO_LONG: "{detail} Send it in parts, each in a call of its own.",
 }
 """What a model is told of an error that it can do something about, given the JSON API's detail."""
 

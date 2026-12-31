@@ -27,8 +27,9 @@ from browl.api_models import (
     TextUnits,
     api_value,
 )
-from browl.api_reads import ReadError, Reason
+from browl.api_reads import ReadError
 from browl.derived import Entity, entities_where, placeholders, ready_generation
+from browl.enums import ReadFailure
 from browl.links import read_entity_links
 from browl.mentions import Mention, MentionFinder, MentionIndex, MentionLookup, names_under
 from browl.pages import cut_name, cut_text, links_root, read_derived
@@ -92,7 +93,7 @@ async def read_mentions[T](
         raise ReadError(
             status.HTTP_413_CONTENT_TOO_LARGE,
             f"The text has {len(query.text):,} characters; the most this site accepts is {max_chars:,}.",
-            Reason.TEXT_TOO_LONG,
+            ReadFailure.TEXT_TOO_LONG,
         )
     finder: MentionFinder = request.app.state.mentions
     prefix, root = links_root(request)
