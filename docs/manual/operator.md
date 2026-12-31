@@ -369,8 +369,8 @@ has a complete script that does both, the other routes, and what to do if the re
 
 browl serves plain HTTP on port 8000; put a reverse proxy in front of it for HTTPS (Caddy, nginx, Traefik, or a cloud
 load balancer). Set `BASE_URL` to the public `https` address. browl builds its sign-in callback and every link from
-`BASE_URL`, not from the request, so the proxy needn't pass forwarding headers, and session cookies are marked `Secure`
-when `BASE_URL` is `https`.
+`BASE_URL`, not from the request, so the proxy needs to pass on only the `Host` header, not forwarding headers such as
+`X-Forwarded-Proto`. Session cookies are marked `Secure` when `BASE_URL` is `https`.
 
 Uploads can be many gigabytes, so the proxy must let them through to the upload page, `/_browl/admin/upload`:
 
@@ -397,10 +397,12 @@ server {
 
     location / {
         proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
     }
 
     location = /_browl/admin/upload {
         proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
         client_max_body_size 0;
         proxy_request_buffering off;
         proxy_send_timeout 1h;
@@ -416,10 +418,14 @@ line for HSTS.
 With the proxy on the same host, set `BROWL_PORT=127.0.0.1:8000`, so browl's plain-HTTP port isn't reachable from
 other machines: Docker publishes ports on every interface by default, past host firewalls such as ufw and firewalld.
 
-If the proxy is on another machine, or in a container of its own, have it pass on the `Host` header (nginx:
-`proxy_set_header Host $host;`; Caddy does so itself). The MCP endpoint, `/_browl/mcp`, which AI apps use
-([Using an AI app](user.md#using-an-ai-app)), answers only to `BASE_URL`'s host, `localhost` and `127.0.0.1`. An app gets
-`421 Invalid Host header` for any other, and the app's log has a warning that names it.
+Caddy passes on the `Host` header itself; nginx needs the `proxy_set_header Host $host;` above. Without it:
+
+- An address with a slash too many at its end, such as `/_browl/search/`, is redirected to the proxy's own name for
+  browl, such as `127.0.0.1:8000`, which visitors can't reach.
+- If the proxy is on another machine, or in a container of its own, AI apps can't connect
+  ([Using an AI app](user.md#using-an-ai-app)). The MCP endpoint, `/_browl/mcp`, answers only to `BASE_URL`'s host,
+  `localhost` and `127.0.0.1`. An app gets `421 Invalid Host header` for any other, and browl's log has a warning that
+  names it.
 
 browl has no rate limits of its own. If you need them, e.g. for the JSON API (`/_browl/api/`) and the MCP endpoint
 (`/_browl/mcp`), whose tokens you may give to people outside your team, set them in the reverse proxy.

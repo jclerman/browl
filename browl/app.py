@@ -61,6 +61,7 @@ from browl.pages import (
     MCP_TOOLS_PATH,
     PageFrame,
     SiteGate,
+    SiteScheme,
     derived_not_current,
 )
 from browl.prctl import forbid_inspection
@@ -355,7 +356,7 @@ def create_app(
     app.add_middleware(auth.RoleMark, passthrough=[*no_pages, f"{reserved}/{MCP_PATH}"])
     # Outside the gate and the admin check, so their refusals, and preflights, get the API's CORS headers.
     app.add_middleware(api.ApiCors, auth_disabled=settings.auth_disabled)
-    # Outermost but the host check, so every layer within can read the session. Lax, so the session comes back with
+    # Outside all of those, so each can read the session. Lax, so the session comes back with
     # Google's redirect.
     app.add_middleware(
         SessionMiddleware,
@@ -365,6 +366,7 @@ def create_app(
         same_site="lax",
         https_only=settings.base_url.scheme == "https",
     )
+    app.add_middleware(SiteScheme, scheme=settings.base_url.scheme)
     if settings.auth_disabled:
         # Outermost, so a refused request reaches nothing else. With authentication off everyone is an admin, so
         # another site's domain resolved to this machine (DNS rebinding) must not get its pages as same-origin.

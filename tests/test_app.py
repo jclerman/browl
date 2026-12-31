@@ -19,14 +19,14 @@ import browl.app
 import browl.usage_tables
 from browl import admin
 from browl.app import _start_usage_table, create_app
-from browl.enums import JobStage, SiteState
+from browl.enums import EntityType, JobStage, SiteState
 from browl.fuseki import FusekiClient
 from browl.jobs import JobRunner, JobState
 from browl.rdf import IRI
 from browl.render import RenderPool
 from browl.swagger_ui import SWAGGER_UI_URL
 from browl.usage_tables import UsageTables
-from tests.helpers import AUTH_ON, TestClient, derived_stage, make_app, make_settings, served_load
+from tests.helpers import AUTH_ON, TestClient, derived_stage, load_onto, make_app, make_settings, served_load
 
 UNREACHABLE = "http://127.0.0.1:1"  # nothing listens on port 1, so connections are refused at once
 
@@ -168,6 +168,67 @@ def test_auth_off_allows_base_url_host() -> None:
 def test_auth_on_serves_any_host() -> None:
     """Check that with authentication on, any host is served, as behind a proxy that checks it."""
     assert host_status("evil.example", settings=AUTH_ON) == 200
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"])
+@pytest.mark.parametrize("settings", [{}, AUTH_ON])
+def test_slash_redirects(scheme: str, settings: Mapping[str, object]) -> None:
+    """Check that a path with a slash too many or too few is redirected by `BASE_URL`'s scheme.
+
+    The app gets plain HTTP either way, as from a proxy that serves the site over HTTPS.
+    """
+    site = f"{scheme}://ontology.example"
+    app = make_app(settings={**settings, "BASE_URL": f"{site}/"})
+    with TestClient(app, base_url="http://ontology.example", follow_redirects=False) as client:
+        load_onto(client)
+        for method, path, target in (
+            ("POST", "/_browl/mcp/", "/_browl/mcp"),
+            ("GET", "/_browl/api/v1/classes/?page=2", "/_browl/api/v1/classes?page=2"),
+            ("POST", "/_browl/api/v1/mentions/", "/_browl/api/v1/mentions"),
+            ("GET", "/_browl/search/", "/_browl/search"),
+            ("GET", "/_browl/static", "/_browl/static/"),
+        ):
+            response = client.request(method, path)
+            assert (response.status_code, response.headers["Location"]) == (307, f"{site}{target}")
+        # The container's health check, which calls the app itself.
+        assert client.get("/_browl/health", headers={"Host": "localhost:8000"}).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "accept", "status"),
+    [
+        ("GET", "/", "text/html", 302),  # to the home page
+        ("GET", "/_browl/iri?iri=http://example.org/x", "text/html", 302),
+        ("GET", "/_browl/iri?iri=http://example.org/vocab%23H", "text/html", 302),
+        ("GET", "/onto", "text/turtle", 303),  # to the download
+        ("GET", "/x?tab=usage&page=1", "text/html", 301),
+        ("GET", "/_browl/individuals?page=1", "text/html", 301),
+        ("GET", "/_browl/search?q=x&page=1", "text/html", 301),
+        ("GET", "/_browl/search?q=http://example.org/x", "text/html", 303),
+        ("GET", "/_browl/search?q=http://other.org/y", "text/html", 303),
+        ("GET", "/_browl/admin/sign-in", "text/html", 303),
+        ("GET", "/_browl/admin/sign-in?next=//evil.example/", "text/html", 303),
+        ("GET", "/_browl/admin/oidc-callback", "text/html", 303),
+        ("POST", "/_browl/admin/sign-out", "text/html", 303),
+    ],
+)
+def test_own_redirects_relative(method: str, path: str, accept: str, status: int) -> None:
+    """Check that browl's own redirects are relative to the site, so no proxy, `Host` or parameter can misdirect them.
+
+    Only sign-in's to Google isn't (`tests/test_auth.py`), and FastAPI's own (`test_slash_redirects`).
+    """
+    entities = [f"http://{iri}" for iri in ("example.org/x", "example.org/vocab#H", "other.org/y")]
+    stage = derived_stage(
+        [(iri, EntityType.CLASS) for iri in entities], "http://example.org/onto", "Onto", annotation_values=[]
+    )
+    with TestClient(make_app(settings={"BASE_URL": "https://example.org/"}), follow_redirects=False) as client:
+        client.app.state.jobs.register(JobStage.PRE_CACHING, stage)
+        client.call(client.app.state.jobs.start)
+        client.call(client.app.state.jobs.wait)
+        response = client.request(method, path, headers={"Accept": accept})
+    assert response.status_code == status
+    location = response.headers["Location"]
+    assert location.startswith("/") and not location.startswith("//")
 
 
 def test_admin_docs_order(client: TestClient) -> None:

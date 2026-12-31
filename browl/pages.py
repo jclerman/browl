@@ -710,6 +710,30 @@ def is_under(path: str, prefix: str) -> bool:
     return path == prefix or path.startswith(f"{prefix}/")
 
 
+class SiteScheme:
+    """Give each request `BASE_URL`'s scheme, as the proxy that serves the site over HTTPS calls the app over HTTP.
+
+    It's for FastAPI's own redirects, of a path with a slash too many or too few at its end (`redirect_slashes`), whose
+    URL it builds from the request: by the request's own scheme, they would have a client send the request again, with
+    its API token, unencrypted.
+
+    Args:
+        app: The application it wraps.
+        scheme: `BASE_URL`'s scheme.
+    """
+
+    def __init__(self, app: ASGIApp, scheme: str) -> None:
+        """Wrap the app."""
+        self.app = app
+        self.scheme = scheme
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Serve the request, by the site's scheme."""
+        if scope["type"] == "http":
+            scope["scheme"] = self.scheme
+        await self.app(scope, receive, send)
+
+
 class SiteGate:
     """Serve the "loading" or "not available" page in place of every page but the exempt ones (U-16, DESIGN.md §2.13).
 
