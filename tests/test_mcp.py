@@ -95,11 +95,25 @@ def text_of(result: CallToolResult) -> str:
     return content.text
 
 
+def links_in(result: object) -> Iterator[str]:
+    """Yield every link in a result, at any depth."""
+    match result:
+        case dict():
+            for name, value in result.items():
+                if name in ("url", "gzipped_url") and value is not None:
+                    yield value
+                yield from links_in(value)
+        case list():
+            for each in result:
+                yield from links_in(each)
+
+
 def get(client: TestClient, tool: str, **arguments: object) -> Any:
-    """Return what a tool gives, checking that it succeeded, and that its text says the same."""
+    """Return what a tool gives, checking that it succeeded, its text says the same, and its links are absolute."""
     result = call(client, tool, arguments)
     assert not result.is_error, text_of(result)
     assert json.loads(text_of(result)) == result.structured_content
+    assert [link for link in links_in(result.structured_content) if not link.startswith(f"{SITE}/")] == []
     return result.structured_content
 
 
@@ -650,7 +664,7 @@ def test_search(organs: TestClient) -> None:
     nothing = get(organs, "search", query="kidney")
     assert (nothing["total"], nothing["next_page"]) == (0, None)
     [tip] = nothing["omissions_and_tips"]
-    assert "may still have it" in tip and "try another order" in tip
+    assert "Try a synonym" in tip
 
 
 @pytest.mark.parametrize(

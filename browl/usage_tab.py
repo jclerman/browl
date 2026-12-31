@@ -36,7 +36,7 @@ from browl.links import EntityLink, read_entity_links, read_page_links
 from browl.owlapi import FragmentError
 from browl.page_cache import not_cached
 from browl.pager import PageNotFoundError, page_count
-from browl.pages import link_root, read_derived
+from browl.pages import links_root, read_derived
 from browl.precache.core import logged_iri, sparql_file
 from browl.precache.owner_map import is_mapped
 from browl.rdf import (
@@ -363,8 +363,7 @@ async def read_usage_tab(
         mentioned.append(only.subject)
     mentioned += (each for group in shown for axiom in group.axioms for each in axiom.iris())
     uris = axiom_uris(axiom for group in shown for axiom in group.axioms)
-    prefix: str = request.app.state.settings.reserved_prefix
-    root = link_root(request.scope)
+    prefix, root = links_root(request)
     links, uri_links = await read_derived(
         request,
         lambda connection: (
