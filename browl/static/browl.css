@@ -412,6 +412,11 @@ code {
   padding: var(--sp-2) var(--sp-4);
 }
 
+/* The name, the search box and the links: the bar's own items, but on the widest screens (below). */
+.site-main {
+  display: contents;
+}
+
 .site-name {
   min-width: 0;
   overflow: hidden;
@@ -769,6 +774,11 @@ code {
 /* Wide screens: the menu's links sit in the bar, and its button is hidden. A browser without ::details-content
    keeps the menu's button, which still opens the links. */
 @media (width >= 48rem) {
+  /* Room for the placeholder between the magnifier and the hint: the links wrap rather than shrink the box further. */
+  .search-box {
+    min-width: 10rem;
+  }
+
   @supports selector(::details-content) {
     .site-menu::details-content {
       display: contents;
@@ -805,6 +815,28 @@ code {
       order: 2;
       flex-basis: 100%;
     }
+  }
+}
+
+/* The widest screens: one row if it all fits. If not, as with a long name or an admin's extra link, the links, last in
+   their group, are what moves to a second row, and the bar's end stays in the first. */
+@media (width >= 72rem) {
+  .site-nav {
+    flex-wrap: nowrap;
+    align-items: flex-start;
+  }
+
+  .site-main {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    gap: var(--sp-2) var(--sp-4);
+    align-items: center;
+    min-width: 0;
+  }
+
+  .site-end {
+    flex: none;
   }
 }
 

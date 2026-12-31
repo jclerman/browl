@@ -2435,6 +2435,22 @@ def test_bar_two_rows(page: Page, server: LiveServer, width: int) -> None:
     assert_fits(page)
 
 
+@pytest.mark.parametrize(("name", "rows"), [("Pets", 1), ("The Companion Animals and Their Owners Ontology", 2)])
+def test_bar_wraps_links(page: Page, server: LiveServer, name: str, rows: int) -> None:
+    """Check that, on a wide screen, a long name moves the links to a second row, not the bar's end or the box."""
+    sign_in(page, server)
+    page.set_viewport_size(WIDE)
+    page.goto(f"{server.url}/example.org/thing")
+    page.locator(".site-name bdi").evaluate("(element, name) => { element.textContent = name; }", name)
+    search, end = box(page.locator(".search-box")), box(page.locator(".site-end"))
+    links = [box(each) for each in page.locator(".site-menu li").all()]
+    assert search["width"] >= 160  # room for its placeholder
+    assert end["y"] < search["y"] + search["height"]  # beside the box
+    assert len({link["y"] for link in links}) == 1
+    assert (links[0]["y"] >= search["y"] + search["height"]) == (rows == 2)
+    assert_fits(page)
+
+
 @NO_JS
 def test_navigation_menu_narrow(page: Page, server: LiveServer) -> None:
     """Check that, on a narrow screen, the tree links are in a menu that opens without JavaScript."""
@@ -7510,7 +7526,7 @@ def test_tree_page_rows_stick(page: Page, trees: LiveServer, size: ViewportSize)
     page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
     page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
     bar = box(page.locator(".site-bar"))
-    parts = [box(each) for each in page.locator(".site-nav > :visible").all()]
+    parts = [box(each) for each in page.locator(":is(.site-name, .site-search, .site-menu, .site-end):visible").all()]
     wrapped = any(each["y"] >= parts[0]["y"] + parts[0]["height"] for each in parts)  # a part below the first
     assert wrapped == (size == WRAPPED_BAR), "the bar should wrap at WRAPPED_BAR alone; a font change may need it moved"
     assert (bar["height"] > 60) == wrapped
