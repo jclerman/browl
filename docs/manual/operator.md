@@ -475,6 +475,10 @@ removes the unfinished backup, starts the services again and exits with an error
 (`kill -9`, or the host goes down): then run `browl up`, or `make up` in a clone, and delete the folder, whose name ends
 in `.partial`.
 
+Once the backup is complete, it waits until the services it started are healthy, for at most 5 minutes. If one fails or
+isn't healthy in time, it keeps the backup, but exits with an error that names the service: `browl status` and
+`browl logs` show more.
+
 Run one backup at a time: one that ends starts the services, and another under way then fails.
 
 To restore, which **replaces everything on the three volumes**, name the folder of the backup you choose:
@@ -486,6 +490,11 @@ browl restore ~/browl-backups/browl-2026-01-31-093000
 It checks the backup, says which deployment and volumes it will replace, and asks before it stops or deletes anything
 (`--yes` skips the question, for scripts). It then starts the services, even if they weren't running before. If a step
 fails after the deletion starts, the services stay stopped: fix the cause, and run it again.
+
+Like a backup, it then waits until the services are healthy, for at most 5 minutes, and otherwise exits with an error.
+The data is restored by then, so fix what keeps the site down, such as a setting missing from `.env`, or a browl older
+than the backup's, and run `browl up`, or `make up` in a clone. Healthy doesn't mean ready: the site may still be
+rebuilding its derived data, and show its "Loading" page meanwhile.
 
 To restore to a new host, first create the deployment there without starting it: `browl compose up --no-start`, or in a
 clone, `make images` and `docker compose up --no-start`.

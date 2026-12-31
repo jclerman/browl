@@ -6,13 +6,14 @@ only sleep. `tests/test_cli.py` tests the `browl` command's other subcommands.
 
 import contextlib
 import hashlib
+import json
 import os
 import pty
 import re
 import signal
 import subprocess
 import sys
-from collections.abc import Container, Iterator, Sequence
+from collections.abc import Callable, Container, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -21,9 +22,11 @@ from typing import Any
 import pytest
 
 from browl import cli
+from browl.compose_models import ComposeConfig, Readiness, ServiceState
 from tests.conftest import ROOT, skip_or_fail
 from tests.helpers import serial, until_sync
 from tests.test_cli import invoke
+from tests.test_compose_models import CHECK, inspected
 
 COMPOSE_TEXT = f"""
 name: browl-test-backup-unset
@@ -140,7 +143,7 @@ def stopped(compose: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> I
     deployment = Deployment(f"browl-test-backup-{checkout}-{serial()}", tmp_path / "backups")
     monkeypatch.setattr(cli, "ARCHIVER_NAME", f"{deployment.project}-archiver")
     (directory / ".env").write_text(f"COMPOSE_PROJECT_NAME={deployment.project}\n")
-    remove = ("down", "--volumes", "--timeout", "0")
+    remove = ("down", "--volumes", "--remove-orphans", "--timeout", "0")  # a one-off container counts as an orphan
     kill_archivers()  # what a killed run left
     deployment.compose(*remove)
     try:
@@ -224,6 +227,15 @@ def record_compose(monkeypatch: pytest.MonkeyPatch, failing: Container[str] = ()
     return composed
 
 
+CHANGED = "environment: {CHANGED: 'yes'}"
+"""A change to the app's settings, for which Compose's `up` would recreate its container."""
+
+
+def override_app(change: str) -> None:
+    """Write an override file for the deployment, with `change` to its app."""
+    Path(cli.OVERRIDE_FILE).write_text(f"services: {{app: {{{change}}}}}\n")
+
+
 def fail_archiver(monkeypatch: pytest.MonkeyPatch, marker: str) -> None:
     """Make the archiver's script that contains `marker` fail once it has run, as when the disk fills up."""
     run_archiver = cli.run_archiver
@@ -237,8 +249,10 @@ def fail_archiver(monkeypatch: pytest.MonkeyPatch, marker: str) -> None:
 def test_restore_brings_back_what_was_backed_up(deployment: Deployment) -> None:
     """Content, owners and modes come back, later files go, and the same containers run again."""
     old, containers = deployment.content(), deployment.containers()
+    override_app(CHANGED)
     folder = deployment.backup()
     assert deployment.running() == {"app", "fuseki"}
+    assert deployment.containers() == containers
     deployment.write("new")
     assert deployment.content() != old
     result = invoke(["restore", "--yes", str(folder)])
@@ -648,6 +662,246 @@ def test_services_that_dont_stop_or_start(
         assert len(list(deployment.backups.iterdir())) == (failing == "start")
     assert deployment.running() == ({"app", "fuseki"} if failing == "stop" else set())
     assert deployment.content() == (old if (command, failing) == ("restore", "start") else current)
+
+
+UNHEALTHY = {
+    "exits": ('command: [sh, -c, "exit 3"]', "app exited with status 3"),
+    "restarts": (
+        'command: [sh, -c, "exit 3"], restart: always, healthcheck: {test: ["CMD", "true"], interval: 1s}',
+        "app is restarting (unhealthy)",
+    ),
+    "unhealthy": ('healthcheck: {test: ["CMD", "false"], interval: 100ms, retries: 1}', "app is running (unhealthy)"),
+    "too slow": ('healthcheck: {test: ["CMD", "false"], interval: 1h}', "app is running (starting)"),
+}
+"""Changes to the stand-in's app that keep it from being healthy, and what's said of it."""
+UNSEEN = "browl didn't see the site become healthy"
+"""What the errors say of the site, whatever ended the wait."""
+
+
+@pytest.mark.parametrize("command", ["backup", "restore"])
+@pytest.mark.parametrize("how", UNHEALTHY)
+def test_services_that_start_but_arent_healthy(
+    stopped: Deployment, monkeypatch: pytest.MonkeyPatch, command: str, how: str
+) -> None:
+    """An error, though the backup is complete or restored, and the containers are the same ones (#385)."""
+    old, folder = stopped.content(), stopped.backup()
+    change, state = UNHEALTHY[how]
+    override_app(change)
+    stopped.compose("up", "--no-start")
+    containers = stopped.containers()
+    override_app(f"{change}, {CHANGED}")
+    argv, done = ["restore", "--yes", str(folder)], "the backup is restored"
+    if command == "restore":
+        stopped.write("new")
+    else:
+        argv, done = ["backup", "--output-dir", str(stopped.backups / "new")], "the backup is complete"
+        # As if the app had been running before, though one that exits wouldn't be; then none, while archiving.
+        answers = iter([["app", "fuseki"], []])
+        monkeypatch.setattr(cli, "running_services", lambda stack: next(answers))
+    monkeypatch.setattr(cli, "WAIT_TIMEOUT_S", 3 if how == "too slow" else 60)
+    result = invoke(argv)
+    assert result.exit_code == 1, result.output
+    assert f"Error: {done}, but {UNSEEN}: {state}" in result.stderr
+    assert result.stderr.endswith("See `browl status` and `browl logs app`\n")
+    assert "services are healthy" not in result.stdout
+    assert stopped.containers() == containers
+    if command == "backup":
+        (made,) = (stopped.backups / "new").iterdir()
+        assert not made.name.endswith(cli.PARTIAL_SUFFIX)
+    assert stopped.content() == old
+
+
+def test_a_restore_waits_until_the_services_are_healthy(stopped: Deployment) -> None:
+    """It reports success only then, not once they've started."""
+    folder = stopped.backup()
+    Path(cli.OVERRIDE_FILE).write_text(
+        "services: {app: {command: [sh, -c, 'rm -f /tmp/up; sleep 3; touch /tmp/up; sleep infinity'], "
+        "healthcheck: {test: [CMD, test, -e, /tmp/up], interval: 500ms, retries: 100}}}\n"
+    )
+    stopped.compose("up", "--no-start")
+    result = invoke(["restore", "--yes", str(folder)])
+    assert result.exit_code == 0, result.output
+    assert result.stdout.endswith("The backup is restored, and the services are healthy.\n")
+    assert stopped.inspect("app", "{{.State.Health.Status}}") == "healthy"
+
+
+def test_a_leftover_one_off_container_isnt_judged(deployment: Deployment) -> None:
+    """One that `browl compose run` left, without `--rm`, has its service's label, but isn't the service's own."""
+    deployment.compose("run", "--no-deps", "-T", "app", "sh", "-c", "exit 0")
+    folder = deployment.backup()
+    result = invoke(["restore", "--yes", str(folder)])
+    assert result.exit_code == 0, result.output
+
+
+SIGNALS = pytest.mark.parametrize(
+    ("signum", "status", "why"),
+    [(signal.SIGTERM, 143, "stopped by SIGTERM"), (signal.SIGINT, 1, "interrupted")],
+)
+"""Signals that end a command, with its exit status, and the reason it gives."""
+
+
+@contextlib.contextmanager
+def python_ctrl_c() -> Iterator[None]:
+    """Have Python's own handler for Ctrl-C meanwhile: a shell has a background job, such as a test run, ignore it."""
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, before)
+
+
+@SIGNALS
+def test_a_signal_ends_the_wait(
+    deployment: Deployment, monkeypatch: pytest.MonkeyPatch, signum: signal.Signals, status: int, why: str
+) -> None:
+    """The backup is kept, and the message says so."""
+    waiting = ServiceState("app", Readiness.WAITING, "is running (starting)")
+    monkeypatch.setattr(cli, "service_states", lambda *args: [waiting])
+    monkeypatch.setattr(cli, "WAIT_TIMEOUT_S", 5)
+    slept = []
+
+    def signalled(seconds: float) -> None:
+        slept.append(seconds)
+        signal.raise_signal(signum)
+
+    with python_ctrl_c(), monkeypatch.context() as patch:  # not for the fixture's cleanup, which sleeps too
+        patch.setattr(cli.time, "sleep", signalled)
+        result = invoke(["backup", "--output-dir", str(deployment.backups)])
+    assert slept == [cli.POLL_S], "the wait went on after the signal"
+    assert result.exit_code == status, result.output
+    assert result.stderr == f"Error: the backup is complete, but {UNSEEN}: {why}\n"
+    assert len(list(deployment.backups.iterdir())) == 1
+    assert deployment.running() == {"app", "fuseki"}
+
+
+CONFIG = ComposeConfig.model_validate({"name": "browl-test", "services": {"app": {}, "fuseki": {}}})
+"""The config of a deployment that isn't there, for the tests of the wait without Docker."""
+
+type Answer = Callable[[], subprocess.CompletedProcess[str]]
+
+
+def answer(out: str = "", err: str = "", status: int = 0) -> Answer:
+    """Return a command's result, as `stub_docker` takes it."""
+    return lambda: subprocess.CompletedProcess([], status, out, err)
+
+
+def stub_docker(monkeypatch: pytest.MonkeyPatch, ps: Answer, inspect: Answer) -> None:
+    """Have browl get these results of `docker ps` and `docker inspect`, and fail the test if it runs another."""
+    answers = {"ps": ps, "inspect": inspect}
+    monkeypatch.setattr(cli.subprocess, "run", lambda command, **kwargs: answers[command[1]]())
+
+
+def fail_if_sleeping(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail the test if browl polls again."""
+    monkeypatch.setattr(cli.time, "sleep", lambda seconds: pytest.fail("the wait went on"))
+
+
+def wait_error(done: str = "it's done") -> cli.CliError:
+    """Wait for `CONFIG`'s services, and return the error that ends the wait."""
+    with pytest.raises(cli.CliError) as error:
+        cli.wait_until_healthy(CONFIG, list(CONFIG.services), done)
+    return error.value
+
+
+def test_a_failed_service_ends_the_wait_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Not after `WAIT_TIMEOUT_S`; and the message names every service that isn't up."""
+    stub_docker(monkeypatch, answer("0 app\n"), answer(json.dumps(inspected("exited", None, 3))))
+    fail_if_sleeping(monkeypatch)
+    assert wait_error().message == (
+        f"it's done, but {UNSEEN}: app exited with status 3, fuseki has no container. "
+        "See `browl status` and `browl logs app fuseki`"
+    )
+
+
+def test_every_container_of_a_scaled_service_is_judged(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One that failed isn't hidden by one that's healthy."""
+    containers = [inspected("exited", None, 3), inspected("running", "healthy", test=CHECK)]
+    printed = "\n".join(map(json.dumps, containers))
+    stub_docker(monkeypatch, answer("0 app\n1 app\n"), answer(printed))
+    fail_if_sleeping(monkeypatch)
+    assert "app exited with status 3" in wait_error().message
+
+
+def test_docker_failing_ends_the_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """As when a container is removed between the two commands."""
+    stub_docker(monkeypatch, answer("0 app\n"), answer(err="No such container: 0\n", status=1))
+    fail_if_sleeping(monkeypatch)
+    expected = f"it's done, but {UNSEEN}: couldn't read the containers' states: No such container: 0"
+    assert wait_error().message == expected
+
+
+@pytest.mark.parametrize("stalled", ["ps", "inspect"])
+def test_docker_not_answering_ends_the_wait(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, stalled: str) -> None:
+    """The time limit holds for each command, not only between them."""
+    stub = tmp_path / "docker"
+    stub.write_text(f'#!/bin/sh\nif [ "$1" = {stalled} ]; then exec sleep 30; fi\necho 0 app\n')
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+    monkeypatch.setattr(cli, "WAIT_TIMEOUT_S", 0.5)
+    monkeypatch.setattr(cli, "MIN_ANSWER_S", 0.1)
+    assert wait_error().message == f"it's done, but {UNSEEN}: `docker {stalled}` didn't answer in time"
+
+
+@SIGNALS
+@pytest.mark.parametrize("during", ["ps", "inspect"])
+def test_a_signal_ends_a_docker_command_of_the_wait(
+    monkeypatch: pytest.MonkeyPatch, signum: signal.Signals, status: int, why: str, during: str
+) -> None:
+    """At once, not once Docker has answered."""
+    answered = []
+
+    def signalled() -> subprocess.CompletedProcess[str]:
+        signal.raise_signal(signum)
+        answered.append(during)
+        return answer()()
+
+    listed = answer("0 app\n")
+    stub_docker(monkeypatch, signalled if during == "ps" else listed, signalled)
+    fail_if_sleeping(monkeypatch)
+    with python_ctrl_c(), cli.TERMINATION.handled():
+        error = wait_error()
+    assert (error.message, error.exit_code) == (f"it's done, but {UNSEEN}: {why}", status)
+    assert answered == []
+
+
+def test_a_signal_before_the_wait(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """Nothing is printed, as the terminal may be gone, nor Docker asked."""
+    unasked = answer(err="asked", status=1)
+    stub_docker(monkeypatch, unasked, unasked)
+    with cli.TERMINATION.handled():
+        signal.raise_signal(signal.SIGHUP)
+        error = wait_error()
+    assert (error.message, error.exit_code) == (f"it's done, but {UNSEEN}: stopped by SIGHUP", 129)
+    assert capsys.readouterr().out == ""
+
+
+def test_an_optional_dependency_needs_no_container() -> None:
+    """Compose starts a service without one that isn't `required`, so it doesn't stop a backup."""
+
+    def config(required: bool) -> ComposeConfig:
+        services = {"app": {"depends_on": {"sandbox": {"required": required}}}, "sandbox": {}}
+        return ComposeConfig.model_validate({"name": "browl-test", "services": services})
+
+    cli.check_startable(config(required=False), ["app"], ["app"])
+    with pytest.raises(cli.CliError, match="sandbox has no container"):
+        cli.check_startable(config(required=True), ["app"], ["app"])
+
+
+def test_a_config_browl_cant_read_stops_nothing(deployment: Deployment, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An error that says where, but shows none of the config, which holds the deployment's secrets."""
+    folder = deployment.backup()
+    composed = record_compose(monkeypatch)
+    printed = '{"name": "browl", "services": {"app": {"depends_on": {"fuseki": {"condition": "hunter2"}}}}}'
+    monkeypatch.setattr(cli, "compose_output", lambda stack, *args: printed)
+    for argv in (["backup", "--output-dir", str(deployment.backups / "refused")], ["restore", "--yes", str(folder)]):
+        result = invoke(argv)
+        assert result.exit_code == 1, result.output
+        assert result.stderr.startswith(
+            "Error: browl can't read what `docker compose config` printed: services.app.depends_on.fuseki.condition: "
+        )
+        assert "hunter2" not in result.output
+    assert not {"stop", "start"} & set(composed)
+    assert not (deployment.backups / "refused").exists()
 
 
 def test_a_failed_backup_whose_services_dont_start_says_both(

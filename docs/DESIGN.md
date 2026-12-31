@@ -4013,8 +4013,9 @@ compose stop`, as removing the mount point breaks a running app's mount), remove
 browl_data:/old browl-app rm -rf /old/uploads` (for the Compose project `browl`).
 
 The `browl` command (`browl/cli.py`, #241; `[project.scripts]`) runs the packaged file, so a pip or pipx install of
-browl needs nothing but Docker. It imports none of the app, only click, the standard library, `browl.enums` and
-`browl.routes` (the paths it uses, from which the app's routes take theirs), so it needs none of the app's dependencies
+browl needs nothing but Docker. It imports none of the app, only click, Pydantic, the standard library, `browl.enums`,
+`browl.compose_models` (what it reads of Compose's and Docker's JSON, checked by Pydantic) and `browl.routes` (the paths
+it uses, from which the app's routes take theirs), so it needs none of the app's other dependencies
 (#257). Before
 starting anything it checks for Docker, a recent enough Compose and a running daemon, and that the images are a
 release's, so they're published. A deployment is the current directory, with its `.env` (or `--env-file`'s, which the
@@ -4034,9 +4035,11 @@ first check that each service it needs has one: `docker container prune` removes
 The archives are streamed to files the user owns, in a folder renamed from `….partial` once they've been read back, and
 not to the container's log (`--log-driver none`). A backup fails if a service runs once the archives are written, as
 when another backup has ended. SIGTERM and SIGHUP end either command as an error does: the archiver is removed, and
-unless a restore has begun to delete, the services start again. A restore reads the archives as root in the container,
-as those the operator manual's script makes are root's on Linux. It needs the volumes to exist, so a mistyped project
-name is an error, not a new deployment.
+unless a restore has begun to delete, the services start again. Both then wait until the services they started are
+healthy, as `browl up` does, and exit with an error if they aren't (#385); they poll `docker inspect`, as `start` has
+`--wait` only from Compose 5.0.0. A rebuild of the derived data passes the health check, so it's no failure. A restore
+reads the archives as root in the container, as those the operator manual's script makes are root's on Linux. It needs
+the volumes to exist, so a mistyped project name is an error, not a new deployment.
 
 ### 2.13 URL space for the service's own pages
 
