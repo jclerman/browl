@@ -274,7 +274,7 @@ class RoleMark:
 
     Args:
         app: The application it wraps.
-        passthrough: Path prefixes that serve no pages, e.g. static files, so need no mark.
+        passthrough: Path prefixes that serve no pages, e.g. static files, or take no session, so need no mark.
     """
 
     def __init__(self, app: ASGIApp, passthrough: list[str]) -> None:

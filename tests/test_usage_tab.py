@@ -30,16 +30,13 @@ from browl import nesting, owl, usage_axioms
 from browl.axioms import axioms_about, convert_axioms, entity_axioms, fetch_fragment, is_declaration
 from browl.caches import LRUCache
 from browl.derived import DerivedReader
-from browl.enums import AnnotationsLeftOut, EntityKind, JobStage, RenderPanel, UsageRootKind, UsageSource
+from browl.enums import AnnotationsLeftOut, EntityKind, RenderPanel, UsageRootKind, UsageSource
 from browl.frames import frame_groups
 from browl.fuseki import CONSTRUCT_MAX_BYTES, FusekiClient, NamedQuery
-from browl.jobs import JobContext
 from browl.links import EntityLink
-from browl.loading import dataset_name
 from browl.owlapi import ntriples_ontology
 from browl.page_cache import PageCache
 from browl.pager import PageLink, Pager
-from browl.precache.stage import pre_cache
 from browl.precache.usage_table import PROPERTY_AXIOM_KINDS
 from browl.property_usages import NodeUsages, PropertyUsages, read_property_usages
 from browl.rdf import IRI, RDF, XSD_ANY_URI
@@ -61,13 +58,12 @@ from tests.helpers import (
     boxed,
     connect,
     fills,
-    fuseki_dataset,
     loaded,
-    make_app,
     make_settings,
     ontology_ntriples,
     render_macro,
     sent_query,
+    serving_dataset,
 )
 from tests.test_axiom_annotations import AXIOM, CYCLE, depth, nested_chain, note
 from tests.test_usages import is_anonymous_assertion, usage_triples
@@ -173,28 +169,9 @@ async def test_every_usage_once(
 @pytest.fixture(scope="module")
 def client(fuseki_url: str, ntriples: bytes, tmp_path_factory: pytest.TempPathFactory) -> Iterator[TestClient]:
     """Yield a test client for an app serving the test ontology from Fuseki, with its derived database pre-cached."""
-    generations: list[int] = []  # the app's, whose dataset is the test's; other stores keep theirs
-
-    def name_of(generation: int) -> str:
-        return name if generation in generations else dataset_name(generation)
-
-    with pytest.MonkeyPatch.context() as patch, fuseki_dataset(fuseki_url, {None: ntriples}) as name:
-        patch.setenv("DATA_DIR", str(tmp_path_factory.mktemp("app")))
-        for module in (browl.precache.stage, browl.usages, browl.usage_tables):
-            patch.setattr(module, "dataset_name", name_of)
-        # Its tests build the usage table when they need it (`usage_table`).
-        app = make_app(settings={"FUSEKI_URL": fuseki_url})
-
-        async def stage(context: JobContext) -> None:
-            generations.append(context.generation)
-            async with httpx2.AsyncClient(base_url=fuseki_url, timeout=60) as http:
-                await pre_cache(context, http)
-
-        with TestClient(app) as test_client:
-            app.state.jobs.register(JobStage.PRE_CACHING, stage)
-            test_client.call(app.state.jobs.start)
-            test_client.call(app.state.jobs.wait)
-            yield test_client
+    # Its tests build the usage table when they need it (`usage_table`).
+    with serving_dataset(fuseki_url, ntriples, tmp_path_factory.mktemp("app")) as test_client:
+        yield test_client
 
 
 @contextmanager

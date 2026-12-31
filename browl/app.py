@@ -16,6 +16,7 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.routing import Route
 
 import browl
 from browl import (
@@ -34,6 +35,8 @@ from browl import (
     loading,
     logs,
     lookup,
+    mcp_endpoint,
+    mcp_page,
     pages,
     prose,
     robot,
@@ -50,7 +53,16 @@ from browl.generations import Generations
 from browl.jobs import STATE_DB, JobContext, JobRunner, JobState, StageFunction
 from browl.mentions import MentionFinder
 from browl.page_cache import clear_page_cache, page_cache
-from browl.pages import API_ACCESS_PATH, API_PATH, LOAD_PROGRESS_PATH, PageFrame, SiteGate, derived_not_current
+from browl.pages import (
+    API_ACCESS_PATH,
+    API_PATH,
+    LOAD_PROGRESS_PATH,
+    MCP_PATH,
+    MCP_TOOLS_PATH,
+    PageFrame,
+    SiteGate,
+    derived_not_current,
+)
 from browl.prctl import forbid_inspection
 from browl.precache import keys as precache_keys
 from browl.precache import stage as precache_stage
@@ -68,7 +80,7 @@ FUSEKI_TIMEOUT_S = 2.0
 """Time limit for the health check's whole call to Fuseki, well under the container health check's own."""
 
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "[::1]")
-"""The hosts, besides `BASE_URL`'s, that an app with authentication off answers to (`allowed_hosts`)."""
+"""The hosts, besides `BASE_URL`'s, that `allowed_hosts` has."""
 
 
 class Health(BaseModel):
@@ -140,10 +152,11 @@ async def _settle_tokens(accounts: AccountStore) -> None:
 
 
 def allowed_hosts(settings: Settings) -> list[str]:
-    """Return the hosts an app with authentication off answers to: `BASE_URL`'s and `LOCAL_HOSTS`, any port.
+    """Return the hosts that the MCP endpoint, and an app with authentication off, answer to, on any port.
 
-    Only these name this machine for certain; with authentication off, a page from another name for it would be an
-    admin (§2.11). `localhost` serves the container's health check, and `127.0.0.1` `browl demo`'s upload.
+    They're `BASE_URL`'s and `LOCAL_HOSTS`: only these name this machine for certain. With authentication off, a page
+    from another name for it would be an admin (§2.11). `localhost` serves the container's health check, and `127.0.0.1`
+    `browl demo`'s upload, and a proxy on the same host that doesn't pass on the `Host` header.
     """
     return [host for host in (settings.base_url.host, *LOCAL_HOSTS) if host]
 
@@ -168,7 +181,8 @@ def create_app(
     it's current, if it isn't already. What tree pages need of the whole hierarchies is worked out at startup, and at
     each load's end (§2.5, Whole-ontology statistics). On shutdown a running usage table build, load job or rebuild is
     cancelled, the render workers stopped, and the readers' connections closed. Pages are gated on the job state
-    (`SiteGate`, §2.13). Admin routes need an admin signed in (§2.11), unless `AUTH_DISABLED`, when the app answers only
+    (`SiteGate`, §2.13). The MCP endpoint's server (`app.state.mcp`, `browl.mcp_endpoint`) runs from startup to
+    shutdown. Admin routes need an admin signed in (§2.11), unless `AUTH_DISABLED`, when the app answers only
     to the hosts of `allowed_hosts`.
 
     Args:
@@ -251,6 +265,8 @@ def create_app(
             if not settings.auth_disabled:  # else no token is used, and `SEED_ADMINS` may be unset only for now
                 await _settle_tokens(app.state.accounts)
             app.state.search = search.BACKEND(app.state.derived)
+            app.state.mcp = mcp_endpoint.tool_server(app)
+            mcp_endpoint.start_transport(app.state.mcp, settings, allowed_hosts(settings))
             try:
                 rebuilding = False
                 if stages is None:
@@ -262,7 +278,8 @@ def create_app(
                     await _warm_up_hierarchies(settings.data_dir, ready, keys)
                 if build_tables and not rebuilding:  # else the rebuild's end starts it
                     await _start_usage_table(tables, app.state.jobs.state, settings, keys)
-                yield
+                async with app.state.mcp.session_manager.run():
+                    yield
             finally:
                 try:
                     try:
@@ -297,6 +314,8 @@ def create_app(
     app.include_router(users_page.router, prefix=reserved)
     app.include_router(api_tokens.router, prefix=reserved)
     app.include_router(api_access.router, prefix=reserved)
+    app.include_router(mcp_page.router, prefix=reserved)
+    app.router.routes.append(Route(f"{reserved}/{MCP_PATH}", mcp_endpoint.Endpoint(), name="mcp_endpoint"))
     app.include_router(api.public, prefix=reserved)
     app.include_router(api.router, prefix=reserved)
     app.include_router(api.mentions_router(settings.mentions_max_chars), prefix=reserved)
@@ -314,6 +333,8 @@ def create_app(
     ungated = [
         f"{reserved}/admin",
         f"{reserved}/{API_ACCESS_PATH}",
+        f"{reserved}/{MCP_PATH}",
+        f"{reserved}/{MCP_TOOLS_PATH}",
         f"{reserved}/{LOAD_PROGRESS_PATH}",
         *api.ungated_paths(reserved),
     ]
@@ -330,7 +351,8 @@ def create_app(
         ],
         csp_exempt=[f"{reserved}/admin/docs", f"{reserved}/{api.VERSION_PATH}/docs"],
     )
-    app.add_middleware(auth.RoleMark, passthrough=no_pages)
+    # The MCP endpoint takes only API tokens, so who's signed in isn't looked up for it.
+    app.add_middleware(auth.RoleMark, passthrough=[*no_pages, f"{reserved}/{MCP_PATH}"])
     # Outside the gate and the admin check, so their refusals, and preflights, get the API's CORS headers.
     app.add_middleware(api.ApiCors, auth_disabled=settings.auth_disabled)
     # Outermost but the host check, so every layer within can read the session. Lax, so the session comes back with

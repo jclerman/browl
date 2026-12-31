@@ -13062,6 +13062,7 @@ PHONE_PAGES = [
     "/_browl/tree/classes",
     "/_browl/search?q=Epsilon",
     "/_browl/api-access",
+    "/_browl/mcp-tools",
     "/_browl/admin/upload",
     "/_browl/admin/status",
     "/_browl/admin/users",
@@ -14105,6 +14106,13 @@ def open_api_access(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypat
     """Open the API access page signed out, which has the most to say."""
     page.goto(f"{serve_routing(serve).url}/_browl/api-access")
     expect(page.locator("main h1")).to_have_text("API access")
+
+
+@scans("MCP tools")
+def open_mcp_tools(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the page that documents the MCP endpoint's tools."""
+    page.goto(f"{serve_routing(serve).url}/_browl/mcp-tools")
+    expect(page.locator("main h1")).to_have_text("MCP tools")
 
 
 @scans("no access")

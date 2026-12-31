@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{# The MCP endpoint's tools, as clients get them (U-61, `browl.mcp_page`). #}
+{% block title %}MCP tools{% endblock %}
+{% block content %}
+<div class="api-access">
+<h1>MCP tools</h1>
+<p>AI apps can use these tools to search and read this site's ontology, through its MCP (Model Context Protocol) server
+  at <code dir="ltr">{{ mcp_url }}</code>. <a href="{{ api_access }}">API access</a> says how to connect an app
+  {%- if not auth_disabled %}, and how to get the API token that most tools need{% endif %}. All are read-only.</p>
+<p>This page shows what an app is told of each tool. You don't call them yourself: ask the app a question, and it
+  chooses the tools to answer it.</p>
+{% for tool in tools %}
+<h2><code>{{ tool.name }}</code></h2>
+<p><b>{{ tool.title }}.</b>
+  {%- if tool.open and not auth_disabled %} Needs no API token.{% endif %}</p>
+{% for paragraph in tool.paragraphs %}
+<p>{{ paragraph }}</p>
+{% endfor %}
+{% if tool.arguments %}
+<h3>Arguments</h3>
+<ul>
+{% for argument in tool.arguments %}
+  <li><code>{{ argument.name }}</code> ({{ argument.type }}
+    {%- if argument.required %}, required{% elif argument.default is not none %}, default <code>
+    {{- argument.default }}</code>{% else %}, optional{% endif %}): {{ argument.description }}
+    {%- if argument.choices %} One of
+    {%- for choice in argument.choices %} <code>{{ choice }}</code>{% if not loop.last %},{% endif %}{% endfor %}.
+    {%- endif %}</li>
+{% endfor %}
+</ul>
+{% else %}
+<p>It takes no arguments.</p>
+{% endif %}
+<h3>Example</h3>
+<p>{% if tool.example == "{}" %}Called without arguments.{% else %}<code dir="ltr">{{ tool.example }}</code>{% endif %}</p>
+{% endfor %}
+</div>
+{% endblock %}

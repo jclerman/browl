@@ -160,6 +160,12 @@ API_ACCESS_PATH = "api-access"
 """The path under the reserved prefix of the page that says how to get API access (`browl.api_access`), which the
 navigation bar links, and the API's refusals name."""
 
+MCP_PATH = "mcp"
+"""The MCP endpoint's path under the reserved prefix (`browl.mcp_endpoint`), which AI apps connect to."""
+
+MCP_TOOLS_PATH = "mcp-tools"
+"""The path under the reserved prefix of the page that documents the MCP endpoint's tools (`browl.mcp_page`)."""
+
 SUGGEST_PARAM = "suggest"
 """The query parameter that asks for the autocomplete fragment, as `suggest=1`, rather than the search page."""
 
@@ -353,6 +359,11 @@ def api_access_url(app: Starlette) -> str:
     return absolute_url(app, app.url_path_for("api_access_page"))
 
 
+def mcp_url(app: Starlette) -> str:
+    """Return the absolute URL of the MCP endpoint, as a client's settings take it (`browl.mcp_endpoint`)."""
+    return absolute_url(app, app.url_path_for("mcp_endpoint"))
+
+
 def is_htmx(request: Request) -> bool:
     """Return whether htmx sent a request (`HX-Request`), which then gets a fragment or an htmx header, not a page."""
     return request.headers.get("HX-Request") == "true"
@@ -443,11 +454,11 @@ def frame_role(request: Request) -> FrameRole:
 def _own_links(request: Request, role: Role | None) -> list[tuple[str, str, bool]]:
     """Return the links of browl's own pages, each its URL, its label, and whether the page shown is one of its pages.
 
-    "API", for everyone, is for the API access page, and for a user, their API tokens page too. For an admin, that's one
-    of the admin pages, which "Admin" is for.
+    "API", for everyone, is for the API access page and the MCP tools page, and for a user, their API tokens page too.
+    For an admin, that's one of the admin pages, which "Admin" is for.
     """
     path = app_path(request.scope)
-    api_pages = [str(request.app.url_path_for("api_access_page"))]
+    api_pages = [str(request.app.url_path_for(name)) for name in ("api_access_page", "mcp_tools_page")]
     if role is Role.USER:
         api_pages.append(str(request.app.url_path_for("tokens_page")))
     links = [(route_href(request, "api_access_page"), "API", is_under_any(path, api_pages))]

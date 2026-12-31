@@ -191,6 +191,7 @@ def client(app: FastAPI) -> Iterator[TestClient]:
         "/_browl/admin/status",
         "/_browl/admin/upload",
         "/_browl/api-access",
+        "/_browl/mcp-tools",
     ],
 )
 def test_frame_on_every_page(client: TestClient, path: str) -> None:
@@ -531,6 +532,7 @@ def test_static_links_versioned(data_dir: Path) -> None:
         "/onto",
         "/_browl/search",
         "/_browl/api-access",
+        "/_browl/mcp-tools",
         "/_browl/admin/upload",
         "/_browl/admin/status",
         "/_browl/admin/users",

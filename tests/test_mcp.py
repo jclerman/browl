@@ -1,0 +1,827 @@
+"""Tests for the MCP endpoint, its tools, and the page that documents them (P-76; U-61; DESIGN.md §2.13)."""
+
+import json
+import logging
+import re
+import sqlite3
+from collections.abc import Awaitable, Callable, Iterator, Mapping
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import anyio
+import httpx2
+import jsonschema
+import pytest
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
+from mcp.types import CallToolResult, TextContent, Tool
+
+import browl.api_reads
+import browl.mcp_endpoint
+import browl.mcp_tools
+from browl.api_mentions import max_body_bytes
+from browl.api_tokens import new_token
+from browl.derived import NotCurrentError
+from browl.enums import EntityType, JobStage, Role, TokenType
+from browl.mcp_tools import MAX_SHOWN_ANNOTATIONS, MAX_TEXT_CHARS, SUBJECT_AXIOMS, TOOLS
+from browl.pages import api_access_url, mcp_url
+from browl.rdf import RDFS
+from tests.helpers import (
+    AUTH_ON,
+    SEED_ADMIN,
+    Elements,
+    TestClient,
+    derived_stage,
+    endless,
+    load_onto,
+    make_app,
+    ontology_ntriples,
+    serving_dataset,
+    sign_in_as,
+)
+
+MCP = "/_browl/mcp"
+PAGE = "/_browl/mcp-tools"
+API = "/_browl/api/v1"
+SITE = "http://example.org"
+"""The tests' `BASE_URL`, without its slash."""
+NS = "http://example.org/axioms#"
+CLASS, INDIVIDUAL, OBJECT_PROPERTY = EntityType.CLASS, EntityType.NAMED_INDIVIDUAL, EntityType.OBJECT_PROPERTY
+SUB_CLASS = f"{RDFS}subClassOf"
+LABEL = f"{RDFS}label"
+MODES = ("auto", "legacy")
+"""The SDK client's ways to connect: by the current protocol, and by the handshake of the older ones."""
+GATED = [tool.name for tool in TOOLS if not tool.open]
+LIST = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
+"""A request of a client of an older protocol, which takes no handshake first, as there are no sessions."""
+HEADERS = {"Accept": "application/json, text/event-stream"}
+
+type Use[T] = Callable[[Client], Awaitable[T]]
+
+
+def connect[T](client: TestClient, use: Use[T], token: str | None = None, mode: str = "auto") -> T:
+    """Connect an MCP client to the test client's app, with an API token if given, and return what `use` does."""
+
+    async def run() -> T:
+        headers = {} if token is None else {"Authorization": f"Bearer {token}"}
+        transport = httpx2.ASGITransport(app=client.app)
+        async with httpx2.AsyncClient(transport=transport, headers=headers, timeout=60) as http:
+            url = mcp_url(client.app)
+            async with Client(streamable_http_client(url, http_client=http), mode=mode) as mcp:
+                return await use(mcp)
+
+    return client.call(run)
+
+
+def call(
+    client: TestClient, tool: str, arguments: Mapping[str, object] = {}, token: str | None = None, mode: str = "auto"
+) -> CallToolResult:
+    """Return a tool's result."""
+
+    async def use(mcp: Client) -> CallToolResult:
+        return await mcp.call_tool(tool, dict(arguments))
+
+    return connect(client, use, token, mode)
+
+
+def text_of(result: CallToolResult) -> str:
+    """Return a result's text, which is what a model reads."""
+    [content] = result.content
+    assert isinstance(content, TextContent)
+    return content.text
+
+
+def get(client: TestClient, tool: str, **arguments: object) -> Any:
+    """Return what a tool gives, checking that it succeeded, and that its text says the same."""
+    result = call(client, tool, arguments)
+    assert not result.is_error, text_of(result)
+    assert json.loads(text_of(result)) == result.structured_content
+    return result.structured_content
+
+
+def error(client: TestClient, tool: str, **arguments: object) -> str:
+    """Return a tool's error, checking that it failed."""
+    result = call(client, tool, arguments)
+    assert result.is_error, text_of(result)
+    return text_of(result)
+
+
+def tools_of(client: TestClient, token: str | None = None, mode: str = "auto") -> list[Tool]:
+    """Return what `tools/list` gives a client."""
+
+    async def use(mcp: Client) -> list[Tool]:
+        return (await mcp.list_tools()).tools
+
+    return connect(client, use, token, mode)
+
+
+@contextmanager
+def serving(settings: Mapping[str, object] = {}) -> Iterator[TestClient]:
+    """Yield a client of an app with a class, `http://example.org/x`, loaded; it doesn't follow redirects."""
+    with TestClient(make_app(settings=settings), follow_redirects=False) as client:
+        load_onto(client)
+        yield client
+
+
+@pytest.fixture
+def client(data_dir: Path) -> Iterator[TestClient]:
+    """Yield a client of an app with authentication off."""
+    with serving() as test_client:
+        yield test_client
+
+
+@pytest.fixture
+def secured(data_dir: Path) -> Iterator[TestClient]:
+    """Yield a client of an app with sign-in on."""
+    with serving(AUTH_ON) as test_client:
+        yield test_client
+
+
+@pytest.fixture(scope="module")
+def axioms(jvm: None, fuseki_url: str, tmp_path_factory: pytest.TempPathFactory) -> Iterator[TestClient]:
+    """Yield a client of an app that serves the test ontology, with every kind of axiom, from Fuseki."""
+    with serving_dataset(fuseki_url, ontology_ntriples(), tmp_path_factory.mktemp("mcp")) as test_client:
+        yield test_client
+
+
+def token_of(client: TestClient, kind: str) -> str:
+    """Return a new API token: a user's read-only one, an admin's of either type, or a service's."""
+    store, now = client.app.state.api_tokens, datetime.now(UTC)
+    match kind:
+        case "user":
+            email = "user@example.org"
+            client.app.state.accounts.add(email, Role.USER, SEED_ADMIN, now)
+            token, _ = store.create(email, "app", TokenType.READ_ONLY, now)
+        case "service":
+            token, _ = store.issue(SEED_ADMIN, "app", now)
+        case _:
+            token, _ = store.create(SEED_ADMIN, "app", TokenType(kind), now)
+    assert isinstance(token, str)
+    return token
+
+
+ARGUMENTS: Mapping[str, Mapping[str, object]] = {
+    "ontology_info": {},
+    "search": {"query": "x"},
+    "get_entity": {"iri": f"{SITE}/x"},
+    "browse_hierarchy": {"iri": f"{SITE}/x"},
+    "find_usages": {"iri": f"{SITE}/x"},
+    "list_individuals": {"class_iri": f"{SITE}/x"},
+    "find_mentions": {"text": "http://example.org/x"},
+}
+"""Arguments for every tool, that the ontology of `serving` answers."""
+
+
+# Access.
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("kind", ["user", "service", TokenType.READ_ONLY, TokenType.READ_WRITE])
+def test_token(secured: TestClient, kind: str, mode: str) -> None:
+    """Check that a client of either protocol era can use every tool with a token of any type."""
+    token = token_of(secured, kind)
+    assert ARGUMENTS.keys() == {tool.name for tool in TOOLS}
+    assert [tool.name for tool in tools_of(secured, token, mode)] == [tool.name for tool in TOOLS]
+    for tool, arguments in ARGUMENTS.items():
+        result = call(secured, tool, arguments, token, mode)
+        assert not result.is_error, (tool, text_of(result))
+    info = call(secured, "ontology_info", token=token, mode=mode)
+    assert json.loads(text_of(info))["access"] == "This connection may call every tool."
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_no_token(secured: TestClient, mode: str) -> None:
+    """Check that without a token a client can connect and list the tools, and only `ontology_info` gives data."""
+    assert len(tools_of(secured, mode=mode)) == len(TOOLS)
+    info = call(secured, "ontology_info", mode=mode)
+    assert info.structured_content is not None
+    assert info.structured_content["title"] == "Onto"
+    assert GATED == ["search", "get_entity", "browse_hierarchy", "find_usages", "list_individuals", "find_mentions"]
+    for advice in (info.structured_content["access"], *(text_of(refused(secured, each, mode)) for each in GATED)):
+        assert f"{SITE}/_browl/api-access" in advice
+        assert "settings" in advice and "not to paste it in the chat" in advice
+
+
+def refused(client: TestClient, tool: str, mode: str = "auto", **arguments: object) -> CallToolResult:
+    """Return a tool's refusal of a client without a token, checking that it gives no data."""
+    result = call(client, tool, arguments or ARGUMENTS[tool], mode=mode)
+    assert result.is_error and result.structured_content is None
+    assert "This tool needs an API token" in text_of(result)
+    return result
+
+
+def test_no_token_bad_arguments(secured: TestClient) -> None:
+    """Check that access is checked before the arguments, so a client isn't told to correct them first."""
+    refused(secured, "get_entity", wrong=1)
+
+
+def test_instructions(client: TestClient, secured: TestClient) -> None:
+    """Check that the server's instructions say how to get access, and with `AUTH_DISABLED`, that none is needed."""
+
+    async def use(mcp: Client) -> str:
+        return mcp.instructions or ""
+
+    for mode in MODES:
+        text = connect(secured, use, mode=mode)
+        assert api_access_url(secured.app) in text
+        assert "Every tool but ontology_info needs an API token." in text
+        assert "Never ask for the token" in text and "not to paste it in the chat" in text
+    assert "No API token is needed." in connect(client, use)
+
+
+def post(client: TestClient, body: Any = LIST, **headers: str) -> httpx2.Response:
+    """Return the endpoint's response to a request, as sent."""
+    return client.post(MCP, json=body, headers=HEADERS | headers)
+
+
+@pytest.mark.parametrize("authorization", ["unknown", "revoked", "nonsense", "", "Basic", "bare"])
+@pytest.mark.parametrize("message", ["tools/list", "initialize", "ping", "tools/call", "not JSON"])
+def test_invalid_token(secured: TestClient, authorization: str, message: str) -> None:
+    """Check that a token that isn't valid gets 401 whatever is asked, even what needs none, and where to get one.
+
+    So does an `Authorization` header with no token, as from an app whose setting is incomplete.
+    """
+    match authorization:
+        case "unknown":
+            header = f"Bearer {new_token()}"
+        case "revoked":
+            token, row = secured.app.state.api_tokens.create(SEED_ADMIN, "app", TokenType.READ_ONLY, datetime.now(UTC))
+            assert post(secured, Authorization=f"Bearer {token}").status_code == 200
+            assert secured.app.state.api_tokens.revoke(SEED_ADMIN, row.id) is not None
+            header = f"Bearer {token}"
+        case "nonsense":
+            header = "Bearer nonsense"
+        case "Basic":
+            header = "Basic dXNlcjpwYXNz"
+        case "bare":
+            header = new_token()
+        case _:
+            header = "Bearer "
+    params = {"name": "ontology_info", "arguments": {}} if message == "tools/call" else {}
+    body = json.dumps(LIST | {"method": message, "params": params}) if message != "not JSON" else "{"
+    response = secured.post(
+        MCP, content=body, headers=HEADERS | {"Authorization": header, "Content-Type": "application/json"}
+    )
+    assert response.status_code == 401
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json()["detail"].endswith(f" How to get access: {SITE}/_browl/api-access")
+
+
+def test_token_check_fails(secured: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a request whose token can't be checked fails, without saying why."""
+
+    def fail(*args: object) -> None:
+        raise sqlite3.OperationalError("secret")
+
+    monkeypatch.setattr(secured.app.state.api_tokens, "find", fail)
+    response = post(secured, Authorization=f"Bearer {new_token()}")
+    assert (response.status_code, response.json()) == (500, {"detail": "Couldn't check the request's access."})
+
+
+def test_session_gives_no_access(secured: TestClient, data_dir: Path) -> None:
+    """Check that being signed in, even as an admin, gives no access, so another site's page can't use it."""
+    sign_in_as(secured, data_dir, SEED_ADMIN)
+    assert secured.get(f"{API}/entity", params={"iri": f"{SITE}/x"}).status_code == 200
+    body = LIST | {"method": "tools/call", "params": {"name": "search", "arguments": {"query": "x"}}}
+    result = post(secured, body).json()["result"]
+    assert result["isError"] and "needs an API token" in result["content"][0]["text"]
+
+
+def test_auth_disabled(client: TestClient) -> None:
+    """Check that with `AUTH_DISABLED` every tool works without a token, and one that's given is ignored."""
+    for tool, arguments in ARGUMENTS.items():
+        assert not call(client, tool, arguments).is_error, tool
+        assert not call(client, tool, arguments, token=new_token()).is_error, tool
+
+
+# The transport.
+
+
+@pytest.mark.parametrize(
+    ("base_url", "host", "status"),
+    [
+        ("http://example.org/", "example.org", 200),
+        ("https://ontology.example:8443/", "ontology.example:8443", 200),
+        ("https://ontology.example/", "ontology.example", 200),
+        ("https://ontology.example/", "ONTOLOGY.example:443", 200),
+        ("https://ontology.example/", "127.0.0.1:8000", 200),  # a proxy on the same host that doesn't pass on `Host`
+        ("https://ontology.example/", "localhost", 200),
+        ("https://ontology.example/", "evil.example", 421),
+        ("https://ontology.example/", "ontology.example.evil.example", 421),
+    ],
+)
+def test_hosts(data_dir: Path, base_url: str, host: str, status: int) -> None:
+    """Check that the endpoint answers to `BASE_URL`'s host, not only localhost, and to no other site's."""
+    with serving(AUTH_ON | {"BASE_URL": base_url}) as client:
+        assert post(client, Host=host).status_code == status
+
+
+@pytest.mark.parametrize("auth", [True, False])
+@pytest.mark.parametrize(
+    ("origin", "status"), [("https://ontology.example", 200), ("https://evil.example", 403), ("null", 403)]
+)
+def test_origins(data_dir: Path, origin: str, status: int, auth: bool) -> None:
+    """Check that a page of another site can't use the endpoint, nor read what it answers, whether sign-in is on."""
+    with serving((AUTH_ON if auth else {}) | {"BASE_URL": "https://ontology.example/"}) as client:
+        response = post(client, Host="ontology.example", Origin=origin)
+        assert response.status_code == status
+        assert "Access-Control-Allow-Origin" not in response.headers
+        preflight = {"Origin": origin, "Access-Control-Request-Method": "POST", "Host": "ontology.example"}
+        assert "Access-Control-Allow-Origin" not in client.options(MCP, headers=preflight).headers
+
+
+def test_body_limit(data_dir: Path) -> None:
+    """Check that a request's size is limited, with room for the longest text, however it's escaped."""
+    most = 100
+    with serving({"MENTIONS_MAX_CHARS": most}) as client:
+        assert not call(client, "find_mentions", {"text": "\U0001d400" * most}).is_error
+        assert "Send it in parts" in text_of(call(client, "find_mentions", {"text": "a" * (most + 1)}))
+        limit = max_body_bytes(most)
+        for headers in ({}, {"Transfer-Encoding": "chunked"}):
+            too_long = b" " * (limit + 1)
+            body: Any = iter([too_long]) if headers else too_long
+            response = client.post(MCP, content=body, headers=HEADERS | {"Content-Type": "application/json"})
+            assert response.status_code == 413
+
+
+def test_stateless(client: TestClient) -> None:
+    """Check that the endpoint answers in JSON, keeps no sessions, and holds no connection open for a client."""
+    response = post(client)
+    assert response.headers["Content-Type"].startswith("application/json")
+    assert "Mcp-Session-Id" not in response.headers
+    assert client.get(MCP, headers={"Accept": "text/event-stream"}).status_code == 405
+    current = HEADERS | {"MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "subscriptions/listen"}
+    listen = client.post(MCP, json=LIST | {"method": "subscriptions/listen"}, headers=current)
+    assert listen.status_code != 200
+
+
+def test_under_root_path(data_dir: Path) -> None:
+    """Check the endpoint under a root path, with another reserved prefix: its links are absolute, by `BASE_URL`."""
+    settings = {"BASE_URL": "https://example.org/root/", "RESERVED_PREFIX": "_site"}
+    app = make_app(settings=settings)
+    with TestClient(app, root_path="/root") as client:
+        load_onto(client)
+        assert mcp_url(app) == "https://example.org/root/_site/mcp"
+        body = LIST | {"method": "tools/call", "params": {"name": "browse_hierarchy", "arguments": {}}}
+        result = client.post("/root/_site/mcp", json=body, headers=HEADERS).json()["result"]
+        [node] = result["structuredContent"]["nodes"]
+        assert node["url"] == "https://example.org/root/example.org/x"
+        assert client.get("/root/_site/mcp-tools").status_code == 200
+
+
+def test_restart(data_dir: Path) -> None:
+    """Check that an app that's stopped and started again serves the endpoint, though the SDK's manager runs once."""
+    app = make_app()
+    for _ in range(2):
+        with TestClient(app) as client:
+            assert len(tools_of(client)) == len(TOOLS)
+
+
+# While no ontology is ready.
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("loading", [False, True])
+def test_no_ontology(data_dir: Path, loading: bool, mode: str) -> None:
+    """Check that while no ontology is ready clients can connect and list the tools, which say why they can't answer."""
+    with TestClient(make_app()) as client:
+        if loading:
+            client.app.state.jobs.register(JobStage.LOADING, endless())
+            client.call(client.app.state.jobs.start)
+        assert len(tools_of(client, mode=mode)) == len(TOOLS)
+        why = "The ontology is loading. Try again shortly." if loading else "No ontology is available."
+        for tool, arguments in ARGUMENTS.items():
+            result = call(client, tool, arguments, mode=mode)
+            assert (result.is_error, text_of(result)) == (True, why)
+        assert client.get(PAGE).status_code == 200
+
+
+def test_derived_not_current(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a tool says that the ontology is loading while its derived database isn't current, as REST does."""
+
+    async def fail(*args: object) -> None:
+        raise NotCurrentError("secret")
+
+    monkeypatch.setattr(client.app.state.derived, "read", fail)
+    for tool, arguments in ARGUMENTS.items():
+        assert error(client, tool, **arguments) == "The ontology is loading. Try again shortly."
+
+
+# Errors.
+
+
+def test_unexpected_error(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Check that an unexpected error is logged, and that a client learns only that the tool failed."""
+
+    async def fail(*args: object) -> None:
+        raise RuntimeError("secret")
+
+    monkeypatch.setattr(client.app.state.derived, "read", fail)
+    with caplog.at_level(logging.ERROR):
+        message = error(client, "search", query="x")
+    assert message == browl.mcp_endpoint._UNEXPECTED
+    assert "secret" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "message"),
+    [
+        (
+            "get_entity",
+            {"iri": f"{SITE}/none"},
+            "No entity has the IRI 'http://example.org/none'. Find the entity's IRI",
+        ),
+        ("get_entity", {"iri": "ex:{detail}"}, None),
+        ("get_entity", {"iri": "ex:{0}"}, None),
+        ("get_entity", {"iri": "not an IRI"}, "iri"),
+        ("get_entity", {}, "iri"),
+        ("get_entity", {"iri": f"{SITE}/x", "page": 2}, "Page 2 is past the last. Ask for a lower page"),
+        ("get_entity", {"iri": f"{SITE}/x", "page_size": 101}, "page_size"),
+        ("search", {"q": "x"}, "search has no argument q. It takes query, types, exact, deprecated, page, page_size."),
+        ("ontology_info", {"x": 1}, "ontology_info has no argument x. It takes no arguments."),
+        ("search", {"query": "x", "page": 1_000_000}, "Search can't page past its first"),
+        ("search", {"query": "x" * 5_000}, "The query isn't valid: too long"),
+        (
+            "browse_hierarchy",
+            {"iri": f"{SITE}/onto"},
+            "The entity is in no hierarchy: only classes and properties are.",
+        ),
+        ("browse_hierarchy", {"iri": f"{SITE}/x", "hierarchy": "object-properties"}, "it's in: classes."),
+        ("browse_hierarchy", {"iri": f"{SITE}/x", "direction": "parents", "page": 2}, "Page 2 is past the last."),
+        ("list_individuals", {"class_iri": f"{SITE}/onto"}, "The entity isn't a class. Give a class's IRI"),
+        ("list_individuals", {"query": " "}, "blank"),
+        ("find_mentions", {"text": "x", "types": []}, "types"),
+        ("no_such_tool", {}, "no_such_tool"),
+    ],
+)
+def test_errors(client: TestClient, tool: str, arguments: dict[str, object], message: str | None) -> None:
+    """Check what a model is told of a call that can't be answered: what's wrong, and what to try next."""
+    text = error(client, tool, **arguments)
+    if message is not None:
+        assert message in text
+
+
+# The tools' results. The JSON API gives the same data, so its own tests cover more of the cases.
+
+
+def test_ontology_info(axioms: TestClient) -> None:
+    """Check that the ontology is described, with absolute URLs."""
+    info = get(axioms, "ontology_info")
+    served = axioms.get(f"{API}/ontology").json()
+    assert (info["title"], info["iri"]) == ("Axioms & <friends>", "http://example.org/axioms")
+    assert info["url"] == "http://example.org/axioms"
+    assert info["entity_counts"] == served["entity_counts"]
+    assert info["axiom_counts"] == served["axiom_counts"]
+    [label] = [each for each in info["annotations"] if each["property_iri"] == LABEL]
+    assert label["value"] == "Axioms & <friends>"
+
+
+def test_get_entity(axioms: TestClient) -> None:
+    """Check that an entity's details have all that the JSON API gives, over its pages, each entity named."""
+    iri = f"{NS}Dog"
+    first = get(axioms, "get_entity", iri=iri, page_size=2)
+    assert first["entity"]["url"] == f"{SITE}/axioms#Dog"
+    assert (first["page"], first["next_page"]) == (1, 2)
+    assert first["notes"] == ["There are more annotations or axioms: call get_entity again with page=2."]
+    pages = [first]
+    while (number := pages[-1]["next_page"]) is not None:
+        pages.append(get(axioms, "get_entity", iri=iri, page_size=2, page=number))
+    assert pages[-1]["notes"] == []
+    served = axioms.get(f"{API}/entity/axioms", params={"iri": iri}).json()
+    expected = [(section, each) for section in served["sections"] for each in section["axioms"]]
+    found = [each for page in pages for each in page["axioms"]]
+    assert [each["axiom"] for each in found] == [each["manchester"] for _, each in expected]
+    assert [each["section"] for each in found] == [section["label"] for section, _ in expected]
+    assert first["axiom_total"] == len(expected) > 2
+    panel = axioms.get(f"{API}/entity/annotations", params={"iri": iri}).json()
+    values = [value.get("lexical", value.get("iri")) for group in panel["groups"] for value in group["values"]]
+    assert [each["value"] for page in pages for each in page["annotations"]] == values
+    for page in pages:
+        names = {each["iri"]: each for each in page["entities"]}
+        for axiom in page["axioms"]:
+            for mentioned in re.findall(r"<([^>]+)>", axiom["axiom"]):
+                if mentioned.startswith(NS):
+                    assert names[mentioned]["url"].startswith(f"{SITE}/")
+
+
+def test_get_entity_one_generation(axioms: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that all of an entity's details are read by one job state, so from one generation."""
+    states = []
+
+    def recorded(name: str) -> None:
+        real = getattr(browl.mcp_tools, name)
+
+        async def read(request: Any, state: Any, iri: Any) -> Any:
+            states.append(state)
+            return await real(request, state, iri)
+
+        monkeypatch.setattr(browl.mcp_tools, name, read)
+
+    for name in ("read_header", "read_entity_annotations", "read_entity_axioms"):
+        recorded(name)
+    get(axioms, "get_entity", iri=f"{NS}Dog")
+    assert len(states) == 3
+    assert all(state is states[0] for state in states)
+
+
+def test_find_usages(axioms: TestClient) -> None:
+    """Check that usages are grouped by subject, a few of each, and that one subject's can be had whole."""
+    iri = f"{NS}Animal"
+    found = get(axioms, "find_usages", iri=iri, page_size=50)
+    served = axioms.get(f"{API}/entity/usage", params={"iri": iri, "page_size": 50}).json()
+    assert found["total"] == served["total"]
+    subjects = [None if each["subject"] is None else each["subject"]["iri"] for each in found["usages"]]
+    assert subjects == [None if each["subject"] is None else each["subject"]["iri"] for each in served["items"]]
+    assert [each["total"] for each in found["usages"]] == [each["usages"] for each in served["items"]]
+    assert all(len(each["axioms"]) <= SUBJECT_AXIOMS for each in found["usages"])
+    assert None in subjects
+    for subject in (*[each for each in subjects if each is not None][:2], None):
+        whole = get(axioms, "find_usages", iri=iri, subject=subject or "none", page_size=50)
+        [group] = whole["usages"]
+        assert group["total"] == whole["total"] == found["usages"][subjects.index(subject)]["total"]
+        assert (group["subject"] or {"iri": None})["iri"] == subject
+    assert get(axioms, "find_usages", iri=iri, subject="http://example.org/unused")["usages"] == []
+
+
+def test_find_usages_more(axioms: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a subject whose usages are cut off is noted, with how to get the rest."""
+    monkeypatch.setattr(browl.mcp_tools, "SUBJECT_AXIOMS", 1)
+    found = get(axioms, "find_usages", iri=f"{NS}Animal", page_size=50)
+    assert any(each["total"] > 1 for each in found["usages"])
+    assert any("call find_usages with its iri as subject" in note for note in found["notes"])
+
+
+def test_list_individuals(axioms: TestClient) -> None:
+    """Check the lists of every individual, of those by name, and of a class's, against the JSON API's."""
+    everyone = get(axioms, "list_individuals", page_size=100)
+    served = axioms.get(f"{API}/individuals").json()
+    assert [each["iri"] for each in everyone["individuals"]] == [each["iri"] for each in served["items"]]
+    assert everyone["total"] == served["total"] > 1
+    one = get(axioms, "list_individuals", page_size=1)
+    assert (len(one["individuals"]), one["next_page"]) == (1, 2)
+    name = everyone["individuals"][0]["name"]
+    assert name in [each["name"] for each in get(axioms, "list_individuals", query=name[:3])["individuals"]]
+    class_ = next(each["types"][0]["iri"] for each in everyone["individuals"] if each["types"])
+    members = get(axioms, "list_individuals", class_iri=class_, query="x")
+    of_class = axioms.get(f"{API}/class/individuals", params={"iri": class_}).json()
+    assert [each["iri"] for each in members["individuals"]] == [each["iri"] for each in of_class["items"]]
+    assert members["notes"] == ["query was ignored, as it can't be used with class_iri."]
+
+
+ENTITIES = [
+    *[(f"{SITE}/{name}", CLASS) for name in ("Heart", "Organ", "Lung", "pun")],
+    (f"{SITE}/pun", OBJECT_PROPERTY),
+    (f"{SITE}/rex", INDIVIDUAL),
+]
+NAMES: Mapping[str, tuple[str | None, str | None]] = {
+    f"{SITE}/Heart": ("heart", "ex:Heart"),
+    f"{SITE}/Organ": ("organ", None),
+    f"{SITE}/Lung": ("lung", None),
+}
+
+
+@pytest.fixture
+def organs(data_dir: Path) -> Iterator[TestClient]:
+    """Yield a client of an app that serves `ENTITIES`, with a small hierarchy, names and CURIEs."""
+    values = [(iri, LABEL, name, "en") for iri, (name, _) in NAMES.items() if name is not None]
+    edges = [(f"{SITE}/{name}", SUB_CLASS, f"{SITE}/Organ") for name in ("Heart", "Lung", "pun")]
+    stage = derived_stage(
+        ENTITIES, f"{SITE}/onto", "Onto", names=NAMES, edges=edges, annotation_values=values, curies=True
+    )
+    with TestClient(make_app(settings={"EXTRA_PREFIXES": {"ex": f"{SITE}/"}})) as client:
+        jobs = client.app.state.jobs
+        jobs.register(JobStage.PRE_CACHING, stage)
+        client.call(jobs.start)
+        client.call(jobs.wait)
+        yield client
+
+
+def test_search(organs: TestClient) -> None:
+    """Check a search by name, by the start of one, by type and by CURIE, and what's said when nothing matches."""
+    found = get(organs, "search", query="Heart")
+    assert found["results"][0] == {
+        "iri": f"{SITE}/Heart",
+        "name": "heart",
+        "url": f"{SITE}/Heart",
+        "curie": "ex:Heart",
+        "types": ["class"],
+        "deprecated": False,
+        "matched_by": "value",
+        "value": "heart",
+        "property": "rdfs:label",
+        "exact": True,
+    }
+    assert [each["name"] for each in get(organs, "search", query="hea")["results"]] == ["heart"]
+    assert get(organs, "search", query="hea", exact=True)["results"] == []
+    assert get(organs, "search", query="heart", types=["object-property"])["results"] == []
+    assert get(organs, "search", query="ex:Heart")["results"][0]["matched_by"] == "curie"
+    nothing = get(organs, "search", query="kidney")
+    assert (nothing["total"], nothing["next_page"]) == (0, None)
+    assert nothing["notes"] and "Try a synonym" in nothing["notes"][0]
+
+
+def test_browse_hierarchy(organs: TestClient) -> None:
+    """Check the roots, children and parents, over pages, each with its counts and absolute URL."""
+    roots = get(organs, "browse_hierarchy")
+    assert (roots["shown"], [each["name"] for each in roots["nodes"]]) == ("roots", ["organ"])
+    [organ] = roots["nodes"]
+    assert (organ["children"], organ["descendants"], organ["url"]) == (3, 3, f"{SITE}/Organ")
+    first = get(organs, "browse_hierarchy", iri=organ["iri"], page_size=2)
+    second = get(organs, "browse_hierarchy", iri=organ["iri"], page_size=2, page=2)
+    assert (first["shown"], first["total"], first["next_page"], second["next_page"]) == ("children", 3, 2, None)
+    children = [each["iri"] for page in (first, second) for each in page["nodes"]]
+    assert sorted(children) == [f"{SITE}/{name}" for name in ("Heart", "Lung", "pun")]
+    parents = get(organs, "browse_hierarchy", iri=f"{SITE}/Heart", direction="parents")
+    assert (parents["shown"], [each["iri"] for each in parents["nodes"]]) == ("parents", [organ["iri"]])
+    assert get(organs, "browse_hierarchy", iri=organ["iri"], direction="parents")["nodes"] == []
+    noted = get(organs, "browse_hierarchy", direction="parents", hierarchy="object-properties")
+    assert [each["iri"] for each in noted["nodes"]] == [f"{SITE}/pun"]
+    assert "direction was ignored" in noted["notes"][0]
+
+
+def test_punned(organs: TestClient) -> None:
+    """Check an IRI that's a class and a property: its types are both given, and a hierarchy must be chosen."""
+    iri = f"{SITE}/pun"
+    [found] = get(organs, "search", query=iri)["results"]
+    assert found["types"] == ["class", "object-property"]
+    assert "choose one with hierarchy=: classes, object-properties." in error(organs, "browse_hierarchy", iri=iri)
+    assert get(organs, "browse_hierarchy", iri=iri, hierarchy="object-properties")["nodes"] == []
+    parents = get(organs, "browse_hierarchy", iri=iri, hierarchy="classes", direction="parents")
+    assert [each["iri"] for each in parents["nodes"]] == [f"{SITE}/Organ"]
+
+
+def test_find_mentions(organs: TestClient) -> None:
+    """Check a text's mentions: the same words together, with where they are, and how many are given."""
+    text = "A heart and a lung; the heart, ex:Heart."
+    found = get(organs, "find_mentions", text=text)
+    assert [(each["text"], each["offsets"], each["matched_by"]) for each in found["mentions"]] == [
+        ("heart", [2, 24], "name"),
+        ("lung", [14], "name"),
+        ("ex:Heart", [31], "curie"),
+    ]
+    heart, _, curie = found["mentions"]
+    assert heart["entities"] == [
+        {
+            "iri": f"{SITE}/Heart",
+            "name": "heart",
+            "url": f"{SITE}/Heart",
+            "curie": "ex:Heart",
+            "types": ["class"],
+            "deprecated": False,
+            "confidence": "exact",
+        }
+    ]
+    assert curie["entities"][0]["confidence"] is None
+    assert (found["next_offset"], found["notes"]) == (None, [])
+    cut = get(organs, "find_mentions", text=text, max_mentions=2)
+    assert ([each["text"] for each in cut["mentions"]], cut["next_offset"]) == (["heart", "lung"], 24)
+    assert "from character 24 on" in cut["notes"][0]
+    rest = get(organs, "find_mentions", text=text[24:])
+    assert [each["text"] for each in rest["mentions"]] == ["heart", "ex:Heart"]
+    assert get(organs, "find_mentions", text=text, types=["named-individual"])["mentions"] == []
+
+
+def test_find_mentions_busy(organs: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that long texts take turns with the JSON API's, and that a model is told if the wait is too long."""
+    monkeypatch.setattr(browl.api_mentions, "LOOKUP_WAIT_S", 0.01)
+    monkeypatch.setattr(browl.api_mentions, "UNQUEUED_CHARS", 1)
+    limiter: anyio.CapacityLimiter = organs.app.state.api_mention_lookups
+    holder = object()
+    organs.call(limiter.acquire_on_behalf_of, holder)
+    try:
+        assert "busy with other long texts. Try again shortly." in error(organs, "find_mentions", text="heart")
+    finally:
+        organs.call(limiter.release_on_behalf_of, holder)
+    assert get(organs, "find_mentions", text="heart")["mentions"]
+
+
+def test_links_elsewhere_relative(organs: TestClient) -> None:
+    """Check that the tools' absolute links change none of the JSON API's or the pages', cached ones included."""
+    params = {"iri": f"{SITE}/Heart"}
+    before = organs.get(f"{API}/entity", params=params).json()
+    assert get(organs, "search", query="heart")["results"][0]["url"] == f"{SITE}/Heart"
+    assert organs.get(f"{API}/entity", params=params).json() == before
+    assert before["href"] == "/Heart"
+
+
+def test_cut_short(axioms: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that long texts and lists of annotations are cut short, with a note of where to get them whole."""
+    assert (MAX_TEXT_CHARS, MAX_SHOWN_ANNOTATIONS) == (2_000, 10)
+    monkeypatch.setattr(browl.mcp_tools, "MAX_TEXT_CHARS", 10)
+    found = get(axioms, "get_entity", iri=f"{NS}Dog")
+    assert all(len(each["axiom"]) <= 10 for each in found["axioms"])
+    [note] = found["notes"]
+    assert "is cut short" in note and f"{SITE}{API}/docs" in note
+
+
+@pytest.mark.parametrize("too_many", [True, False])
+def test_panels_missing(axioms: TestClient, monkeypatch: pytest.MonkeyPatch, too_many: bool) -> None:
+    """Check that annotations or axioms that can't be given are said to be, and not taken for none."""
+
+    async def no_annotations(*args: Any) -> Any:
+        return browl.api_models.AnnotationsPanel(groups=None, too_many=too_many, entities={})
+
+    async def none(request: Any, state: Any, iri: Any) -> Any:
+        return browl.api_models.EntityAxioms(iri=iri, sections=None, too_many=too_many, entities={})
+
+    monkeypatch.setattr(browl.mcp_tools, "read_entity_annotations", no_annotations)
+    monkeypatch.setattr(browl.mcp_tools, "read_entity_axioms", none)
+    found = get(axioms, "get_entity", iri=f"{NS}Dog")
+    assert (found["annotation_total"], found["axiom_total"]) == (None, None)
+    why = "there are too many" if too_many else "couldn't be read just now"
+    assert len(found["notes"]) == 2 and all(why in note for note in found["notes"])
+
+
+# The tools' definitions, and the page.
+
+
+def test_definitions(client: TestClient) -> None:
+    """Check that every tool is marked read-only, and that it and each of its arguments and results are described."""
+    for tool in tools_of(client):
+        assert tool.annotations is not None
+        assert (tool.annotations.read_only_hint, tool.annotations.destructive_hint) == (True, False)
+        assert tool.title and tool.description
+        assert "context" not in tool.input_schema.get("properties", {})
+        for name, argument in tool.input_schema.get("properties", {}).items():
+            assert argument.get("description"), (tool.name, name)
+        assert tool.output_schema is not None
+        definitions = tool.output_schema.get("$defs", {})
+        for schema in (tool.output_schema, *definitions.values()):
+            for name, field in schema.get("properties", {}).items():
+                assert field.get("description") or "$ref" in field, (tool.name, name)
+
+
+def test_examples_valid(client: TestClient) -> None:
+    """Check that every tool's example fits its input schema, and has only arguments that the tool takes."""
+    examples = {tool.name: tool.example for tool in TOOLS}
+    for tool in tools_of(client):
+        jsonschema.validate(examples[tool.name], tool.input_schema)
+        assert examples[tool.name].keys() <= tool.input_schema.get("properties", {}).keys()
+
+
+def content(client: TestClient, path: str = PAGE) -> tuple[str, dict[str, str | None], Elements]:
+    """Return a page's text, spaces collapsed, its links by their text, and its elements."""
+    response = client.get(path)
+    assert response.status_code == 200
+    elements = Elements(response.text)
+    [main] = elements.tagged("main")
+    links = {each.words: each.attrs["href"] for each in elements.tagged("a") if elements.in_main(each)}
+    return main.words, links, elements
+
+
+def test_page_matches_tools_list(client: TestClient) -> None:
+    """Check that the page lists every tool that `tools/list` gives, with its description, arguments and example."""
+    text, _, elements = content(client)
+    tools = tools_of(client)
+    assert [each.words for each in elements.tagged("h2")] == [tool.name for tool in tools]
+    examples = {tool.name: tool.example for tool in TOOLS}
+    for tool in tools:
+        part = text.partition(f"{tool.name} {tool.title}.")[2]
+        assert " ".join((tool.description or "").split()) in part
+        for name, argument in tool.input_schema.get("properties", {}).items():
+            assert re.search(rf"\b{name} \([^)]+\): {re.escape(argument['description'])}", part), (tool.name, name)
+        if examples[tool.name]:
+            assert json.dumps(examples[tool.name]) in part
+
+
+def test_page_arguments(client: TestClient) -> None:
+    """Check how the page gives arguments' types, defaults and choices."""
+    text, _, _ = content(client)
+    assert "query (string, required):" in text
+    assert "page_size (integer, default 10):" in text
+    assert "types (list of string, optional): Find only entities of these types. One of ontology, class," in text
+    assert 'direction (string, default "children"):' in text
+    assert "One of children, parents." in text
+
+
+def test_page_public(secured: TestClient) -> None:
+    """Check that the page is open to all, says which tool needs no token, and is linked where the docs say."""
+    text, links, _ = content(secured)
+    assert f"at {SITE}{MCP}." in text
+    assert text.count("Needs no API token.") == 1
+    assert links["API access"] == "/_browl/api-access"
+    assert content(secured, "/_browl/api-access")[1]["Its tools"] == PAGE
+    schema = secured.get(f"{API}/openapi.json").json()
+    assert f"[MCP tools]({SITE}{PAGE})" in schema["info"]["description"]
+
+
+def test_not_in_swagger(client: TestClient) -> None:
+    """Check that neither the endpoint nor its page is in the API's docs, or the admin's."""
+    for docs in (f"{API}/openapi.json", "/_browl/admin/openapi.json"):
+        assert not any("mcp" in path for path in client.get(docs).json()["paths"])
+
+
+@pytest.mark.parametrize("auth", [True, False])
+def test_access_page(data_dir: Path, auth: bool) -> None:
+    """Check that the API access page gives the endpoint's address and an example, with a token if one is needed."""
+    with serving(AUTH_ON if auth else {}) as client:
+        text, _, _ = content(client, "/_browl/api-access")
+    command = f'claude mcp add --transport http ontology "{SITE}{MCP}"'
+    assert (f'{command} --header "Authorization: Bearer browl_…"' in text) == auth
+    assert command in text
+    assert ("Can't: ChatGPT" in text) == auth

@@ -218,7 +218,8 @@ def unreadable(what: str) -> ReadError:
     return ReadError(status.HTTP_500_INTERNAL_SERVER_ERROR, f"The {what} couldn't be read just now.")
 
 
-def _page_past(page: int) -> ReadError:
+def page_past(page: int) -> ReadError:
+    """Return the error of a page past the last."""
     return ReadError(status.HTTP_404_NOT_FOUND, f"Page {page} is past the last.", Reason.PAST_LAST_PAGE)
 
 
@@ -370,7 +371,7 @@ async def read_parents(request: Request, state: JobState, iri: IRI, hierarchy: H
 
 def _child_page(page: int, page_size: int, total: int, nodes: list[HierarchyNode]) -> Page[HierarchyNode]:
     if page > page_count(total, page_size):
-        raise _page_past(page)
+        raise page_past(page)
     return Page[HierarchyNode](page=page, page_size=page_size, total=total, items=nodes)
 
 
@@ -430,7 +431,7 @@ async def _usage_tab(
     try:
         usage = await read_usage_tab(request, state, iri, page, page_size, per_subject, only)
     except PageNotFoundError as error:
-        raise _page_past(page) from error
+        raise page_past(page) from error
     if usage.preparing:
         raise ReadError(
             status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -547,7 +548,7 @@ async def read_members(request: Request, state: JobState, iri: IRI, page: int, p
     try:
         return await read_derived(request, read, state)
     except PageNotFoundError as error:
-        raise _page_past(page) from error
+        raise page_past(page) from error
 
 
 async def read_entity_list(
@@ -567,7 +568,7 @@ async def read_entity_list(
             state,
         )
     except PageNotFoundError as error:
-        raise _page_past(params.page) from error
+        raise page_past(params.page) from error
     return entity_list_page(found, params.page, params.page_size)
 
 
@@ -618,7 +619,7 @@ async def read_search(request: Request, state: JobState, params: SearchParams) -
     count = 0 if results.count is None or not normalize(params.q) else results.count
     exact = count < MAX_COUNT
     if exact and params.page > page_count(count, params.page_size):
-        raise _page_past(params.page)
+        raise page_past(params.page)
     prefix, root = links_root(request)
     iris = [hit.iri for hit in results.hits]
     links, ids = await read_derived(
