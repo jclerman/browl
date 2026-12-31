@@ -848,12 +848,14 @@ def test_next_upload_prepared_during_load(page: Page, status_server: OwnServer) 
     """Check that, with JS, the next upload can be prepared while a load runs, and sent once it ends.
 
     Only the Upload button is blocked: a click on it, or Enter, says why, in the browser's bubble, and sends nothing.
-    Once the load ends, the page is updated in place, keeping what's chosen.
+    Once the load ends, the page is updated in place, keeping what's chosen. The new name wraps the navigation bar,
+    which moves the button to where the bubble was: left open, it would take the click in Firefox.
     """
+    title = "New ontology, with a name that wraps the navigation bar"
     jobs = status_server.app.state.jobs
     loaded = asyncio.Event()
     jobs.register(JobStage.LOADING, gate(loaded))
-    jobs.register(JobStage.PRE_CACHING, derived_stage([], f"{EX}/new", title="New ontology"))
+    jobs.register(JobStage.PRE_CACHING, derived_stage([], f"{EX}/new", title=title))
     status_server.call(jobs.start())
     watch_policy(page)
     page.goto(f"{status_server.url}{UPLOAD}")
@@ -862,6 +864,7 @@ def test_next_upload_prepared_during_load(page: Page, status_server: OwnServer) 
     button, elk = page.get_by_role("button", name="Upload"), page.get_by_role("radio", name="ELK")
     option = page.locator("[name=stop_serving]")
     expect(button).to_have_accessible_description(REASON)
+    top = box(button)["y"]
     button.click(force=True)  # Playwright waits for an aria-disabled button to be enabled
     assert bubble(page) == REASON  # not the missing file's
     elk.check()
@@ -873,14 +876,17 @@ def test_next_upload_prepared_during_load(page: Page, status_server: OwnServer) 
     status_server.call(release(loaded))
     expect(button).to_be_enabled()
     expect(page.locator(".notice")).to_have_count(0)
-    expect(page.get_by_role("navigation", name="Site").get_by_role("link", name="New ontology")).to_be_visible()
-    expect(page).to_have_title(re.compile("New ontology"))
+    expect(page.get_by_role("navigation", name="Site").get_by_role("link", name=title)).to_be_visible()
+    expect(page.locator(".site-main > .site-name:first-child")).to_have_text(title)  # where a new page has it
+    expect(page).to_have_title(re.compile(title))
     expect(page.locator("#job-status .pill")).to_have_text("Ready")
     assert_polls_stopped(page)
     assert marked(page)
     assert navigations == []
     expect(elk).to_be_checked()
     expect(option).to_be_checked()
+    assert box(button)["y"] > top
+    expect(button).to_be_focused()
     with page.expect_navigation():
         button.click()
     state = status_server.call(jobs.current())
@@ -2409,7 +2415,7 @@ def test_signed_in_bar(page: Page, own_server: OwnServer, size: ViewportSize) ->
     page.goto(f"{own_server.url}/example.org/thing")
     nav = page.get_by_role("navigation", name="Site")
     expect(nav.get_by_role("link", name="Sign in")).to_have_count(0)
-    expect(nav.locator(".role-link")).to_have_count(1)  # hidden in the closed menu on a narrow screen
+    expect(nav.locator(".own-link")).to_have_text(["API", "Admin"])  # hidden in the closed menu on a narrow screen
     sign_out = nav.get_by_role("button", name="Sign out")
     button, credit = box(sign_out), box(nav.get_by_role("link", name="hosted with browl"))
     assert credit["y"] >= button["y"] + button["height"]  # under it, both at the bar's end
@@ -2418,7 +2424,52 @@ def test_signed_in_bar(page: Page, own_server: OwnServer, size: ViewportSize) ->
     sign_out.click()
     expect(nav.get_by_role("link", name="Sign in")).to_be_visible()
     expect(page.locator("main h1")).to_have_text(TITLE)  # the ontology's home page, not "Not found"
-    expect(nav.locator(".role-link")).to_have_count(0)
+    expect(nav.locator(".own-link")).to_have_text(["API"])
+
+
+def set_site_name(page: Page, name: str) -> None:
+    """Show another ontology name in the navigation bar."""
+    page.locator(".site-name bdi").evaluate("(element, name) => { element.textContent = name; }", name)
+
+
+@pytest.mark.parametrize("name", [TITLE, "The Companion Animals and Their Owners Ontology"], ids=["short", "long"])
+def test_bar_two_rows(page: Page, server: LiveServer, name: str) -> None:
+    """Check that, where an admin's links don't fit beside the rest, they alone move to a second row, at any width.
+
+    The bar is as tall at each, with its parts at the same height, and the search box keeps room for its placeholder.
+    """
+    sign_in(page, server)
+    page.goto(f"{server.url}/example.org/thing")
+    set_site_name(page, name)
+    heights = {}
+    for width in (768, 1024, 1151, 1152):
+        page.set_viewport_size({"width": width, "height": 800})
+        bar, title, search, end = (
+            box(page.locator(each)) for each in (".site-bar", ".site-name", ".search-box", ".site-end")
+        )
+        links = [box(each) for each in page.locator(".site-menu li").all()]
+        assert search["width"] >= 160, width
+        assert abs(title["y"] + title["height"] / 2 - search["y"] - search["height"] / 2) < 1, width
+        assert end["y"] < search["y"] + search["height"], width  # beside the box
+        assert len({link["y"] for link in links}) == 1, width
+        assert links[0]["y"] >= search["y"] + search["height"], width
+        assert links[0]["y"] + 4 >= end["y"] + end["height"], width  # 4: the link's padding, all that may run under it
+        assert_fits(page)
+        heights[width] = [round(each, 1) for each in (bar["height"], title["y"], search["y"], end["y"], links[0]["y"])]
+    assert all(each == heights[768] for each in heights.values()), heights
+
+
+def test_bar_one_row(page: Page, server: LiveServer) -> None:
+    """Check that, on a wide screen, an admin's links share the row with the rest if the ontology's name is short."""
+    sign_in(page, server)
+    page.set_viewport_size(WIDE)
+    page.goto(f"{server.url}/example.org/thing")
+    set_site_name(page, "Pets")
+    search = box(page.locator(".search-box"))
+    assert search["width"] >= 160
+    links = [box(each) for each in page.locator(".site-menu li").all()]
+    assert all(link["y"] < search["y"] + search["height"] for link in links)
+    assert_fits(page)
 
 
 @NO_JS
@@ -2430,7 +2481,7 @@ def test_navigation_menu_narrow(page: Page, server: LiveServer) -> None:
     classes = nav.get_by_role("link", name="Classes")
     expect(classes).to_be_hidden()
     nav.get_by_text("Browse", exact=True).click()
-    for label in TREES:
+    for label in [*TREES, "API"]:
         expect(nav.get_by_role("link", name=label)).to_be_visible()
     assert_fits(page)
 
@@ -7496,7 +7547,7 @@ def test_tree_page_rows_stick(page: Page, trees: LiveServer, size: ViewportSize)
     page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
     page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
     bar = box(page.locator(".site-bar"))
-    parts = [box(each) for each in page.locator(".site-nav > :visible").all()]
+    parts = [box(each) for each in page.locator(":is(.site-name, .site-search, .site-menu, .site-end):visible").all()]
     wrapped = any(each["y"] >= parts[0]["y"] + parts[0]["height"] for each in parts)  # a part below the first
     assert wrapped == (size == WRAPPED_BAR), "the bar should wrap at WRAPPED_BAR alone; a font change may need it moved"
     assert (bar["height"] > 60) == wrapped
@@ -12993,6 +13044,7 @@ PHONE_PAGES = [
     "/example.org/onto?tab=usage",
     "/_browl/tree/classes",
     "/_browl/search?q=Epsilon",
+    "/_browl/api-access",
     "/_browl/admin/upload",
     "/_browl/admin/status",
     "/_browl/admin/users",
@@ -13942,6 +13994,13 @@ def open_user_tokens(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypa
     sign_in(page, server, "user@example.org")
     page.goto(f"{server.url}/_browl/admin/tokens")
     expect(page.locator("main h1")).to_have_text("API tokens")
+
+
+@scans("API access")
+def open_api_access(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the API access page signed out, which has the most to say."""
+    page.goto(f"{serve_routing(serve).url}/_browl/api-access")
+    expect(page.locator("main h1")).to_have_text("API access")
 
 
 @scans("no access")

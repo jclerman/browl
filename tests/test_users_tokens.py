@@ -24,7 +24,16 @@ from browl.api_tokens import ApiToken, TokenStore, new_token
 from browl.auth import SESSION_COOKIE
 from browl.enums import Role
 from browl.jobs import STATE_DB
-from tests.helpers import AUTH_ON, TestClient, make_app, service_tokens, session_cookie, sign_in_as, tokens_of
+from tests.helpers import (
+    AUTH_ON,
+    TestClient,
+    load_onto,
+    make_app,
+    service_tokens,
+    session_cookie,
+    sign_in_as,
+    tokens_of,
+)
 from tests.test_api_users import (
     ADMIN,
     CHECKED,
@@ -41,7 +50,6 @@ from tests.test_api_users import (
     post,
     shown_token,
 )
-from tests.test_auth import run_job
 
 OTHER = "other@example.org"
 """Another user who isn't an admin."""
@@ -61,7 +69,7 @@ def client(data_dir: Path) -> Iterator[TestClient]:
         accounts = test_client.app.state.accounts
         for email, role in ((USER, Role.USER), (OTHER, Role.USER), (ADMIN, Role.ADMIN)):
             accounts.add(email, role, SEED, NOW)
-        run_job(test_client)
+        load_onto(test_client)
         yield test_client
 
 

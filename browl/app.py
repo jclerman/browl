@@ -21,6 +21,7 @@ import browl
 from browl import (
     admin,
     api,
+    api_access,
     api_mentions,
     api_tokens,
     auth,
@@ -49,7 +50,7 @@ from browl.generations import Generations
 from browl.jobs import STATE_DB, JobContext, JobRunner, JobState, StageFunction
 from browl.mentions import MentionFinder
 from browl.page_cache import clear_page_cache, page_cache
-from browl.pages import API_PATH, LOAD_PROGRESS_PATH, PageFrame, SiteGate, derived_not_current
+from browl.pages import API_ACCESS_PATH, API_PATH, LOAD_PROGRESS_PATH, PageFrame, SiteGate, derived_not_current
 from browl.prctl import forbid_inspection
 from browl.precache import keys as precache_keys
 from browl.precache import stage as precache_stage
@@ -295,6 +296,7 @@ def create_app(
     app.include_router(admin.router, prefix=reserved)
     app.include_router(users_page.router, prefix=reserved)
     app.include_router(api_tokens.router, prefix=reserved)
+    app.include_router(api_access.router, prefix=reserved)
     app.include_router(api.public, prefix=reserved)
     app.include_router(api.router, prefix=reserved)
     app.include_router(api.mentions_router(settings.mentions_max_chars), prefix=reserved)
@@ -309,7 +311,12 @@ def create_app(
     app.mount(f"{reserved}/static", VersionedStaticFiles(), name="static")
     app.include_router(lookup.catch_all_router)  # last, so every other route comes first (§2.3, Lookup)
     no_pages = [f"{reserved}/health", f"{reserved}/static"]
-    ungated = [f"{reserved}/admin", f"{reserved}/{LOAD_PROGRESS_PATH}", *api.ungated_paths(reserved)]
+    ungated = [
+        f"{reserved}/admin",
+        f"{reserved}/{API_ACCESS_PATH}",
+        f"{reserved}/{LOAD_PROGRESS_PATH}",
+        *api.ungated_paths(reserved),
+    ]
     app.add_middleware(TrackRequests)  # inside the gate, so its own pages, which read no load, aren't counted
     app.add_middleware(SiteGate, exempt=[*no_pages, *ungated])
     # Outside the gate, so its "loading" and "not available" pages have the frame too. The API's JSON needs no link.

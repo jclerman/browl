@@ -10,6 +10,7 @@ is the supported deployment. For Kubernetes, or any other platform, read this pa
 - [Requirements](#requirements)
 - [Deploying with Docker Compose](#deploying-with-docker-compose)
 - [Settings](#settings)
+- [Requests for API access](#requests-for-api-access)
 - [HTTPS and reverse proxies](#https-and-reverse-proxies)
 - [Upgrading](#upgrading)
 - [Backups](#backups)
@@ -268,6 +269,7 @@ at startup and refuses to start, naming the variable, if one is missing or inval
 | `BASE_URL` | none; required | Where the site is served, e.g. `https://ontology.example.org/`. Entities whose IRIs are under it get pages at their own paths ([URLs](user.md#urls)). Serve browl at the root of its host; serving it under a sub-path isn't supported yet |
 | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | none | Your Google OAuth client ([`AUTHENTICATION.md`](../AUTHENTICATION.md)). Required unless `AUTH_DISABLED` |
 | `SEED_ADMINS` | none | Admins' Google account email addresses, e.g. `'["you@example.org"]'`. They can't be changed or removed in the UI. At the next start after you drop one, unless it's with `AUTH_DISABLED`, their API tokens are deleted, or made read-only if the Users page lists them as a user. Required unless `AUTH_DISABLED` |
+| `ACCESS_CONTACT` | none | Whom to ask for access to the JSON API: an email address, or an `http` or `https` URL, such as a form's, without a username or password ([Requests for API access](#requests-for-api-access)). **Everyone can see it**, on the API access page. Unset, the page says to ask the site's administrator, without saying who that is |
 | `AUTH_DISABLED` | `false` | `true` turns sign-in off and makes everyone an admin. For local development only; **never in production**. The JSON API then needs no token, so it allows no other origin (no CORS), and browl answers only to requests for `BASE_URL`'s host, `localhost`, `127.0.0.1` or `[::1]` |
 | `RESERVED_PREFIX` | `_browl` | The first path segment of browl's own pages (search, trees, admin). Must start with `_`. Change it only if your ontology's IRIs use `_browl` |
 | `NAME_PROPERTIES` | `["rdfs:label"]` | The annotation properties that name entities, best first, as CURIEs or IRIs, e.g. `'["rdfs:label", "skos:prefLabel"]'`. Used for display names and search |
@@ -321,6 +323,46 @@ a load runs**: recreating the app fails the load ("interrupted by restart"). A c
 the served ontology at startup, with the site on its "loading" page meanwhile; no upload is needed. Don't restart the
 app during that rebuild either: an interrupted rebuild isn't retried, and the site stays unavailable until an admin
 uploads the ontology again. The reasoner settings and `MATERIALIZE_PROPERTIES` take effect from the next upload.
+
+## Requests for API access
+
+Most of the JSON API's routes need a token, which only people an admin has added can create. Anyone else is sent to the
+public page `/_browl/api-access`: the navigation bar links it, the API's refusals give its address, and an account with
+no access lands on it after signing in. It says to ask the site's administrator, and gives `ACCESS_CONTACT`, if you set
+it, either to an email address or to the URL of a form of your own:
+
+```sh
+ACCESS_CONTACT=ontology-help@example.org
+ACCESS_CONTACT=https://example.org/request-api-access
+```
+
+Until you set it, visitors aren't told how to contact you. The page reminds admins of that, and the app logs a warning
+when it starts.
+
+browl doesn't take requests itself. An admin can answer one by hand, on the [Users](admin.md#managing-users) page. To
+handle them with a form or a script of your own, have it call the API's admin routes with an admin's read/write token.
+
+To try it from a shell, first put the token in a variable. Run this, paste the token, which isn't shown, and press Enter;
+typed in a command, it would stay in the shell's history:
+
+```sh
+read -rs BROWL_TOKEN
+```
+
+For each person you approve, make two requests: one adds them as a user, the other creates a token for them. `-H @-` has
+curl read the header from its input, to keep the token off its command line, where other users of the computer could see
+it:
+
+```sh
+curl -H @- --json '{"email": "user@example.org"}' https://your.site/_browl/api/v1/users \
+  <<< "Authorization: Bearer $BROWL_TOKEN"
+curl -H @- --json '{"email": "user@example.org", "label": "laptop"}' https://your.site/_browl/api/v1/users/tokens \
+  <<< "Authorization: Bearer $BROWL_TOKEN"
+```
+
+The first answers 409 if they have access already. The second returns the token, as `token`, this once: send it to them
+privately. They can also sign in, and create their own. [Managing users with a script](admin.md#managing-users-with-a-script)
+has a complete script that does both, the other routes, and what to do if the read/write token leaks.
 
 ## HTTPS and reverse proxies
 

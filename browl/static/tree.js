@@ -387,10 +387,11 @@
     const head = document.querySelector(".tree-head:has(.tree-bars-box)");
     const place = () => {
       const { style } = document.documentElement;
-      style.setProperty("--site-bar-height", `${bar.offsetHeight}px`);
+      // Rounded down, so that rows stick under its edge, not below it.
+      const height = (each) => `${Math.floor(each.getBoundingClientRect().height)}px`;
+      style.setProperty("--site-bar-height", height(bar));
       if (head) {
-        const height = Math.floor(head.getBoundingClientRect().height); // so rows stick under its edge, not below it
-        style.setProperty("--tree-head-height", `${height}px`);
+        style.setProperty("--tree-head-height", height(head));
       }
       squash(document.querySelectorAll(TREE));
     };

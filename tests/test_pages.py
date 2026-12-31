@@ -71,6 +71,8 @@ EXEMPT = [
     "/_browl/admin/openapi.json",
     "/_browl/admin/docs",
     "/_browl/load-progress",
+    "/_browl/api-access",
+    "/_browl/api/v1/docs",
 ]
 
 STATUS = "/_browl/admin/status"

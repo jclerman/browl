@@ -32,9 +32,9 @@ from browl.auth import (
     safe_next,
     session_key,
 )
-from browl.enums import EntityType, JobStage, Role, TokenType
+from browl.enums import Role, TokenType
 from browl.jobs import STATE_DB
-from tests.helpers import AUTH_ON, TestClient, derived_stage, make_app, session_cookie
+from tests.helpers import AUTH_ON, TestClient, load_onto, make_app, session_cookie
 
 ISSUER = "https://accounts.google.com"
 AUTHORIZE = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -48,8 +48,9 @@ STATUS = "/_browl/admin/status"
 TOKENS = "/_browl/admin/tokens"
 SEED = "seed@example.org"
 VISITOR = "visitor@example.org"
-ADMIN_LINK = f'<li class="role-link"><a href="{UPLOAD}"'
-TOKENS_LINK = f'<li class="role-link"><a href="{TOKENS}"'
+ADMIN_LINK = f'<li class="own-link"><a href="{UPLOAD}"'
+API_ACCESS = "/_browl/api-access"
+API_LINK = f'<li class="own-link"><a href="{API_ACCESS}"'
 PUBLIC_PAGES = ["/onto", "/_browl/tree/classes", "/_browl/search"]
 """The ontology's home page, a tree page, and the search page, all served once the fixtures' job has run."""
 
@@ -130,22 +131,11 @@ def auth_app(google: FakeGoogle, settings: Mapping[str, object] = {}) -> FastAPI
     return make_app(oidc_transport=google.transport, settings=AUTH_ON | dict(settings))
 
 
-def run_job(client: TestClient) -> None:
-    """Run a load job that serves an ontology at `/onto`, with a class."""
-    app = client.app
-    stage = derived_stage(
-        [("http://example.org/x", EntityType.CLASS)], "http://example.org/onto", title="Onto", edges=[]
-    )
-    app.state.jobs.register(JobStage.PRE_CACHING, stage)
-    client.call(app.state.jobs.start)
-    client.call(app.state.jobs.wait)
-
-
 @pytest.fixture
 def client(data_dir: Path, google: FakeGoogle) -> Iterator[TestClient]:
     """Yield a client of an app with authentication on, with an ontology loaded; it doesn't follow redirects."""
     with TestClient(auth_app(google), follow_redirects=False) as test_client:
-        run_job(test_client)
+        load_onto(test_client)
         yield test_client
 
 
@@ -544,6 +534,7 @@ OPEN_ROUTES = {
     ("GET", "/_browl/search"),
     ("GET", "/_browl/individuals"),
     ("GET", "/_browl/load-progress"),
+    ("GET", API_ACCESS),
     ("GET", "/{_}"),
 }
 """The routes anyone may use, by method and path; a HEAD is its GET's. The static files, a mount, aren't routes."""
@@ -648,9 +639,9 @@ def test_user_sign_in(client: TestClient, google: FakeGoogle, data_dir: Path) ->
     for path in [TOKENS, *PUBLIC_PAGES]:
         page = client.get(path)
         assert page.status_code == 200, path
-        assert TOKENS_LINK in page.text
+        assert API_LINK in page.text
         links = set(re.findall(r'(?:href|action)="(/_browl/admin/[^"]*)"', page.text))
-        assert links == {TOKENS, SIGN_OUT} | ({f"{TOKENS}/revoke"} & links), path
+        assert links == ({SIGN_OUT, TOKENS} if path == TOKENS else {SIGN_OUT}), path  # its form creates a token
     page = client.get(UPLOAD)
     assert page.status_code == 403
     assert "user@example.org, which isn&#39;t an admin&#39;s account." in page.text
@@ -671,7 +662,7 @@ def test_user_sign_in(client: TestClient, google: FakeGoogle, data_dir: Path) ->
         (Role.USER, f"http://example.org{UPLOAD}", "/onto"),  # its refusal: they'd only be refused again
         (Role.USER, f"http://example.org/{'a' * 5000}", "/onto"),
         (Role.ADMIN, "http://example.org/other.org/y", UPLOAD),
-        (None, "http://example.org/other.org/y", TOKENS),  # which says they have no access
+        (None, "http://example.org/other.org/y", API_ACCESS),  # which says they have no access, and how to get it
     ],
 )
 def test_sign_in_returns(
@@ -692,18 +683,25 @@ def test_next_before_page(client: TestClient, google: FakeGoogle, data_dir: Path
     assert sign_in(client, google, "user@example.org", next=TOKENS).headers["Location"] == TOKENS
 
 
-def test_role_link_current(client: TestClient, google: FakeGoogle, data_dir: Path) -> None:
-    """Check that the bar marks its "Admin" link on every admin page, and "API tokens" on a user's, and nowhere else."""
+def test_own_links_current(client: TestClient, google: FakeGoogle, data_dir: Path) -> None:
+    """Check that the bar marks "Admin" on every admin page, and "API" on the API access page, and nowhere else.
+
+    For a user, whose only page under `admin/` is their API tokens, that's marked "API" too; for an admin, "Admin".
+    """
     add_account(data_dir, "user@example.org", Role.USER)
-    current = re.compile(r'<li class="role-link"><a href="[^"]*" aria-current="page">([^<]*)</a>')
+    current = re.compile(r'<li class="own-link"><a href="[^"]*" aria-current="page">([^<]*)</a>')
     named = re.compile(r'<span class="current-browse">: ([^<]*)</span>')  # by the menu's button, on narrow screens
     pages = [UPLOAD, "/_browl/admin/status", "/_browl/admin/users", TOKENS]
-    marked = {SEED: {path: ["Admin"] for path in pages}, "user@example.org": {TOKENS: ["API tokens"], UPLOAD: []}}
-    unmarked: dict[str, list[str]] = {"/onto": [], "/_browl/search": []}
+    marked: dict[str, dict[str, list[str]]] = {
+        SEED: {path: ["Admin"] for path in pages},
+        "user@example.org": {TOKENS: ["API"], UPLOAD: []},
+        VISITOR: {TOKENS: [], UPLOAD: []},
+    }
+    everyone: dict[str, list[str]] = {API_ACCESS: ["API"], "/onto": [], "/_browl/search": []}
     for email, expected in marked.items():
         client.cookies.clear()
         client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, email))
-        for path, labels in (expected | unmarked).items():
+        for path, labels in (expected | everyone).items():
             text = client.get(path).text
             assert (current.findall(text), named.findall(text)) == (labels, labels), (email, path)
         assert not current.search(client.get("/_browl/tree/classes").text)
@@ -748,13 +746,14 @@ def test_sign_in_accounts_unreadable(
         connection.execute("DROP TABLE account")
         connection.execute("DROP TABLE sign_out")
     response = client.get(CALLBACK, params={"code": "the-code", "state": query["state"]})
-    assert (response.status_code, response.headers["Location"]) == (303, TOKENS)
+    assert (response.status_code, response.headers["Location"]) == (303, API_ACCESS)
     assert "Couldn't read the accounts" in caplog.text
 
 
 def test_sign_in_no_role(client: TestClient, google: FakeGoogle) -> None:
-    """Check that someone with no role who signs in is told so, and how to get one."""
-    assert sign_in(client, google, VISITOR).headers["Location"] == TOKENS
+    """Check that someone with no role who signs in lands on the API access page, and is refused the tokens page."""
+    assert sign_in(client, google, VISITOR).headers["Location"] == API_ACCESS
+    assert f"{VISITOR}, which has no access yet." in client.get(API_ACCESS).text
     page = client.get(TOKENS)
     assert page.status_code == 403
     assert f"{VISITOR}, which hasn&#39;t been given access. An admin can add it" in page.text
@@ -781,11 +780,15 @@ def test_under_root_path(data_dir: Path, google: FakeGoogle) -> None:
         assert client.post("/root/_site/admin/sign-out").headers["Location"] == "/root/_site/search"
         assert 'href="/root/_site/admin/sign-in"' in client.get("/root/_site/search").text
         add_account(data_dir, "user@example.org", Role.USER)
-        for page_url, returned in (("/root/other", "/root/other"), ("/rooted", "/root/_site/search")):
+        for email, page_url, returned in (
+            ("user@example.org", "/root/other", "/root/other"),
+            ("user@example.org", "/rooted", "/root/_site/search"),
+            (VISITOR, "/root/other", "/root/_site/api-access"),
+        ):
             headers = {"Referer": f"http://example.org{page_url}"}
             location = urlsplit(client.get("/root/_site/admin/sign-in", headers=headers).headers["Location"])
             query = {name: values[0] for name, values in parse_qs(location.query).items()}
-            google.nonce, google.email = query["nonce"], "user@example.org"
+            google.nonce, google.email = query["nonce"], email
             response = client.get("/root/_site/admin/oidc-callback", params={"code": "c", "state": query["state"]})
             assert response.headers["Location"] == returned
             client.cookies.clear()

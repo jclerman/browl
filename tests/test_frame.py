@@ -63,6 +63,8 @@ TREE_LINKS = [
     ("/_browl/tree/annotation-properties", "Annotation properties"),
     ("/_browl/individuals", "Individuals"),  # after the tree pages, always linked (U-18)
 ]
+API_LINK = ("/_browl/api-access", "API")
+"""The menu's link after the ontology's, for everyone."""
 ADMIN_LINK = ("/_browl/admin/upload", "Admin")
 """The menu's last link for an admin; the tests' app has authentication off, so everyone is one."""
 ADVANCED = ("/_browl/search?sub_property_values=true", "Advanced search")
@@ -188,6 +190,7 @@ def client(app: FastAPI) -> Iterator[TestClient]:
         "/no/such/page",
         "/_browl/admin/status",
         "/_browl/admin/upload",
+        "/_browl/api-access",
     ],
 )
 def test_frame_on_every_page(client: TestClient, path: str) -> None:
@@ -196,7 +199,7 @@ def test_frame_on_every_page(client: TestClient, path: str) -> None:
     An in-page link (`#…`) would be looked up as an entity by the hash-IRI script on a path hash entities share.
     """
     page = frame(client, path)
-    assert page.nav == [("/onto", "The <Onto>"), *SEARCH_LINKS, *TREE_LINKS, ADMIN_LINK, CREDIT]
+    assert page.nav == [("/onto", "The <Onto>"), *SEARCH_LINKS, *TREE_LINKS, API_LINK, ADMIN_LINK, CREDIT]
     assert not page.footer
     assert not [link for link, _ in page.nav if link.startswith("#")]
 
@@ -253,7 +256,7 @@ def test_frame_on_unavailable_pages(app: FastAPI, loaded: bool) -> None:
         assert ("Retry-After" in response.headers) is loaded
         assert response.headers["Content-Security-Policy"] == CONTENT_SECURITY_POLICY
         page = Frame(response.text)
-        assert page.nav[-len(TREE_LINKS) - 4 :] == [*SEARCH_LINKS, *TREE_LINKS, ADMIN_LINK, CREDIT]
+        assert page.nav[-len(TREE_LINKS) - 5 :] == [*SEARCH_LINKS, *TREE_LINKS, API_LINK, ADMIN_LINK, CREDIT]
         assert "The <Onto>" not in page.nav_text
 
 
@@ -267,6 +270,7 @@ def test_admin_link(auth_disabled: bool) -> None:
     with TestClient(app) as client:
         run(client, app)
         nav = frame(client).nav
+        assert API_LINK in nav
         assert (ADMIN_LINK in nav) is auth_disabled
         assert (SIGN_IN in nav) is not auth_disabled
 
@@ -276,13 +280,13 @@ def test_no_ontology_iri(app: FastAPI) -> None:
     with TestClient(app) as client:
         run(client, app, ontology=None, title=None)
         page = frame(client)
-        assert page.nav == [*SEARCH_LINKS, *TREE_LINKS, ADMIN_LINK, CREDIT]
+        assert page.nav == [*SEARCH_LINKS, *TREE_LINKS, API_LINK, ADMIN_LINK, CREDIT]
         labels = [*" ".join(tree.label for tree in TREES).split(), "Individuals"]
         # The "/" is the search box's shortcut hint, then "Filtered", hidden until JS shows it.
         search = ["Search", "the", "ontology", "/", "Filtered", "Advanced", "search"]
         # The theme switch's legend and its radios' names, hidden by the stylesheet until JS marks the page.
         themes = ["Theme", "Automatic", "theme", "(the", "browser's", "setting)", "Light", "theme", "Dark", "theme"]
-        words = [*search, "Browse", *labels, "Admin", *themes, "hosted", "with"]
+        words = [*search, "Browse", *labels, "API", "Admin", *themes, "hosted", "with"]
         assert page.nav_text.split() == words
 
 
@@ -368,7 +372,7 @@ def test_ontology_without_page(client: TestClient, monkeypatch: pytest.MonkeyPat
     client.app.state.derived.close()
     run(client, client.app, title="Unlinked")
     page = frame(client)
-    assert page.nav == [*SEARCH_LINKS, *TREE_LINKS, ADMIN_LINK, CREDIT]
+    assert page.nav == [*SEARCH_LINKS, *TREE_LINKS, API_LINK, ADMIN_LINK, CREDIT]
     assert "Unlinked" in page.nav_text
     assert title(client).endswith(" · \u2068Unlinked\u2069")
 
@@ -383,11 +387,14 @@ def test_hash_iri_home(app: FastAPI, root: str) -> None:
 
 
 def test_long_name_cut(app: FastAPI) -> None:
-    """Check that a long ontology name is cut short."""
+    """Check that a long ontology name is cut short, in the bar, its tooltip, which gives no more, and the title."""
+    cut = f"{'x' * (MAX_NAME_CHARS - 1)}…"
     with TestClient(app) as client:
         run(client, app, title="x" * (MAX_NAME_CHARS + 1))
-        assert frame(client).nav[0][1] == f"{'x' * (MAX_NAME_CHARS - 1)}…"
-        assert title(client).endswith(f" · \u2068{'x' * (MAX_NAME_CHARS - 1)}…\u2069")
+        assert frame(client).nav[0][1] == cut
+        [name] = Elements(client.get("/example.org/x").text).tagged("span", class_="site-name")
+        assert name.attrs["title"] == f"\u2068{cut}\u2069"
+        assert title(client).endswith(f" · \u2068{cut}\u2069")
 
 
 def test_new_generation_renamed(client: TestClient, app: FastAPI) -> None:
@@ -405,7 +412,7 @@ def test_under_root_path(app: FastAPI) -> None:
         page = frame(client, "/site/example.org/x")
         assert page.nav == [
             ("/site/onto", "The <Onto>"),
-            *[(f"/site{link}", text) for link, text in [*SEARCH_LINKS, *TREE_LINKS, ADMIN_LINK]],
+            *[(f"/site{link}", text) for link, text in [*SEARCH_LINKS, *TREE_LINKS, API_LINK, ADMIN_LINK]],
             CREDIT,
         ]
 
@@ -435,7 +442,7 @@ def test_unreadable_name(
         for path in ["/_browl/admin/upload", "/_browl/admin/status"]:
             response = client.get(path)
             assert response.status_code == 200
-            assert Frame(response.text).nav == [*SEARCH_LINKS, *TREE_LINKS, ADMIN_LINK, CREDIT]
+            assert Frame(response.text).nav == [*SEARCH_LINKS, *TREE_LINKS, API_LINK, ADMIN_LINK, CREDIT]
             assert " · browl</title>" in response.text
     assert len(calls) == 1  # the failure is kept until RETRY_AFTER_S has passed
     assert bool(caplog.records) is not isinstance(error, NotCurrentError)
@@ -523,6 +530,7 @@ def test_static_links_versioned(data_dir: Path) -> None:
     paths = [
         "/onto",
         "/_browl/search",
+        "/_browl/api-access",
         "/_browl/admin/upload",
         "/_browl/admin/status",
         "/_browl/admin/users",

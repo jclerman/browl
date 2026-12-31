@@ -20,6 +20,8 @@ INVALID_TAG = "language tags browl doesn't support, or whose language isn't regi
 DUPLICATES = "duplicate entries"
 HEAP_SIZE = "must be a size in -Xmx syntax"
 PREFIX_RULE = "must start with '_' and be one path segment"
+CONTACT_PUBLIC = "must be a URL without a username or password, as everyone can see it$"
+CONTACT_RULE = "must be an email address, or a URL that starts with http:// or https://"
 NOT_EMAIL = "not email addresses"
 
 DEFAULTS = [
@@ -74,6 +76,7 @@ DEFAULTS = [
     ("oidc_client_id", None),
     ("oidc_client_secret", None),
     ("seed_admins", []),
+    ("access_contact", None),
     ("auth_disabled", False),
 ]
 """Every setting with a default (all but BASE_URL), and the default."""
@@ -168,6 +171,11 @@ def test_base_url_is_required(settings_env: pytest.MonkeyPatch) -> None:
         ("EXTRA_PREFIXES", '{"ex": "http://example.org/", "": "urn:x:"}', {"ex": "http://example.org/", "": "urn:x:"}),
         ("SEED_ADMINS", '["Admin@Example.org"]', ["admin@example.org"]),
         ("SEED_ADMINS", '[" J.Doe@Gmail.com", "j.doe@example.org"]', ["j.doe@gmail.com", "j.doe@example.org"]),
+        ("ACCESS_CONTACT", "", None),
+        ("ACCESS_CONTACT", " ", None),
+        ("ACCESS_CONTACT", " API-Help@Example.org ", "api-help@example.org"),
+        ("ACCESS_CONTACT", "https://example.org/ask?to=a@b.org", HttpUrl("https://example.org/ask?to=a@b.org")),
+        ("ACCESS_CONTACT", "HTTP://example.org/ask", HttpUrl("http://example.org/ask")),
         (
             "MATERIALIZE_PROPERTIES",
             '["http://purl.obolibrary.org/obo/BFO_0000050", "obo:BFO_0000051"]',
@@ -206,14 +214,27 @@ def test_load_settings_warns_when_auth_disabled(
         s = settings_with(settings_env, AUTH_DISABLED="true")
     assert s.auth_disabled is True
     assert "authentication is OFF" in caplog.text
+    assert "ACCESS_CONTACT" not in caplog.text  # no one needs access
 
 
 def test_load_settings_no_warning_with_auth(settings_env: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """Check that nothing is logged when authentication is on and there's a sandbox."""
+    """Check that nothing is logged when authentication is on, with a sandbox and a contact."""
     with caplog.at_level(logging.WARNING):
-        s = settings_with(settings_env, SANDBOX_SOCKET="/run/sandbox/socket")
+        s = settings_with(settings_env, SANDBOX_SOCKET="/run/sandbox/socket", ACCESS_CONTACT="help@example.org")
     assert s.sandbox_socket == Path("/run/sandbox/socket")
     assert caplog.text == ""
+
+
+@pytest.mark.parametrize("contact", [None, ""])
+def test_load_settings_warns_without_contact(
+    settings_env: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, contact: str | None
+) -> None:
+    """Check that a warning is logged when ACCESS_CONTACT is unset or empty, as visitors have no one to ask (P-75)."""
+    if contact is not None:
+        settings_env.setenv("ACCESS_CONTACT", contact)
+    with caplog.at_level(logging.WARNING):
+        assert load_settings().access_contact is None
+    assert "ACCESS_CONTACT is unset: the API access page doesn't tell visitors how to contact an admin" in caplog.text
 
 
 @pytest.mark.parametrize("socket", [None, ""])
@@ -318,6 +339,14 @@ def test_only_uppercase_env_names_are_read(
         ("SEED_ADMINS", '["a@b.org", "A@b.org"]', f"{DUPLICATES}: a@b.org$"),
         ("SEED_ADMINS", '["jdoe@gmail.com", "j.doe@gmail.com"]', f"{DUPLICATES}: jdoe@gmail.com$"),
         ("SEED_ADMINS", '["a@localhost"]', f"{NOT_EMAIL}: a@localhost$"),
+        ("ACCESS_CONTACT", "the admins", f"{CONTACT_RULE}$"),
+        ("ACCESS_CONTACT", "example.org/ask", CONTACT_RULE),
+        ("ACCESS_CONTACT", "a@b.org, c@d.org", CONTACT_RULE),
+        ("ACCESS_CONTACT", "mailto:a@b.org", CONTACT_RULE),
+        ("ACCESS_CONTACT", "ftp://a@b.org", CONTACT_RULE),
+        ("ACCESS_CONTACT", "javascript:alert('a@b.org')", CONTACT_RULE),
+        ("ACCESS_CONTACT", "https://", CONTACT_RULE),
+        ("ACCESS_CONTACT", "https://me@example.org/ask", CONTACT_PUBLIC),
     ],
 )
 def test_invalid_setting_is_rejected(settings_env: pytest.MonkeyPatch, name: str, value: str, message: str) -> None:
@@ -343,6 +372,22 @@ def test_every_invalid_setting_is_reported(settings_env: pytest.MonkeyPatch) -> 
 def test_secret_is_not_shown(settings_env: pytest.MonkeyPatch) -> None:
     """Check that the OIDC client secret doesn't appear in the settings' repr."""
     assert "client-secret" not in repr(load_settings())
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("ACCESS_CONTACT", "https://me:hunter2@example.org/ask"),
+        ("ACCESS_CONTACT", "https://:hunter2@example.org/ask"),
+        ("ACCESS_CONTACT", "ftp://me:hunter2@example.org"),
+        ("BASE_URL", "hunter2"),
+    ],
+)
+def test_invalid_value_is_not_shown(settings_env: pytest.MonkeyPatch, name: str, value: str) -> None:
+    """Check that an invalid setting's error, which startup prints, doesn't repeat its value, which may be secret."""
+    with pytest.raises(ValidationError) as error:
+        settings_with(settings_env, **{name: value})
+    assert name in str(error.value) and "hunter2" not in str(error.value)
 
 
 def test_settings_are_immutable(settings_env: pytest.MonkeyPatch) -> None:

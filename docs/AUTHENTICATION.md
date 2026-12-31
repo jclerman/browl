@@ -64,7 +64,8 @@ Admins add and remove other users on the Users page (Admin, then Users), and cho
 others can only use the JSON API and create tokens for it. Addresses match whatever their case, and Gmail addresses
 whatever dots they have before the `@`, as in Gmail. Only accounts whose address Google reports as verified can sign in.
 
-Sign in from the "Sign in" link in the navigation bar. A signed-in user who isn't an admin is refused the admin pages.
+Sign in from the "Sign in" link in the navigation bar. A signed-in user who isn't an admin is refused the admin pages. An
+account that isn't listed goes to the API access page, which says how to get access.
 Sign-ins last 12 hours. Signing out ends the account's sign-ins on every device. Session cookies are signed with
 a key browl makes on first start and keeps in `DATA_DIR/session.key`. Deleting that file and restarting signs everyone
 out.

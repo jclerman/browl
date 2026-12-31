@@ -34,8 +34,16 @@ from browl.api_tokens import (
 from browl.auth import SESSION_COOKIE
 from browl.enums import Role, TokenType
 from browl.jobs import STATE_DB
-from tests.helpers import AUTH_ON, TestClient, make_app, service_tokens, session_cookie, sign_in_as, tokens_of
-from tests.test_auth import run_job
+from tests.helpers import (
+    AUTH_ON,
+    TestClient,
+    load_onto,
+    make_app,
+    service_tokens,
+    session_cookie,
+    sign_in_as,
+    tokens_of,
+)
 
 SEED = "seed@example.org"
 USER = "user@example.org"
@@ -115,7 +123,7 @@ def allowed(client: TestClient, token: str) -> tuple[bool, bool]:
 @pytest.fixture(autouse=True)
 def ontology(client: TestClient) -> None:
     """Load an ontology, so that the API's routes answer."""
-    run_job(client)
+    load_onto(client)
 
 
 def test_user_tokens(client: TestClient, data_dir: Path) -> None:

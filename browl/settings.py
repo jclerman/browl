@@ -137,12 +137,17 @@ class Settings(BaseSettings):
         oidc_client_secret: Google OAuth client secret (O-6).
         seed_admins: Admin email addresses, lowercased; they can't be changed or removed in the UI (O-6).
             `browl.accounts.AccountStore` compares them.
+        access_contact: Whom to ask for API access, shown publicly on the API access page: an email address, lowercased,
+            or an `http` or `https` URL (O-14). None if it's unset or empty.
         auth_disabled: Turns authentication off, for development only (O-7).
     """
 
     # Match environment variables by their uppercase names only, so `base_url` can't also be set as `Base_Url`.
     model_config = SettingsConfigDict(
-        frozen=True, case_sensitive=True, alias_generator=AliasGenerator(validation_alias=str.upper)
+        frozen=True,
+        case_sensitive=True,
+        alias_generator=AliasGenerator(validation_alias=str.upper),
+        hide_input_in_errors=True,  # it may hold a secret, and startup prints the errors
     )
 
     base_url: HttpUrl
@@ -189,6 +194,7 @@ class Settings(BaseSettings):
     oidc_client_id: str | None = None
     oidc_client_secret: SecretStr | None = None
     seed_admins: list[str] = []
+    access_contact: HttpUrl | str | None = None
     auth_disabled: bool = False
 
     @field_validator("base_url", "fuseki_url")
@@ -278,6 +284,27 @@ class Settings(BaseSettings):
         confirm_unique([canonical_email(address) for address in addresses])
         return addresses
 
+    @field_validator("access_contact", mode="before")
+    @classmethod
+    def check_access_contact(cls, value: object) -> object:
+        """Read an `http` or `https` URL as an `HttpUrl`, and an email address as text; an empty value is unset (O-14).
+
+        A text that starts with a scheme is only ever a URL, as `parse_email` is loose: it takes `mailto:a@b.org`.
+        """
+        if not isinstance(value, str):
+            return value
+        text = value.strip()
+        if not text:
+            return None
+        # The errors don't repeat the value, as it may hold a password.
+        try:
+            contact = HttpUrl(text) if IRI_SCHEME.match(text) else parse_email(text)
+        except ValueError:  # pydantic's `ValidationError` is one
+            raise ValueError("must be an email address, or a URL that starts with http:// or https://") from None
+        if isinstance(contact, HttpUrl) and (contact.username or contact.password):
+            raise ValueError("must be a URL without a username or password, as everyone can see it")
+        return contact
+
     # After the validators above: pydantic runs a field's validators in the order they're defined, so this sees the
     # normalized values, and e.g. "EN" and "en" count as duplicates.
     @field_validator(
@@ -312,7 +339,7 @@ class Settings(BaseSettings):
 
 
 def load_settings() -> Settings:
-    """Read and validate the settings at startup, warning if authentication is off or there's no tool sandbox.
+    """Read and validate the settings at startup, warning of those a deployment shouldn't be left with.
 
     Raises:
         pydantic.ValidationError: A setting is missing or invalid.
@@ -320,6 +347,11 @@ def load_settings() -> Settings:
     settings = Settings()
     if settings.auth_disabled:
         logger.warning("AUTH_DISABLED is true: authentication is OFF. Never use this setting in production.")
+    elif settings.access_contact is None:
+        logger.warning(
+            "ACCESS_CONTACT is unset: the API access page doesn't tell visitors how to contact an admin for access. "
+            "Set it to an email address or a URL, which everyone can see."
+        )
     if settings.sandbox_socket is None:
         logger.warning(
             "SANDBOX_SOCKET is unset: ROBOT and the OFN lister run without a sandbox. Don't run like this in "
