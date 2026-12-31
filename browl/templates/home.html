@@ -73,7 +73,7 @@
     <dd>{{ time_element(meta.loaded_at) }}</dd>
     <dt>Entities</dt>
     {% for url, tree in trees %}
-    <dd><span class="item-name"><a href="{{ url }}">{{ tree.label }}</a>:</span> {{ "{:,}".format(home.entity_counts.get(tree.hierarchy, 0)) }}</dd>
+    <dd><a href="{{ url }}">{{ tree.label }}</a>: {{ "{:,}".format(home.entity_counts.get(tree.hierarchy, 0)) }}</dd>
     {% endfor %}
     {# The ontology's own, as served: inferred axioms too if a reasoner ran (`browl.precache.axiom_counts`). #}
     {% set axioms = home.axiom_counts %}
@@ -100,8 +100,8 @@
     {% if home.downloads %}
     <dt>Download</dt>
     {% for download in home.downloads %}
-    <dd><span class="item-name"><a href="{{ download.gzip_href if download.gzipped else download.href }}">{{ download.name }}
-      {{- ".gz" if download.gzipped }}</a>:</span> {{ download.syntax }}
+    <dd><a href="{{ download.gzip_href if download.gzipped else download.href }}">{{ download.name }}
+      {{- ".gz" if download.gzipped }}</a>: {{ download.syntax }}
       {%- if download.gzipped %}, gzipped{% endif %}
       {%- if download.version == "reasoned" %}, reasoned with {{ reasoners[meta.reasoner] }}
       {%- elif not download.served %}, as uploaded

@@ -2174,8 +2174,9 @@ a.pager-arrow:focus-visible,
   content: none;
 }
 
-/* The home page's Ontology panel has none either: its items start with a name and a colon, in semibold instead. They
-   keep the bullets' room, so its values line up with the Prefixes panel's, under it. */
+/* The home page's Ontology panel has none either: its items start with a name and a colon, the name a link or, with
+   its colon, in semibold (`.item-name`). They keep the bullets' room, so its values line up with the Prefixes panel's,
+   under it. */
 .ontology .frame dd::before {
   content: none;
 }

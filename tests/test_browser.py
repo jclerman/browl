@@ -13303,16 +13303,16 @@ def test_item_bullets(page: Page, server: LiveServer, monkeypatch: pytest.Monkey
     assert bullets(panel.locator("dd li")) == [True] * (values - shown)
 
 
-def test_ontology_panel_names(page: Page, server: LiveServer) -> None:
-    """Check that the home page's Ontology panel has no bullets: its items' names, with their colons, are semibold."""
+def test_ontology_panel_names(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that the home page's Ontology panel has no bullets: its items' names are links, or semibold."""
+    monkeypatch.setattr(browl.home, "read_axiom_counts", lambda connection: {"logical": 1_234, "declaration": 56})
     page.set_viewport_size(WIDE)
     page.goto(f"{server.url}/example.org/onto")
     panel = page.get_by_role("region", name="Ontology")
     assert not any(bullets(panel.locator("dd")))
-    name = panel.locator(".item-name").first
-    expect(name).to_have_text("Classes:")
-    for each in (name, name.locator("a")):
-        assert each.evaluate("(each) => getComputedStyle(each).fontWeight") == "600"
+    link, name = panel.get_by_role("link", name="Classes"), panel.get_by_text("Logical:", exact=True)
+    weights = [each.evaluate("(each) => getComputedStyle(each).fontWeight") for each in (link, name)]
+    assert weights == ["400", "600"]
 
 
 def test_wrapped_name_no_gap(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:
