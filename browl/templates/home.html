@@ -79,12 +79,12 @@
     {% set axioms = home.axiom_counts %}
     {% if axioms %}
     <dt>Axioms</dt>
-    <dd>Total: {{ "{:,}".format(axioms.values() | sum) }}</dd>
-    <dd>Logical: {{ "{:,}".format(axioms.get("logical", 0)) }}</dd>
-    <dd>Declarations: {{ "{:,}".format(axioms.get("declaration", 0)) }}</dd>
-    <dd>Annotation: {{ "{:,}".format(axioms.get("annotation", 0)) }}</dd>
+    <dd><span class="item-name">Total:</span> {{ "{:,}".format(axioms.values() | sum) }}</dd>
+    <dd><span class="item-name">Logical:</span> {{ "{:,}".format(axioms.get("logical", 0)) }}</dd>
+    <dd><span class="item-name">Declarations:</span> {{ "{:,}".format(axioms.get("declaration", 0)) }}</dd>
+    <dd><span class="item-name">Annotation:</span> {{ "{:,}".format(axioms.get("annotation", 0)) }}</dd>
     {% if axioms.get("datatype_definition", 0) %}
-    <dd>Datatype definitions: {{ "{:,}".format(axioms.get("datatype_definition")) }}</dd>
+    <dd><span class="item-name">Datatype definitions:</span> {{ "{:,}".format(axioms.get("datatype_definition")) }}</dd>
     {% endif %}
     {% endif %}
     {% if home.triples is not none %}

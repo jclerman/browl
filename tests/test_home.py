@@ -447,12 +447,12 @@ def test_axioms(annotations: list[str], app: FastAPI, defined: int) -> None:
     lines = [line.strip() for line in text[text.index("<dt>Axioms</dt>") :].splitlines()[:6]]
     assert lines[:5] == [
         "<dt>Axioms</dt>",
-        f"<dd>Total: {1_297 + defined:,}</dd>",
-        "<dd>Logical: 1,234</dd>",
-        "<dd>Declarations: 56</dd>",
-        "<dd>Annotation: 7</dd>",
+        f'<dd><span class="item-name">Total:</span> {1_297 + defined:,}</dd>',
+        '<dd><span class="item-name">Logical:</span> 1,234</dd>',
+        '<dd><span class="item-name">Declarations:</span> 56</dd>',
+        '<dd><span class="item-name">Annotation:</span> 7</dd>',
     ]
-    assert ("Datatype definitions: 2" in text) == bool(defined)
+    assert ("Datatype definitions:</span> 2" in text) == bool(defined)
 
 
 def test_no_axiom_counts(annotations: list[str], client: TestClient) -> None:
