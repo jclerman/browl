@@ -360,12 +360,11 @@ class, and `mentions`, which finds the entities that a text of yours mentions. M
 
 **API** in the navigation bar opens the **API access** page, at `/_browl/api-access`, which says what to do next to get
 one, and whom to ask if the site's operator has given a contact. It's open to anyone. The API's own refusals give its
-address too. To get a token:
+address too, and signing in with an account that hasn't been added opens it. To get a token:
 
 1. Ask an admin of the site to add your Google account's email address.
-2. Choose **Sign in** in the navigation bar, and sign in with that account. You return to the page you were on, or if
-   the account hasn't been added yet, go to the API access page. Then choose **API** in the navigation bar, and
-   **API tokens** on that page.
+2. Choose **Sign in** in the navigation bar, and sign in with that account. You return to the page you were on.
+   Then choose **API** in the navigation bar, and **API tokens** on that page.
 3. Give the token a label, such as the name of the program that will use it, and choose **Create**. Each of your tokens
    needs a label of its own.
 4. Copy the token at once, as it isn't shown again, and send it with each request:

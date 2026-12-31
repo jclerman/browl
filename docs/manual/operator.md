@@ -329,21 +329,26 @@ uploads the ontology again. The reasoner settings and `MATERIALIZE_PROPERTIES` t
 Most of the JSON API's routes need a token, which only people an admin has added can create. Anyone else is sent to the
 public page `/_browl/api-access`: the navigation bar links it, the API's refusals give its address, and an account with
 no access lands on it after signing in. It says to ask the site's administrator, and gives `ACCESS_CONTACT`, if you set
-it:
+it, either to an email address or to the URL of a form of your own:
 
 ```sh
 ACCESS_CONTACT=ontology-help@example.org
-```
-
-or, for a form of your own:
-
-```sh
 ACCESS_CONTACT=https://example.org/request-api-access
 ```
 
 browl doesn't take requests itself. An admin can answer one by hand, on the [Users](admin.md#managing-users) page. To
 handle them with a form or a script of your own, have it call the API's admin routes with an admin's read/write token.
-For each person you approve, it makes two requests: one adds them as a user, the other creates a token for them.
+
+To try it from a shell, first put the token in a variable. Run this, paste the token, which isn't shown, and press Enter;
+typed in a command, it would stay in the shell's history:
+
+```sh
+read -rs BROWL_TOKEN
+```
+
+For each person you approve, make two requests: one adds them as a user, the other creates a token for them. `-H @-` has
+curl read the header from its input, to keep the token off its command line, where other users of the computer could see
+it:
 
 ```sh
 curl -H @- --json '{"email": "user@example.org"}' https://your.site/_browl/api/v1/users \

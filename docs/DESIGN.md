@@ -3949,8 +3949,8 @@ The **users page** (P-23, P-72; `browl.users_page`, `admin/users`) delivers A-7 
 - **Refusals.** On an admin route, a valid token or session without enough access gets 403, and a missing or invalid one
   401 (or, for a page, the redirect to sign in). A token is invalid if it's unknown or revoked, or its owner has no role.
   On the API's other routes, a signed-in account with no role gets 403 too. Every 401, and every 403 for want of any
-  role, ends with the API access page's absolute URL: they're made in one place (`browl.api_tokens.refused` and
-  `forbidden`, which takes the role).
+  role, ends with the API access page's absolute URL, from `BASE_URL` (`browl.pages.absolute_url`), as the sign-in
+  callback's is: they're made in one place (`browl.api_tokens.refused` and `forbidden`, which takes the role).
 - **Logging.** Each creation and revocation is logged with who did it (an account, or the API token used), and the
   token's number, label, owner and issuer, never the token. The label is quoted with any quotes in it escaped, so it
   can't pass for another owner. `browl.logs` sets up logging for the app, whose own lines uvicorn wouldn't show from
@@ -3971,9 +3971,9 @@ access:
   `mailto:` link, or a URL. Admins' addresses are never shown.
 - **It's public,** served even while no ontology is ready, as the API's docs are, and sent with `Cache-Control: no-store`
   and kept out of the page cache, as it depends on the viewer.
-- **What leads there:** the navigation bar's "API" link, the same for everyone; the API docs' description; the API's
-  refusals, and the pages' refusal of an account with no role; and signing in with such an account. The docs and the
-  API's refusals give its absolute URL, from `BASE_URL` (`browl.pages.absolute_url`), as the sign-in callback's is.
+- **What leads there:** the navigation bar's "API" link, the same for everyone; the API docs' description, and the API's
+  refusals (above, Refusals), by its absolute URL; the pages' refusal of an account with no role; and signing in with
+  such an account.
 - Asking for access through browl itself isn't included.
 
 ### 2.12 Configuration
@@ -4280,7 +4280,7 @@ Settled in P-33:
   a user, admin or not (for Swagger UI's "Try it out" on the same site); a token is valid while it's unrevoked and its
   owner, unless it's a service token, has a role ([2.11](#211-authentication-and-admins)). Without either, 401 with a
   JSON body; with the session of an account with no role, or on an admin route with a read-only token or the session of
-  a user who isn't an admin, 403. The 401s, and the 403s of an account with no role, say where to get access (2.11).
+  a user who isn't an admin, 403. What they say: [2.11](#211-authentication-and-admins), Refusals.
 - **Managing users and their tokens** _(P-73)_, for scripts.
   - **Only users who aren't admins.** A leaked read/write token mustn't give anyone admin access, or lock admins out. So
     the routes call the store's methods that can't do so, rather than checking first: `AccountStore.add_user` takes no
