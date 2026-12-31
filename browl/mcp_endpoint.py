@@ -68,7 +68,10 @@ _NEEDS_TOKEN = f"Every tool but {', '.join(sorted(_OPEN_TOOLS))} needs an API to
 
 
 def _token_advice(app: FastAPI) -> str:
-    """Return how a model is to help a user whose client has no token, to follow what says that it needs one."""
+    """Return instructions telling an AI assistant how to help its user get an API token and set it up.
+
+    This is the end of a sentence: callers put it after their own explanation that a token is needed.
+    """
     return (
         f"tell the user how to get one, at {api_access_url(app)}, and to put it in their AI assistant's settings for"
         " this MCP server, as the header Authorization: Bearer <token>. Never ask for the token, and tell them not to"
@@ -77,7 +80,13 @@ def _token_advice(app: FastAPI) -> str:
 
 
 def access_advice(app: FastAPI) -> str:
-    """Return what a model is told where tools need a token and the client sent none, by them and by `ontology_info`."""
+    """Return the message for an AI assistant that connected without an API token, on a site whose tools need one.
+
+    With `AUTH_DISABLED`, no tool needs a token, so no assistant gets this message.
+
+    It says which tools need a token, and how the user can get one. Those tools return it as their error, and
+    `ontology_info`, which needs no token, includes it in its result.
+    """
     return f"{_NEEDS_TOKEN}, and this connection has none. To use them, {_token_advice(app)}"
 
 
