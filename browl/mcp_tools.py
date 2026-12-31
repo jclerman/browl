@@ -594,9 +594,9 @@ async def search(
 ) -> SearchHits:
     """Find entities by name, synonym, CURIE, ID or IRI, best match first.
 
-    Use it to turn a word into the IRI that the other tools take. It matches text, not meanings, so try a
-    synonym or a shorter query if it finds nothing. For the entities in a sentence or a longer text,
-    use find_mentions. Next, call get_entity with a result's iri.
+    Use it to turn a word into the IRI that the other tools take. It matches text, not meanings, and words only in the
+    order given, so if it finds nothing, try another order, a synonym, or the main word alone. For the entities in a
+    sentence or a longer text, use find_mentions. Next, call get_entity with a result's iri.
     """
     request = _request(context)
     match: Literal["exact", "all"] = "exact" if exact else "all"
@@ -604,7 +604,11 @@ async def search(
     found = await read_search(request, await request.app.state.jobs.current(), params)
     notes = _Notes(request)
     if not found.items:
-        notes.add("Nothing matches. Try a synonym, a shorter query, or exact=false and no types.")
+        notes.add(
+            "Nothing matches, but the ontology may still have it under another name. Words match only in the order"
+            " given, so try another order, such as “wall of heart” for “heart wall”. Or try the main word alone, a"
+            " synonym, or exact=false and no types."
+        )
     return SearchHits(
         page=page,
         next_page=_next(page, page_size, found.total),

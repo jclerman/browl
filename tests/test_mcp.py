@@ -649,7 +649,8 @@ def test_search(organs: TestClient) -> None:
     assert get(organs, "search", query="ex:Heart")["results"][0]["matched_by"] == "curie"
     nothing = get(organs, "search", query="kidney")
     assert (nothing["total"], nothing["next_page"]) == (0, None)
-    assert nothing["omissions_and_tips"] and "Try a synonym" in nothing["omissions_and_tips"][0]
+    [tip] = nothing["omissions_and_tips"]
+    assert "may still have it" in tip and "try another order" in tip
 
 
 @pytest.mark.parametrize(
