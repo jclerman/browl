@@ -270,7 +270,7 @@ at startup and refuses to start, naming the variable, if one is missing or inval
 | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | none | Your Google OAuth client ([`AUTHENTICATION.md`](../AUTHENTICATION.md)). Required unless `AUTH_DISABLED` |
 | `SEED_ADMINS` | none | Admins' Google account email addresses, e.g. `'["you@example.org"]'`. They can't be changed or removed in the UI. At the next start after you drop one, unless it's with `AUTH_DISABLED`, their API tokens are deleted, or made read-only if the Users page lists them as a user. Required unless `AUTH_DISABLED` |
 | `ACCESS_CONTACT` | none | Whom to ask for access to the JSON API: an email address, or an `http` or `https` URL, such as a form's, without a username or password ([Requests for API access](#requests-for-api-access)). **Everyone can see it**, on the API access page. Unset, the page says to ask the site's administrator, without saying who that is |
-| `AUTH_DISABLED` | `false` | `true` turns sign-in off and makes everyone an admin. For local development only; **never in production**. The JSON API then needs no token, so it allows no other origin (no CORS), and browl answers only to requests for `BASE_URL`'s host, `localhost`, `127.0.0.1` or `[::1]` |
+| `AUTH_DISABLED` | `false` | `true` turns sign-in off and makes everyone an admin. For local development only; **never in production**. The JSON API and the MCP endpoint then need no token, so it allows no other origin (no CORS), and browl answers only to requests for `BASE_URL`'s host, `localhost`, `127.0.0.1` or `[::1]` |
 | `RESERVED_PREFIX` | `_browl` | The first path segment of browl's own pages (search, trees, admin). Must start with `_`. Change it only if your ontology's IRIs use `_browl` |
 | `NAME_PROPERTIES` | `["rdfs:label"]` | The annotation properties that name entities, best first, as CURIEs or IRIs, e.g. `'["rdfs:label", "skos:prefLabel"]'`. Used for display names and search |
 | `ID_PROPERTIES` | `["oboInOwl:id"]` | The annotation properties, with their sub-properties, whose values are entities' IDs, as CURIEs or IRIs. They're for finding the entities that definitions and other prose mention, to link them, besides by IRI, by CURIE and by IDs at the end of IRIs such as `HP_0001250`, so set it if your ontology keeps its IDs elsewhere, e.g. `'["http://www.radlex.org/RID/RadLexID"]'` |
@@ -281,7 +281,7 @@ at startup and refuses to start, naming the variable, if one is missing or inval
 | `LINK_STOP_WORDS` | `true` | Whether those links include names made only of common English words such as "with" or "in", if the ontology has them as names. Set `false` if they're clutter |
 | `LINK_ENTITY_TYPES` | every type but `ontology` | The types of entity that prose links to, from `ontology`, `class`, `object_property`, `data_property`, `annotation_property` and `named_individual`. Properties' names are often plain verbs ("contains"); to leave them out: `'["class", "named_individual"]'`. This applies to links by IRI, CURIE and ID too |
 | `LINK_DEPRECATED` | `false` | `true` lets prose link to deprecated entities, where a mention names no current one |
-| `MENTIONS_MAX_CHARS` | `100000` | The longest text, in characters, that the JSON API's `mentions` route accepts ([Finding the entities a text mentions](admin.md#finding-the-entities-a-text-mentions)). 100,000 characters take about 0.3 s, and at worst about 2 s; ten times as many take about ten times as long. Long texts are looked up one at a time |
+| `MENTIONS_MAX_CHARS` | `100000` | The longest text, in characters, that the JSON API's `mentions` route and the MCP tool `find_mentions` accept ([Finding the entities a text mentions](admin.md#finding-the-entities-a-text-mentions)). 100,000 characters take about 0.3 s, and at worst about 2 s; ten times as many take about ten times as long. Long texts are looked up one at a time |
 | `LANGUAGE_RANKING` | `["en"]` | Preferred languages for names, best first, as language tags such as `en`, `en-GB` or `zh-Hant`, whose languages must be registered with IANA (for the forms supported, see [Language tags](admin.md#language-tags)). `none` stands for values with no language tag, last unless listed |
 | `EXTRA_PREFIXES` | `{}` | CURIE prefixes to show, overriding the ontology's own and browl's built-in ones, e.g. `'{"ex": "http://example.org/"}'` |
 | `REASONER_TIMEOUT_S` | `3600` | Time limit for a reasoner run, in seconds |
@@ -326,10 +326,11 @@ uploads the ontology again. The reasoner settings and `MATERIALIZE_PROPERTIES` t
 
 ## Requests for API access
 
-Most of the JSON API's routes need a token, which only people an admin has added can create. Anyone else is sent to the
-public page `/_browl/api-access`: the navigation bar links it, the API's refusals give its address, and an account with
-no access lands on it after signing in. It says to ask the site's administrator, and gives `ACCESS_CONTACT`, if you set
-it, either to an email address or to the URL of a form of your own:
+Most of the JSON API's routes, and of the MCP endpoint's tools for AI apps, need a token, which only people an admin has
+added can create. Anyone else is sent to the public page `/_browl/api-access`: the navigation bar links it, the API's
+refusals give its address, and an account with no access lands on it after signing in. It says to ask the site's
+administrator, and gives `ACCESS_CONTACT`, if you set it, either to an email address or to the URL of a form of your
+own:
 
 ```sh
 ACCESS_CONTACT=ontology-help@example.org
@@ -415,8 +416,13 @@ line for HSTS.
 With the proxy on the same host, set `BROWL_PORT=127.0.0.1:8000`, so browl's plain-HTTP port isn't reachable from
 other machines: Docker publishes ports on every interface by default, past host firewalls such as ufw and firewalld.
 
-browl has no rate limits of its own. If you need them, e.g. for the JSON API (`/_browl/api/`), whose tokens you may give
-to people outside your team, set them in the reverse proxy.
+If the proxy is on another machine, or in a container of its own, have it pass on the `Host` header (nginx:
+`proxy_set_header Host $host;`; Caddy does so itself). The MCP endpoint, `/_browl/mcp`, which AI apps use
+([Using an AI app](user.md#using-an-ai-app)), answers only to `BASE_URL`'s host, `localhost` and `127.0.0.1`. An app gets
+`421 Invalid Host header` for any other, and the app's log has a warning that names it.
+
+browl has no rate limits of its own. If you need them, e.g. for the JSON API (`/_browl/api/`) and the MCP endpoint
+(`/_browl/mcp`), whose tokens you may give to people outside your team, set them in the reverse proxy.
 
 ## Upgrading
 
