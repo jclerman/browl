@@ -848,12 +848,14 @@ def test_next_upload_prepared_during_load(page: Page, status_server: OwnServer) 
     """Check that, with JS, the next upload can be prepared while a load runs, and sent once it ends.
 
     Only the Upload button is blocked: a click on it, or Enter, says why, in the browser's bubble, and sends nothing.
-    Once the load ends, the page is updated in place, keeping what's chosen.
+    Once the load ends, the page is updated in place, keeping what's chosen. The new name wraps the navigation bar,
+    which moves the button to where the bubble was: left open, it would take the click in Firefox.
     """
+    title = "New ontology, with a name that wraps the navigation bar"
     jobs = status_server.app.state.jobs
     loaded = asyncio.Event()
     jobs.register(JobStage.LOADING, gate(loaded))
-    jobs.register(JobStage.PRE_CACHING, derived_stage([], f"{EX}/new", title="New ontology"))
+    jobs.register(JobStage.PRE_CACHING, derived_stage([], f"{EX}/new", title=title))
     status_server.call(jobs.start())
     watch_policy(page)
     page.goto(f"{status_server.url}{UPLOAD}")
@@ -862,6 +864,7 @@ def test_next_upload_prepared_during_load(page: Page, status_server: OwnServer) 
     button, elk = page.get_by_role("button", name="Upload"), page.get_by_role("radio", name="ELK")
     option = page.locator("[name=stop_serving]")
     expect(button).to_have_accessible_description(REASON)
+    top = box(button)["y"]
     button.click(force=True)  # Playwright waits for an aria-disabled button to be enabled
     assert bubble(page) == REASON  # not the missing file's
     elk.check()
@@ -873,15 +876,17 @@ def test_next_upload_prepared_during_load(page: Page, status_server: OwnServer) 
     status_server.call(release(loaded))
     expect(button).to_be_enabled()
     expect(page.locator(".notice")).to_have_count(0)
-    expect(page.get_by_role("navigation", name="Site").get_by_role("link", name="New ontology")).to_be_visible()
-    expect(page.locator(".site-main > .site-name:first-child")).to_have_text("New ontology")  # where a new page has it
-    expect(page).to_have_title(re.compile("New ontology"))
+    expect(page.get_by_role("navigation", name="Site").get_by_role("link", name=title)).to_be_visible()
+    expect(page.locator(".site-main > .site-name:first-child")).to_have_text(title)  # where a new page has it
+    expect(page).to_have_title(re.compile(title))
     expect(page.locator("#job-status .pill")).to_have_text("Ready")
     assert_polls_stopped(page)
     assert marked(page)
     assert navigations == []
     expect(elk).to_be_checked()
     expect(option).to_be_checked()
+    assert box(button)["y"] > top
+    expect(button).to_be_focused()
     with page.expect_navigation():
         button.click()
     state = status_server.call(jobs.current())

@@ -42,6 +42,12 @@
       button.setAttribute("aria-disabled", "true");
       button.setAttribute("aria-describedby", "upload-wait"); // for screen readers, without a click
     } else {
+      if (blocked() && document.activeElement === button) {
+        // Close the bubble with the old reason, if it's open. Firefox leaves it in place as the page moves, as when a
+        // new name wraps the navigation bar, and a click on it is lost.
+        button.blur();
+        button.focus({ preventScroll: true });
+      }
       button.removeAttribute("aria-disabled");
       button.removeAttribute("aria-describedby");
     }
