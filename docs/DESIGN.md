@@ -99,7 +99,7 @@ User's. Each one is marked **v1** or **Later**.
 | **U-41** · Each class page can list similar classes, ranked by similarity computed from the ontology's structure (graph embeddings of its axioms and hierarchies), at least as an option alongside any similarity from label text. | Later |
 | **U-42** · The main content of the pages is also available as JSON from a read-only API: an entity's header, annotations, logical axioms, direct parents and children, and Usage, plus search and the ontology's metadata. It returns the same data the pages show, from the same functions (see [2.13](#213-url-space-for-the-services-own-pages)). It also lists every entity, or those of one or more types, by name, to the end, optionally only those whose name has a word that starts with some text, or by deprecation, with the exact number in the list; the Advanced search page shows these lists too, without datatypes. _(P-60)_ It lists the properties search covers too. _(P-82)_ Where Usage gives only some of a subject's usages, it says so, and one subject's can be paged through to the end. _(P-79)_ | v1 |
 | **U-59** · An API user can call every read-only route of the API (U-42), but no admin route. They sign in with Google, and create and revoke their own API tokens, which are read-only. _(P-72)_ | v1 |
-| **U-60** · Anyone, or any program, refused by the API can find out how to get access: a public page gives the API's address and docs, how to send a token, and the viewer's own next step. Every page's navigation bar, the home page, the API's docs and its refusals lead there. _(P-75)_ | v1 |
+| **U-60** · Anyone, or any program, refused by the API can find out how to get access: a public page gives the API's address and docs, how to send a token, and the viewer's own next step. Every page's navigation bar, the API's docs and its refusals lead there. _(P-75)_ | v1 |
 | **U-56** · The hierarchy trees and the hierarchy column can hide deprecated entities (U-46), at a visitor's choice. _(P-39 left it Later)_ | Later |
 | **U-57** · Search can be filtered by deprecation (U-46): only current entities, or only deprecated ones, on the Advanced search page, in the search box's suggestions and in the API. With a filter by type or deprecation, the page also lists entities without a search term. _(P-39's review, P-84)_ | v1 |
 | **U-43** · Ontology diff: show how two versions of an ontology differ, with each change in its local graph context. A new area of work, with its own requirements and open questions in [ONTOLOGY-DIFF.md](ONTOLOGY-DIFF.md). | Later |
@@ -3965,10 +3965,9 @@ access:
   `mailto:` link, or a URL. Admins' addresses are never shown.
 - **It's public,** served even while no ontology is ready, as the API's docs are, and sent with `Cache-Control: no-store`
   and kept out of the page cache, as it depends on the viewer.
-- **What leads there:** the navigation bar's "API" link and a line in the home page's Ontology panel, the same for
-  everyone; the API docs' description; the API's refusals, and the pages' refusal of an account with no role; and
-  signing in with such an account. The docs and the API's refusals give its absolute URL, from `BASE_URL`
-  (`browl.pages.absolute_url`), as the sign-in callback's is.
+- **What leads there:** the navigation bar's "API" link, the same for everyone; the API docs' description; the API's
+  refusals, and the pages' refusal of an account with no role; and signing in with such an account. The docs and the
+  API's refusals give its absolute URL, from `BASE_URL` (`browl.pages.absolute_url`), as the sign-in callback's is.
 - Asking for access through browl itself isn't included.
 
 ### 2.12 Configuration
@@ -4573,7 +4572,7 @@ go into this document.
 | P-23 | Admin list management page and persistence | A-7 | P-22 | Done | [#19](https://github.com/jclerman/browl/issues/19) |
 | P-72 | API users: a role with read-only access to the JSON API, and one page where admins manage every user and their role; users' own tokens; service tokens; each token read-only or read/write, which only an admin's can be (2.11) | U-59, A-14, A-15 | P-22, P-23, P-33 | Done | [#346](https://github.com/jclerman/browl/issues/346) |
 | P-73 | Tokens that admins create for API users, on the admin pages and by script: admins see everyone's tokens and can revoke any user's, and admin-only API routes manage API users and their tokens (2.11, 2.13) | A-16 | P-72 | Done | [#349](https://github.com/jclerman/browl/issues/349) |
-| P-75 | A public page that says how to get API access, by who's viewing, with a contact the operator can set; linked from every page's navigation bar, the home page, the API's docs and its refusals; where an account with no role lands on signing in (2.9, 2.11, 2.12, 2.13) | U-60, O-14 | P-72, P-73 | Done | [#358](https://github.com/jclerman/browl/issues/358) |
+| P-75 | A public page that says how to get API access, by who's viewing, with a contact the operator can set; linked from every page's navigation bar, the API's docs and its refusals; where an account with no role lands on signing in (2.9, 2.11, 2.12, 2.13) | U-60, O-14 | P-72, P-73 | Done | [#358](https://github.com/jclerman/browl/issues/358) |
 
 ### Phase 6: Hardening
 

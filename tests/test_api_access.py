@@ -214,10 +214,8 @@ def run_job(client: TestClient) -> None:
     client.call(client.app.state.jobs.wait)
 
 
-def test_linked(client: TestClient) -> None:
-    """Check that the home page, and the API docs' description, link the page."""
-    run_job(client)
-    assert main(client, "/onto")[1]["API access"] == PAGE
+def test_linked_by_docs(client: TestClient) -> None:
+    """Check that the API docs' description links the page."""
     assert f"[API access]({URL})" in client.get(f"{API}/openapi.json").json()["info"]["description"]
 
 
