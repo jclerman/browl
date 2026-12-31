@@ -167,10 +167,10 @@ def test_metadata(annotations: list[str], client: TestClient) -> None:
     assert f'<a href="{ONTOLOGY}" rel="nofollow noreferrer"><code dir="ltr">{ONTOLOGY}</code></a>' in text
     assert "<dt>Reasoner</dt>\n    <dd>None</dd>" in text
     assert '<time datetime="2026-11-17T00:00:00+00:00" data-time="minutes">2026-11-17 00:00 UTC</time>' in text
-    assert '<a href="/_browl/tree/classes">Classes</a>: 3</dd>' in text
-    assert '<a href="/_browl/tree/object-properties">Object properties</a>: 1</dd>' in text
-    assert '<a href="/_browl/tree/data-properties">Data properties</a>: 0</dd>' in text
-    assert '<a href="/_browl/tree/annotation-properties">Annotation properties</a>: 1</dd>' in text
+    assert '<a href="/_browl/tree/classes">Classes</a>:</span> 3</dd>' in text
+    assert '<a href="/_browl/tree/object-properties">Object properties</a>:</span> 1</dd>' in text
+    assert '<a href="/_browl/tree/data-properties">Data properties</a>:</span> 0</dd>' in text
+    assert '<a href="/_browl/tree/annotation-properties">Annotation properties</a>:</span> 1</dd>' in text
     assert "<dt>Version" not in text
 
 
@@ -206,7 +206,7 @@ def test_annotations_fail(
         response = client.get("/onto")
     assert response.status_code == 200
     assert "The annotations can't be shown just now." in response.text
-    assert "Classes</a>: 3" in response.text
+    assert "Classes</a>:</span> 3" in response.text
     assert [record.getMessage() for record in caplog.records] == [f"Couldn't show the annotations of {ONTOLOGY}"]
 
 
@@ -343,7 +343,7 @@ def test_undeclared_not_counted(annotations: list[str], app: FastAPI) -> None:
         (f"{EX}loose", EntityType.ANNOTATION_PROPERTY),
     ]
     text = page(app, derived_stage(entities, ONTOLOGY, "The <Onto>", undeclared=[f"{EX}loose"]))
-    assert '<a href="/_browl/tree/annotation-properties">Annotation properties</a>: 2</dd>' in text
+    assert '<a href="/_browl/tree/annotation-properties">Annotation properties</a>:</span> 2</dd>' in text
 
 
 def test_fuseki_unreachable() -> None:
@@ -447,12 +447,12 @@ def test_axioms(annotations: list[str], app: FastAPI, defined: int) -> None:
     lines = [line.strip() for line in text[text.index("<dt>Axioms</dt>") :].splitlines()[:6]]
     assert lines[:5] == [
         "<dt>Axioms</dt>",
-        f"<dd>Total: {1_297 + defined:,}</dd>",
-        "<dd>Logical: 1,234</dd>",
-        "<dd>Declarations: 56</dd>",
-        "<dd>Annotation: 7</dd>",
+        f'<dd><span class="item-name">Total:</span> {1_297 + defined:,}</dd>',
+        '<dd><span class="item-name">Logical:</span> 1,234</dd>',
+        '<dd><span class="item-name">Declarations:</span> 56</dd>',
+        '<dd><span class="item-name">Annotation:</span> 7</dd>',
     ]
-    assert ("Datatype definitions: 2" in text) == bool(defined)
+    assert ("Datatype definitions:</span> 2" in text) == bool(defined)
 
 
 def test_no_axiom_counts(annotations: list[str], client: TestClient) -> None:

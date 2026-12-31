@@ -2476,7 +2476,8 @@ the entity list; the others are added by the entities hook (`browl.annotation_pr
   just when it takes more than one line; so with no bullet, a label has one value, on one line. That's CSS alone: the
   bullet's box is given a height from its item's. The same goes for a fold's values and the lists of individuals. The
   bullets are text, not backgrounds, which printing and forced colors drop, and aren't copied. The Usage tab's lines have
-  none, as each starts with its keyword, in a column of its own; they keep a hanging indent.
+  none, as each starts with its keyword, in a column of its own; they keep a hanging indent. Nor do
+  the home page's Ontology panel's, where a name and its colon, in semibold, start each item ("**Classes:** 47,948").
 
 **Panel data apart from its HTML** (for U-42): each panel and tab is built in two steps. First a function returns its
 content as typed data (Pydantic models), with no HTML in it: annotations grouped by property, axioms grouped by kind,
@@ -4581,7 +4582,7 @@ go into this document.
 | P-88 | An internal function that finds the entities mentioned in a text, by name, CURIE, ID or IRI: one tokenizer for names and text, a marisa-trie of the names, IDs, CURIEs and IRIs, and a table from each name to the annotation values it came from, both built at pre-caching; an entity's own ID before another's value; the longest of overlapping matches; guards against false ones, chosen by measuring; settings for the ID properties and for those whose names have a low confidence; a tag for names of only stop words; prose by a property's longer values too (2.6; 3, Entity mentions in prose) | U-53, U-54 | P-42, P-52 | Done | [#401](https://github.com/jclerman/browl/issues/401) |
 | P-89 | Links to the entities mentioned in prose values, on entity pages and the home page: a native popover offers a choice where a mention names several; settings turn off links by name or by names of only stop words, choose the types of entity to link, and turn on links to deprecated entities; low-confidence names aren't linked; what each term names is cached; limits on the prose and the terms looked up for a page, on what its links add to it, and on how many lookups run at once (3, Entity mentions in prose) | U-53 | P-88 | Done | [#402](https://github.com/jclerman/browl/issues/402) |
 | P-90 | An API route that finds the entity mentions in a text a client sends, of the types of entity it chooses, by low-confidence names too if asked, with each name's confidence and whether it's only stop words (3, Entity mentions in prose) | U-54 | P-88, P-33 | Done | [#403](https://github.com/jclerman/browl/issues/403) |
-| P-91 | A bullet before each item in a list, its wrapped lines under its text: a frame's values, a fold's and the lists of individuals; none for a label's only value on one line; not on the Usage tab (2.8) | U-32 | P-16, P-37, P-47, P-57 | Done | [#413](https://github.com/jclerman/browl/issues/413) |
+| P-91 | A bullet before each item in a list, its wrapped lines under its text: a frame's values, a fold's and the lists of individuals; none for a label's only value on one line; not on the Usage tab, nor in the home page's Ontology panel, whose items' names are semibold instead (2.8) | U-32 | P-16, P-37, P-47, P-57 | Done | [#413](https://github.com/jclerman/browl/issues/413) |
 | P-21 | Page cache keyed by generation | O-10, N-3 | P-16 | Done | [#40](https://github.com/jclerman/browl/issues/40) |
 | P-22 | Google sign-in, admin-route protection, dev no-auth mode (cancelling a job: P-36) | A-1, O-6, O-7 | P-6 | Done | [#17](https://github.com/jclerman/browl/issues/17) |
 | P-23 | Admin list management page and persistence | A-7 | P-22 | Done | [#19](https://github.com/jclerman/browl/issues/19) |

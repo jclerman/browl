@@ -13303,6 +13303,18 @@ def test_item_bullets(page: Page, server: LiveServer, monkeypatch: pytest.Monkey
     assert bullets(panel.locator("dd li")) == [True] * (values - shown)
 
 
+def test_ontology_panel_names(page: Page, server: LiveServer) -> None:
+    """Check that the home page's Ontology panel has no bullets: its items' names, with their colons, are semibold."""
+    page.set_viewport_size(WIDE)
+    page.goto(f"{server.url}/example.org/onto")
+    panel = page.get_by_role("region", name="Ontology")
+    assert not any(bullets(panel.locator("dd")))
+    name = panel.locator(".item-name").first
+    expect(name).to_have_text("Classes:")
+    for each in (name, name.locator("a")):
+        assert each.evaluate("(each) => getComputedStyle(each).fontWeight") == "600"
+
+
 def test_wrapped_name_no_gap(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that an annotation property's name that wraps leaves no gap under its first value: it spans its values."""
     long = IRI(f"{EX}/an-annotation-property-whose-name-is-long-enough-to-wrap-over-several-lines")

@@ -73,18 +73,18 @@
     <dd>{{ time_element(meta.loaded_at) }}</dd>
     <dt>Entities</dt>
     {% for url, tree in trees %}
-    <dd><a href="{{ url }}">{{ tree.label }}</a>: {{ "{:,}".format(home.entity_counts.get(tree.hierarchy, 0)) }}</dd>
+    <dd><span class="item-name"><a href="{{ url }}">{{ tree.label }}</a>:</span> {{ "{:,}".format(home.entity_counts.get(tree.hierarchy, 0)) }}</dd>
     {% endfor %}
     {# The ontology's own, as served: inferred axioms too if a reasoner ran (`browl.precache.axiom_counts`). #}
     {% set axioms = home.axiom_counts %}
     {% if axioms %}
     <dt>Axioms</dt>
-    <dd>Total: {{ "{:,}".format(axioms.values() | sum) }}</dd>
-    <dd>Logical: {{ "{:,}".format(axioms.get("logical", 0)) }}</dd>
-    <dd>Declarations: {{ "{:,}".format(axioms.get("declaration", 0)) }}</dd>
-    <dd>Annotation: {{ "{:,}".format(axioms.get("annotation", 0)) }}</dd>
+    <dd><span class="item-name">Total:</span> {{ "{:,}".format(axioms.values() | sum) }}</dd>
+    <dd><span class="item-name">Logical:</span> {{ "{:,}".format(axioms.get("logical", 0)) }}</dd>
+    <dd><span class="item-name">Declarations:</span> {{ "{:,}".format(axioms.get("declaration", 0)) }}</dd>
+    <dd><span class="item-name">Annotation:</span> {{ "{:,}".format(axioms.get("annotation", 0)) }}</dd>
     {% if axioms.get("datatype_definition", 0) %}
-    <dd>Datatype definitions: {{ "{:,}".format(axioms.get("datatype_definition")) }}</dd>
+    <dd><span class="item-name">Datatype definitions:</span> {{ "{:,}".format(axioms.get("datatype_definition")) }}</dd>
     {% endif %}
     {% endif %}
     {% if home.triples is not none %}
@@ -100,8 +100,8 @@
     {% if home.downloads %}
     <dt>Download</dt>
     {% for download in home.downloads %}
-    <dd><a href="{{ download.gzip_href if download.gzipped else download.href }}">{{ download.name }}
-      {{- ".gz" if download.gzipped }}</a>: {{ download.syntax }}
+    <dd><span class="item-name"><a href="{{ download.gzip_href if download.gzipped else download.href }}">{{ download.name }}
+      {{- ".gz" if download.gzipped }}</a>:</span> {{ download.syntax }}
       {%- if download.gzipped %}, gzipped{% endif %}
       {%- if download.version == "reasoned" %}, reasoned with {{ reasoners[meta.reasoner] }}
       {%- elif not download.served %}, as uploaded

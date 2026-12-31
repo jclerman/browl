@@ -2174,6 +2174,16 @@ a.pager-arrow:focus-visible,
   content: none;
 }
 
+/* The home page's Ontology panel has none either: its items start with a name and a colon, in semibold instead. They
+   keep the bullets' room, so its values line up with the Prefixes panel's, under it. */
+.ontology .frame dd::before {
+  content: none;
+}
+
+.item-name {
+  font-weight: 600;
+}
+
 .frame dt:not(:first-child),
 .frame dt:not(:first-child) + dd {
   margin-top: var(--frame-gap);

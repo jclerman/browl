@@ -288,7 +288,10 @@ def test_upload_served(caplog: pytest.LogCaptureFixture) -> None:
             }
         ]
         text = squeezed(client.get(PAGE).text)
-    assert f'<dt>Download</dt> <dd><a href="{DOWNLOAD}/served">uberon.owl</a>: RDF/XML, ' in text
+    assert (
+        f'<dt>Download</dt> <dd><span class="item-name"><a href="{DOWNLOAD}/served">uberon.owl</a>:</span> RDF/XML, '
+        in text
+    )
     assert f'<span title="{len(RDF_XML)} bytes">{len(RDF_XML)} Bytes</span> <details class="digest">' in text
     summary = '<summary>SHA-256<span class="visually-hidden"> of uberon.owl</span></summary>'
     assert f"{summary} <code>{sha(RDF_XML)}</code> </details></dd>" in text
@@ -330,8 +333,8 @@ def test_reasoned_served() -> None:
             ("uploaded", False, f"{DOWNLOAD}/uploaded", "uberon.owl"),
         ]
         text = client.get(PAGE).text
-    reasoned = text.index(f'<a href="{DOWNLOAD}/served">uberon-reasoned.ttl</a>: Turtle, reasoned with HermiT,')
-    uploaded = text.index(f'<a href="{DOWNLOAD}/uploaded">uberon.owl</a>: RDF/XML, as uploaded,')
+    reasoned = text.index(f'<a href="{DOWNLOAD}/served">uberon-reasoned.ttl</a>:</span> Turtle, reasoned with HermiT,')
+    uploaded = text.index(f'<a href="{DOWNLOAD}/uploaded">uberon.owl</a>:</span> RDF/XML, as uploaded,')
     assert reasoned < uploaded
 
 
@@ -353,7 +356,7 @@ def test_ofn_upload() -> None:
         ]
         text = client.get(PAGE).text
     label = "Turtle, as uploaded, converted from OWL Functional Syntax,"
-    assert f'<a href="{DOWNLOAD}/uploaded-turtle">uberon.ttl</a>: {label}' in text
+    assert f'<a href="{DOWNLOAD}/uploaded-turtle">uberon.ttl</a>:</span> {label}' in text
 
 
 def test_ofn_upload_reasoned() -> None:
@@ -403,7 +406,7 @@ def test_gzipped_upload() -> None:
             for each in downloads(client)
         ] == [("uberon.ttl", True, len(stored), sha(TURTLE), sha(stored))]
         text = client.get(PAGE).text
-    assert f'<a href="{DOWNLOAD}/served.gz">uberon.ttl.gz</a>: Turtle, gzipped,' in text
+    assert f'<a href="{DOWNLOAD}/served.gz">uberon.ttl.gz</a>:</span> Turtle, gzipped,' in text
     assert f"uberon.ttl.gz</span></summary> <code>{sha(stored)}</code>" in squeezed(text)  # the file it links to
 
 
@@ -1481,7 +1484,7 @@ def test_gzipped_upload_not_served_on_home_page() -> None:
     """Check the home page's link to a gzipped upload that isn't the ontology as served: its `.gz` form, and hash."""
     with serving({"ontology.ttl.gz": GZIPPED_TURTLE, "reasoned.ttl": REASONED}, Reasoner.ELK) as client:
         text = squeezed(client.get(PAGE).text)
-    assert f'<a href="{DOWNLOAD}/uploaded.gz">uberon.ttl.gz</a>: Turtle, gzipped, as uploaded, ' in text
+    assert f'<a href="{DOWNLOAD}/uploaded.gz">uberon.ttl.gz</a>:</span> Turtle, gzipped, as uploaded, ' in text
     summary = '<summary>SHA-256<span class="visually-hidden"> of uberon.ttl.gz</span></summary>'
     assert f"{summary} <code>{sha(GZIPPED_TURTLE)}</code> </details></dd>" in text
 
