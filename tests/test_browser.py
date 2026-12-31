@@ -3489,8 +3489,8 @@ def test_annotations_grid_narrow(page: Page, annotated: LiveServer) -> None:
 def test_annotations_layout(page: Page, annotated: LiveServer) -> None:
     """Check the annotations panel's finer layout, wide.
 
-    In the one-page view, it comes before the axioms panel; its labels are muted; a value's wrapped lines are indented;
-    groups are a little further apart than a group's values.
+    In the one-page view, it comes before the axioms panel; its labels are muted; a value's wrapped lines start under
+    its first one's text; groups are a little further apart than a group's values.
     """
     page.set_viewport_size(WIDE)
     page.goto(f"{annotated.url}/example.org/thing")
@@ -3508,11 +3508,12 @@ def test_annotations_layout(page: Page, annotated: LiveServer) -> None:
         }"""
     )
     assert len(lines) > 2
-    assert min(lines[1:]) > lines[0] + 4  # wrapped lines indented
+    assert lines == pytest.approx([lines[0]] * len(lines), abs=1)
     values = [box(page.locator(".annotations dd").nth(index)) for index in range(3)]
     within = values[1]["y"] - (values[0]["y"] + values[0]["height"])
     between = values[2]["y"] - (values[1]["y"] + values[1]["height"])
-    assert between > within + 4
+    assert within == pytest.approx(HAIRLINE, abs=0.1)
+    assert between > within + 3
 
 
 BOX_TEXT = "a box of several words"
@@ -3673,8 +3674,8 @@ def assert_axioms_indented(page: Page) -> None:
     """Check that the `framed` logical axioms are stacked, each level a step under the one above.
 
     A punned IRI's type headings at the panel's edge; their sections' labels a step in, the property assertions'
-    heading too; a section's values, and the property's name, two steps in; the property's values three. A wrapped line
-    keeps its hanging indent.
+    heading too; a section's values, and the property's name, two steps in; the property's values three. A wrapped
+    line starts under the first one's text, past the bullet.
     """
     panel = page.locator("section.axioms")
     step = frame_step(page)
@@ -3689,8 +3690,9 @@ def assert_axioms_indented(page: Page) -> None:
         "(each) => { const range = document.createRange(); range.selectNodeContents(each);"
         " return [...range.getClientRects()].map((rect) => rect.x); }"
     )
-    assert min(lines) == pytest.approx(value["x"], abs=1)  # the first line starts at the value's edge
-    assert max(lines) > value["x"] + 4  # and the rest hang
+    assert len(lines) > 1
+    assert min(lines) == pytest.approx(max(lines), abs=1)
+    assert min(lines) > value["x"] + 4  # past the bullet
     types = panel.locator("dt:not(.frame-heading):not(.frame-property)").nth(1)
     expect(types).to_have_text("Types")
     assert box(types)["x"] - left == pytest.approx(step, abs=1)
@@ -13195,7 +13197,10 @@ def test_fold_by_keyboard(page: Page, server: LiveServer, monkeypatch: pytest.Mo
 
 
 def test_fold_summary_box(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that a fold's summary starts where its frame's values do, its box (the focus ring's) round its triangle."""
+    """Check that a fold's summary lines up with its frame's values, its box (the focus ring's) round its triangle.
+
+    Its box starts where theirs do, with the triangle in line with their bullets, and its text where theirs does.
+    """
     fold_home_lists(monkeypatch)
     page.set_viewport_size(WIDE)
     page.goto(f"{server.url}/example.org/onto")
@@ -13206,7 +13211,8 @@ def test_fold_summary_box(page: Page, server: LiveServer, monkeypatch: pytest.Mo
     shown, _ = panel.locator("dd").first.evaluate(text)
     start, end = summary.evaluate(text)
     outline = box(summary)
-    assert outline["x"] == pytest.approx(shown, abs=1)
+    assert outline["x"] == pytest.approx(box(panel.locator("dd").first)["x"], abs=1)
+    assert start == pytest.approx(shown, abs=3)  # the triangle's width depends on the browser
     assert outline["x"] + rem(page) / 2 < start  # the triangle, between the box's edge and the text
     assert end <= outline["x"] + outline["width"]
 
@@ -13255,6 +13261,48 @@ def test_home_panels_narrow(page: Page, server: LiveServer, monkeypatch: pytest.
         assert above["y"] + above["height"] <= below["y"]
 
 
+HAIRLINE = 2
+"""The gap between a frame's values, in pixels (`--hairline`)."""
+
+
+def bullets(items: Locator) -> list[bool]:
+    """Return whether each item shows its bullet: its box has a height, which an only item of one line's doesn't."""
+    shown: list[bool] = items.evaluate_all(
+        """(all) => all.map((each) => { const style = getComputedStyle(each, "::before");
+        return style.content.includes("•") && parseFloat(style.height) > 0; })"""
+    )
+    return shown
+
+
+def test_item_bullets(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that values have bullets if their property's take more than one line, one value wrapped or several (P-91).
+
+    A name that wraps beside a value of one line gives it none, nor does a fold's summary have one, only its items.
+    """
+    names = ("a-one", "b-wrapped", "c-several", "d-folded", f"e-{'long' * 20}")
+    one, wrapped, several, folded, long = (IRI(f"{EX}/{name}") for name in names)
+    values = browl.pages.VALUE_FOLD.most + 1
+    annotate(
+        monkeypatch,
+        [
+            *literals(one, ["short"]),
+            *literals(wrapped, ["many words " * 40]),
+            *literals(several, ["first", "second"]),
+            *literals(folded, (f"value {i}" for i in range(values))),
+            *literals(long, ["short"]),
+        ],
+    )
+    monkeypatch.setattr(browl.home, "annotation_properties_kept", lambda connection, read: read)  # no rows
+    page.set_viewport_size(WIDE)
+    page.goto(f"{server.url}/example.org/onto")
+    panel = page.get_by_role("region", name="Annotations")
+    panel.locator("summary").click()
+    shown = browl.pages.VALUE_FOLD.shown
+    assert box(panel.locator("dt").last)["height"] > 2 * box(panel.locator("dd").last)["height"]  # the name wraps
+    assert bullets(panel.locator("dd")) == [False, True, True, True, *[True] * shown, False, False]
+    assert bullets(panel.locator("dd li")) == [True] * (values - shown)
+
+
 def test_wrapped_name_no_gap(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that an annotation property's name that wraps leaves no gap under its first value: it spans its values."""
     long = IRI(f"{EX}/an-annotation-property-whose-name-is-long-enough-to-wrap-over-several-lines")
@@ -13269,8 +13317,8 @@ def test_wrapped_name_no_gap(page: Page, server: LiveServer, monkeypatch: pytest
     assert name["height"] > 2 * first["height"]  # it wraps
     assert first["y"] == name["y"]
     # Approximately: Firefox's sums of fractional pixels can be off in the last few digits.
-    assert second["y"] == pytest.approx(first["y"] + first["height"])
-    assert third["y"] == pytest.approx(second["y"] + second["height"])
+    assert second["y"] == pytest.approx(first["y"] + first["height"] + HAIRLINE)
+    assert third["y"] == pytest.approx(second["y"] + second["height"] + HAIRLINE)
 
 
 def test_tall_name_folded(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -13289,7 +13337,7 @@ def test_tall_name_folded(page: Page, server: LiveServer, monkeypatch: pytest.Mo
     assert [row["height"] for row in rows] == pytest.approx([line] * len(rows), abs=1)  # not spread apart
     assert rows[0]["y"] == pytest.approx(name["y"], abs=1)
     for above, below in itertools.pairwise(rows):
-        assert below["y"] == pytest.approx(above["y"] + above["height"], abs=1)
+        assert below["y"] == pytest.approx(above["y"] + above["height"] + HAIRLINE, abs=1)
     gap = panel.locator("dt").nth(1).evaluate("(each) => parseFloat(getComputedStyle(each).marginTop)")
     assert next_name["y"] == pytest.approx(name["y"] + name["height"] + gap, abs=1)
 

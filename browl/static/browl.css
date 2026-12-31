@@ -73,6 +73,7 @@
   --frame-step: var(--sp-3); /* a level's indent in a stacked frame (DESIGN.md §2.8) */
   --frame-gap: 0.375rem; /* between a frame's groups: 6px, so the groups read as such but stay dense */
   --tree-indent: 1.25rem; /* a tree toggle's width, and a level's indent by default (`--tree-step`) */
+  --item-indent: 0.9rem; /* a list item's text, past its bullet */
   --measure: 75ch;
   --title-size: 1.375rem;
   --title-leading: 1.25;
@@ -2128,11 +2129,49 @@ a.pager-arrow:focus-visible,
 
 .frame dd {
   grid-column: 2;
+  align-self: start; /* its own height, not that of a wrapped label beside it, as its bullet depends on it (below) */
   max-width: var(--measure);
   margin: 0;
-  padding-left: var(--sp-5);
-  text-indent: calc(-1 * var(--sp-5));
   overflow-wrap: anywhere;
+}
+
+.frame dd + dd {
+  margin-top: var(--hairline);
+}
+
+/* Items (P-91): a frame's values, a fold's in it, and individuals. Each has a muted bullet, with its wrapped lines
+   under its text, so a new item can't be taken for a wrapped line. It's text, as forced colors and printing drop a
+   background. The Usage tab's lines have none, as each starts with its keyword, in a column of its own. */
+.frame dd,
+.frame dd > .list-fold li,
+.member-list li {
+  position: relative;
+  padding-left: var(--item-indent);
+}
+
+.frame dd::before,
+.frame dd > .list-fold li::before,
+.member-list li::before {
+  content: "•";
+  content: "•" / ""; /* not read out, where browsers support that */
+  position: absolute;
+  top: 0;
+  left: 0.15rem;
+  overflow: hidden;
+  color: var(--muted);
+}
+
+/* An only item has its bullet only if it takes more than one line. CSS can't ask that, but its height tells: the
+   bullet's box is 0 high, and clips it, at up to 1.6 lines (an annotation's box makes one line a little taller), and a
+   line high past that. */
+.frame dt + dd:not(:has(+ dd))::before,
+.member-list li:only-child::before {
+  height: clamp(0px, (100% - 1.6lh) * 100, 1lh);
+}
+
+/* A fold isn't an item: its summary has a triangle there. */
+.frame dd:has(> .list-fold)::before {
+  content: none;
 }
 
 .frame dt:not(:first-child),
@@ -2199,7 +2238,7 @@ a.pager-arrow:focus-visible,
   color: var(--accent);
   font: inherit;
   text-align: start;
-  text-indent: 0; /* not the value's hanging indent, as a button is a box of its own */
+  text-indent: 0; /* not an axiom line's hanging indent, as a button is a box of its own */
   text-decoration: underline dotted 1px;
   text-underline-offset: 0.2em;
   white-space: inherit;
@@ -2278,6 +2317,13 @@ a.pager-arrow:focus-visible,
   margin-left: min(calc(var(--depth, 0) * var(--sp-3)), 50%);
 }
 
+/* A wrapped line of a broken axiom hangs, so it isn't taken for the axiom's next line. The Usage tab's lines already
+   hang (`.usage-axiom`). */
+.frame:not(.usage-frame) .axiom-line {
+  padding-left: var(--sp-5);
+  text-indent: calc(-1 * var(--sp-5));
+}
+
 /* A download's SHA-256 (U-37): a muted "SHA-256" under it, revealing the hash, which wraps anywhere, and which a
    click selects whole, to copy. */
 .digest > summary {
@@ -2293,12 +2339,6 @@ a.pager-arrow:focus-visible,
 .digest > code {
   overflow-wrap: anywhere;
   user-select: all;
-}
-
-/* Out of a frame value's hanging indent (`.frame dd`), as a list's fold is, so a wrapped hash lines up. */
-.frame dd > .digest {
-  margin-left: calc(-1 * var(--sp-5));
-  text-indent: 0;
 }
 
 /* A long list's fold (U-58): a muted line under the items shown, naming what it reveals, then the rest. */
@@ -2317,11 +2357,10 @@ a.pager-arrow:focus-visible,
   color: var(--accent);
 }
 
-/* In a frame's last value, out of the value's hanging indent (`.frame dd`), so the summary's box, and its focus ring,
-   hold its triangle; no gap above it, as between values; and the rest one per line, each with that hanging indent. */
+/* In a frame's last value, out of the value's indent (`.frame dd`), so the summary's box, and its focus ring, hold its
+   triangle, in line with the bullets; no gap above it but that between values; and the rest one per line, as items. */
 .frame dd > .list-fold {
-  margin-left: calc(-1 * var(--sp-5));
-  text-indent: 0;
+  margin-left: calc(-1 * var(--item-indent));
 }
 
 .frame dd > .list-fold > summary {
@@ -2335,8 +2374,7 @@ a.pager-arrow:focus-visible,
 }
 
 .frame dd > .list-fold li {
-  padding-left: var(--sp-5);
-  text-indent: calc(-1 * var(--sp-5));
+  margin-top: var(--hairline);
 }
 
 .frame mark {
@@ -2411,6 +2449,12 @@ a.pager-arrow:focus-visible,
   position: relative; /* holds its visually hidden subject, which would otherwise make the page scroll */
   grid-column: 2 / -1;
   max-width: none; /* axioms, not prose */
+  padding-left: var(--sp-5);
+  text-indent: calc(-1 * var(--sp-5));
+}
+
+.frame.usage-frame dd::before {
+  content: none;
 }
 
 @supports (grid-template-columns: subgrid) {
@@ -2494,7 +2538,7 @@ a.pager-arrow:focus-visible,
 }
 
 /* The Individuals tab and the list of every named individual (U-18): the paging at the top, as the Usage tab's; then
-   one line per individual, wrapped lines indented, its other types after it, muted and smaller, so the names lead.
+   one item per individual (`.frame dd`'s rules), its other types after it, muted and smaller, so the names lead.
    --muted keeps AA contrast on the card in both themes (5.8:1 light, 5.2:1 dark). */
 
 .member-list {
@@ -2504,8 +2548,6 @@ a.pager-arrow:focus-visible,
 
 .member-list li {
   margin: var(--hairline) 0;
-  padding-left: var(--sp-5);
-  text-indent: calc(-1 * var(--sp-5));
 }
 
 .member-types {

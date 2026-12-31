@@ -65,7 +65,7 @@ User's. Each one is marked **v1** or **Later**.
 | **U-29** · The layout makes good use of space and is as readable as possible without looking harsh. | v1 |
 | **U-30** · An entity's Overview tab shows annotations in one panel and logical axioms in another. For a given window size, each panel has the same position and size on every entity page, whatever the entity's content, and scrolls within itself, independently of the other. | v1 |
 | **U-31** · Property pages show the property's domains and ranges, if any, in the logical-axioms panel. | v1 |
-| **U-32** · The panels are compact: each annotation value or axiom takes one line, wrapping only when it doesn't fit; an axiom with more than one set of parentheses is instead broken across lines by its structure (P-37). A property with several values (e.g. 10 synonyms) is named once, with one line per value. | v1 |
+| **U-32** · The panels are compact: each annotation value or axiom takes one line, wrapping only when it doesn't fit; an axiom with more than one set of parentheses is instead broken across lines by its structure (P-37). A property with several values (e.g. 10 synonyms) is named once, with one line per value, each with a bullet (P-91). | v1 |
 | **U-44** · A one-page view of an entity page, labeled "Scroll as one page": all of its content in one page scroll, with no panel scrolling on its own. Used for printing and on small screens (phones, short windows), and on demand with a toggle. | v1 |
 | **U-45** · An entity page shows where the entity sits in its hierarchy, in a column beside its tabs, which folds away and can be widened: its ancestors as one merged tree, each drawn once, with its direct children below it, and its siblings on request. A punned IRI gets a tree for each hierarchy it's in. | v1 |
 | **U-46** · Deprecated entities (`owl:deprecated true`) are struck through wherever pages name them: in the hierarchy trees and the hierarchy column, in links (U-4) and in search results, with a text equivalent for screen readers. An entity page's header marks a deprecated entity with a badge, and search ranks deprecated entities after the others that match as well (2.6). _(P-39 settled the wider use)_ | v1 |
@@ -2469,8 +2469,14 @@ the entity list; the others are added by the entities hook (`browl.annotation_pr
   narrowed by the hierarchy column or the panel beside it stacks even in a wide window. Stacked, each level is
   indented `--frame-step` (0.75rem) under the one above: a value under its label, an individual's property under its
   section label and its values under the property, a punned IRI's sections under their type's heading, a usage under
-  its subject. A wrapped line keeps its hanging indent. _(P-47)_
+  its subject. _(P-47)_
   An axiom with more than one set of parentheses takes several lines, by its structure (P-37; Axiom layout, below).
+- **Items** (P-91): a value's wrapped lines start under its first one's text, and a small muted bullet marks where each
+  value starts, so a new value can't be taken for a wrapped line. Values are 2px apart. A label's only value has a bullet
+  just when it takes more than one line; so with no bullet, a label has one value, on one line. That's CSS alone: the
+  bullet's box is given a height from its item's. The same goes for a fold's values and the lists of individuals. The
+  bullets are text, not backgrounds, which printing and forced colors drop, and aren't copied. The Usage tab's lines have
+  none, as each starts with its keyword, in a column of its own; they keep a hanging indent.
 
 **Panel data apart from its HTML** (for U-42): each panel and tab is built in two steps. First a function returns its
 content as typed data (Pydantic models), with no HTML in it: annotations grouped by property, axioms grouped by kind,
@@ -2614,7 +2620,8 @@ Usage tab, the rest of the axiom in its column, or the whole axiom where a line 
   other closing parentheses. A group that's first in a run of operands has its `(` on a line of its own.
 - **Indentation:** a step (`--sp-3`, 0.75rem) per depth, small to keep the panels dense, and at most half the
   axiom's width, so deep nesting can't push a line out of its column. Steps only: no alignment to a character, as
-  names are in a proportional font. A line too long for its column wraps, keeping the frame's hanging indent.
+  names are in a proportional font. A line too long for its column wraps, with a hanging indent, so its rest
+  isn't taken for the axiom's next line.
 - **Markup:** a broken axiom is a `<span class="axiom-lines">`, a block, with each line a block of its own,
   `<span class="axiom-line" style="--depth: n">`. An axiom's annotations, and the "(implied)" marker, follow its
   last line, on it. Copied text has line breaks where the lines break; Manchester syntax treats them as spaces.
@@ -4574,6 +4581,7 @@ go into this document.
 | P-88 | An internal function that finds the entities mentioned in a text, by name, CURIE, ID or IRI: one tokenizer for names and text, a marisa-trie of the names, IDs, CURIEs and IRIs, and a table from each name to the annotation values it came from, both built at pre-caching; an entity's own ID before another's value; the longest of overlapping matches; guards against false ones, chosen by measuring; settings for the ID properties and for those whose names have a low confidence; a tag for names of only stop words; prose by a property's longer values too (2.6; 3, Entity mentions in prose) | U-53, U-54 | P-42, P-52 | Done | [#401](https://github.com/jclerman/browl/issues/401) |
 | P-89 | Links to the entities mentioned in prose values, on entity pages and the home page: a native popover offers a choice where a mention names several; settings turn off links by name or by names of only stop words, choose the types of entity to link, and turn on links to deprecated entities; low-confidence names aren't linked; what each term names is cached; limits on the prose and the terms looked up for a page, on what its links add to it, and on how many lookups run at once (3, Entity mentions in prose) | U-53 | P-88 | Done | [#402](https://github.com/jclerman/browl/issues/402) |
 | P-90 | An API route that finds the entity mentions in a text a client sends, of the types of entity it chooses, by low-confidence names too if asked, with each name's confidence and whether it's only stop words (3, Entity mentions in prose) | U-54 | P-88, P-33 | Done | [#403](https://github.com/jclerman/browl/issues/403) |
+| P-91 | A bullet before each item in a list, its wrapped lines under its text: a frame's values, a fold's and the lists of individuals; none for a label's only value on one line; not on the Usage tab (2.8) | U-32 | P-16, P-37, P-47, P-57 | Done | [#413](https://github.com/jclerman/browl/issues/413) |
 | P-21 | Page cache keyed by generation | O-10, N-3 | P-16 | Done | [#40](https://github.com/jclerman/browl/issues/40) |
 | P-22 | Google sign-in, admin-route protection, dev no-auth mode (cancelling a job: P-36) | A-1, O-6, O-7 | P-6 | Done | [#17](https://github.com/jclerman/browl/issues/17) |
 | P-23 | Admin list management page and persistence | A-7 | P-22 | Done | [#19](https://github.com/jclerman/browl/issues/19) |
