@@ -2895,9 +2895,12 @@ Every page has the same frame (U-27, U-28, U-29):
   `prefers-color-scheme` for the README, ignored the theme switch there. Chosen over the SVG inlined in every page. A
   test keeps the variants in step with it. The logo (`static/browl-logo.svg`) is every page's favicon.
 - On narrow screens (under 48rem), the tree links and browl's own collapse into a menu: a `<details>` element, so it
-  opens without JS. From there to 72rem, where they don't fit beside the rest, they have a row of their own under it.
-  On wider screens they share the first row if there's room; if not, as with a long name or an admin's extra link, they
-  move to a second row, rather than shrink the search box under 10rem or push the bar's end down.
+  opens without JS. On wider ones they share the first row if there's room; if not, as with a long name or an admin's
+  extra link, they move to a second row, rather than shrink the search box under 10rem or push the bar's end down. Under
+  72rem they'd seldom fit, so they always have the second row, in a grid whose links run under the bar's end, and the
+  name is cut to leave the rest its room. The two rows are as tall at any width. One layout from 48rem up would be
+  simpler, but the bar's end would leave an admin's links too little width in windows under about 52rem, and they'd take
+  a third row.
 - **Look**: a quiet bar on its own tint (`--bar-bg`), chosen over the page's background, white and cooler neutrals.
   The tree links, API and Admin are in the text's color (`--fg`), not underlined, and turn the accent color, underlined,
   on hover and focus, in the bar and in the narrow screens' menu panel alike. "Advanced search" sits beside the box as

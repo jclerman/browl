@@ -2421,33 +2421,48 @@ def test_signed_in_bar(page: Page, own_server: OwnServer, size: ViewportSize) ->
     expect(nav.locator(".own-link")).to_have_text(["API"])
 
 
-@pytest.mark.parametrize("width", [768, 1024, 1151])
-def test_bar_two_rows(page: Page, server: LiveServer, width: int) -> None:
-    """Check that, where the bar's links don't fit beside the rest, they share a row under it, "Admin" included."""
+def set_site_name(page: Page, name: str) -> None:
+    """Show another ontology name in the navigation bar."""
+    page.locator(".site-name bdi").evaluate("(element, name) => { element.textContent = name; }", name)
+
+
+@pytest.mark.parametrize("name", [TITLE, "The Companion Animals and Their Owners Ontology"], ids=["short", "long"])
+def test_bar_two_rows(page: Page, server: LiveServer, name: str) -> None:
+    """Check that, where an admin's links don't fit beside the rest, they alone move to a second row, at any width.
+
+    The bar is as tall at each, with its parts at the same height, and the search box keeps room for its placeholder.
+    """
     sign_in(page, server)
-    page.set_viewport_size({"width": width, "height": 800})
     page.goto(f"{server.url}/example.org/thing")
-    search, end = box(page.locator(".site-search")), box(page.locator(".site-end"))
-    assert end["y"] < search["y"] + search["height"]  # beside the box
-    links = [box(each) for each in page.locator(".site-menu li").all()]
-    assert len({link["y"] for link in links}) == 1
-    assert links[0]["y"] >= end["y"] + end["height"]
-    assert_fits(page)
+    set_site_name(page, name)
+    heights = {}
+    for width in (768, 1024, 1151, 1152):
+        page.set_viewport_size({"width": width, "height": 800})
+        bar, title, search, end = (
+            box(page.locator(each)) for each in (".site-bar", ".site-name", ".search-box", ".site-end")
+        )
+        links = [box(each) for each in page.locator(".site-menu li").all()]
+        assert search["width"] >= 160, width
+        assert abs(title["y"] + title["height"] / 2 - search["y"] - search["height"] / 2) < 1, width
+        assert end["y"] < search["y"] + search["height"], width  # beside the box
+        assert len({link["y"] for link in links}) == 1, width
+        assert links[0]["y"] >= search["y"] + search["height"], width
+        assert links[0]["y"] + 4 >= end["y"] + end["height"], width  # 4: the link's padding, all that may run under it
+        assert_fits(page)
+        heights[width] = [round(each, 1) for each in (bar["height"], title["y"], search["y"], end["y"], links[0]["y"])]
+    assert all(each == heights[768] for each in heights.values()), heights
 
 
-@pytest.mark.parametrize(("name", "rows"), [("Pets", 1), ("The Companion Animals and Their Owners Ontology", 2)])
-def test_bar_wraps_links(page: Page, server: LiveServer, name: str, rows: int) -> None:
-    """Check that, on a wide screen, a long name moves the links to a second row, not the bar's end or the box."""
+def test_bar_one_row(page: Page, server: LiveServer) -> None:
+    """Check that, on a wide screen, an admin's links share the row with the rest if the ontology's name is short."""
     sign_in(page, server)
     page.set_viewport_size(WIDE)
     page.goto(f"{server.url}/example.org/thing")
-    page.locator(".site-name bdi").evaluate("(element, name) => { element.textContent = name; }", name)
-    search, end = box(page.locator(".search-box")), box(page.locator(".site-end"))
+    set_site_name(page, "Pets")
+    search = box(page.locator(".search-box"))
+    assert search["width"] >= 160
     links = [box(each) for each in page.locator(".site-menu li").all()]
-    assert search["width"] >= 160  # room for its placeholder
-    assert end["y"] < search["y"] + search["height"]  # beside the box
-    assert len({link["y"] for link in links}) == 1
-    assert (links[0]["y"] >= search["y"] + search["height"]) == (rows == 2)
+    assert all(link["y"] < search["y"] + search["height"] for link in links)
     assert_fits(page)
 
 

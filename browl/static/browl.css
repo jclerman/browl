@@ -412,7 +412,7 @@ code {
   padding: var(--sp-2) var(--sp-4);
 }
 
-/* The name, the search box and the links: the bar's own items, but on the widest screens (below). */
+/* The name, the search box and the links: the bar's own items, but in wide windows (below). */
 .site-main {
   display: contents;
 }
@@ -555,7 +555,7 @@ code {
   color: var(--accent);
 }
 
-/* The link of the page shown, or of the pages it's one of (Admin): its link in the bar, bold, with an underline in the accent color. */
+/* The link of the page shown, or of the pages it's one of (API, Admin): bold, with an underline in the accent color. */
 .site-menu a[aria-current="page"] {
   font-weight: 600;
   text-decoration: underline 2px var(--accent);
@@ -803,23 +803,45 @@ code {
   }
 }
 
-/* Where the links don't fit beside the rest: all of them get a row of their own, under the name, the search box and the
-   bar's end, rather than the bar's end wrapping alone, to a third row in the narrowest windows. */
+/* Medium windows, where the links don't fit beside the rest: a grid of two rows, the links in the second. They have the
+   bar's whole width, and run under its end, which stands beside both rows, so doesn't make the first one taller: the
+   bar is as tall as a wide window's with two rows. The search box, its links and the bar's end keep the width they need;
+   the name takes what it needs of the rest, and is cut if that's too little. */
 @media (48rem <= width < 72rem) {
   @supports selector(::details-content) {
+    .site-nav {
+      display: grid;
+      grid-template-columns: minmax(0, max-content) minmax(min-content, 1fr) max-content;
+      column-gap: 0; /* the first two have margins instead, as there may be no name */
+    }
+
+    .site-name,
+    .site-search {
+      grid-row: 1;
+      margin-inline-end: var(--sp-4);
+    }
+
+    .site-name {
+      grid-column: 1;
+    }
+
+    .site-search {
+      grid-column: 2;
+    }
+
     .site-end {
-      order: 1;
+      grid-area: 1 / 3 / span 2;
+      align-self: start;
     }
 
     .site-menu {
-      order: 2;
-      flex-basis: 100%;
+      grid-area: 2 / 1 / auto / -1;
     }
   }
 }
 
-/* The widest screens: one row if it all fits. If not, as with a long name or an admin's extra link, the links, last in
-   their group, are what moves to a second row, and the bar's end stays in the first. */
+/* Wide windows: one row if it all fits. If not, as with a long name or an admin's extra link, the links, last in their
+   group, are what moves to a second row, and the bar's end stays in the first. */
 @media (width >= 72rem) {
   .site-nav {
     flex-wrap: nowrap;
