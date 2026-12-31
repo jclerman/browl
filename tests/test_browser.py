@@ -3460,18 +3460,34 @@ def test_annotations_grid_wide(page: Page, annotated: LiveServer) -> None:
     assert tag.evaluate("each => getComputedStyle(each).color") == muted
 
 
-def frame_step(page: Page) -> float:
-    """Return a level's indent in a stacked frame (`--frame-step`), in pixels: more than nothing, less than a rem."""
-    step: float = page.evaluate(
-        """() => {
+def length(page: Page, name: str) -> float:
+    """Return a custom property's length, such as `--hairline`'s, in pixels."""
+    pixels: float = page.evaluate(
+        """(name) => {
             const probe = document.createElement("div");
-            probe.style.width = "var(--frame-step)";
+            probe.style.width = `var(${name})`;
             document.body.append(probe);
             const width = probe.getBoundingClientRect().width;
             probe.remove();
             return width;
-        }"""
+        }""",
+        name,
     )
+    return pixels
+
+
+def bullets(items: Locator) -> list[bool]:
+    """Return whether each item shows its bullet (P-91): an only item of one line's is clipped by a box 0 high."""
+    shown: list[bool] = items.evaluate_all(
+        """(all) => all.map((each) => { const style = getComputedStyle(each, "::before");
+        return style.content.includes("•") && (parseFloat(style.height) > 0 || style.overflowY !== "hidden"); })"""
+    )
+    return shown
+
+
+def frame_step(page: Page) -> float:
+    """Return a level's indent in a stacked frame (`--frame-step`), in pixels: more than nothing, less than a rem."""
+    step = length(page, "--frame-step")
     assert 4 < step < rem(page)
     return step
 
@@ -3512,7 +3528,7 @@ def test_annotations_layout(page: Page, annotated: LiveServer) -> None:
     values = [box(page.locator(".annotations dd").nth(index)) for index in range(3)]
     within = values[1]["y"] - (values[0]["y"] + values[0]["height"])
     between = values[2]["y"] - (values[1]["y"] + values[1]["height"])
-    assert within == pytest.approx(HAIRLINE, abs=0.1)
+    assert within == pytest.approx(length(page, "--hairline"), abs=0.1)
     assert between > within + 3
 
 
@@ -3693,6 +3709,7 @@ def assert_axioms_indented(page: Page) -> None:
     assert len(lines) > 1
     assert min(lines) == pytest.approx(max(lines), abs=1)
     assert min(lines) > value["x"] + 4  # past the bullet
+    assert bullets(panel.locator(".frame dd").first) == [True]  # an only value, which wraps
     types = panel.locator("dt:not(.frame-heading):not(.frame-property)").nth(1)
     expect(types).to_have_text("Types")
     assert box(types)["x"] - left == pytest.approx(step, abs=1)
@@ -3769,18 +3786,15 @@ def test_broken_axiom_layout(page: Page, server: LiveServer, monkeypatch: pytest
     value = page.locator("section.axioms .frame dd").first
     lines = value.locator(".axiom-line")
     expect(lines).to_have_count(2)
-    step = page.evaluate(
-        """() => { const probe = document.createElement("div"); probe.style.width = "var(--sp-3)";
-        document.body.append(probe); const width = probe.getBoundingClientRect().width; probe.remove();
-        return width; }"""
-    )
+    step = length(page, "--sp-3")
     assert step == pytest.approx(0.75 * rem(page))
     assert box(lines.nth(1))["x"] - box(lines.nth(0))["x"] == pytest.approx(step, abs=1)
-    starts = lines.nth(1).evaluate(
-        "(each) => { const range = document.createRange(); range.selectNodeContents(each);"
-        " return [...range.getClientRects()].map((rect) => rect.x); }"
+    start, *wrapped = lines.nth(1).evaluate(
+        """(each) => { const range = document.createRange(); range.selectNodeContents(each);
+        const [first, ...rest] = range.getClientRects();
+        return [first.x, ...rest.filter((rect) => rect.top > first.bottom - 2).map((rect) => rect.x)]; }"""
     )
-    assert max(starts) > min(starts) + 4  # it wraps, and the rest hang
+    assert wrapped and min(wrapped) > start + 4  # it wraps, and the rest hang
     expected = [owl.manchester_text(line.tokens) for line in owl.manchester_lines(super_.manchester_tokens())]
     assert value.inner_text().split("\n") == expected
     assert value.text_content() == "\n".join(expected)
@@ -4947,6 +4961,7 @@ def test_usage_tab_columns(page: Page, paged: LiveServer) -> None:
         assert len(lefts) == 1, part
     keyword, rest = box(page.locator(".usage-keyword").first), box(page.locator(".usage-axiom").first)
     assert keyword["x"] + keyword["width"] <= rest["x"]
+    assert not any(bullets(page.locator(".usage-frame dd")))
 
 
 def test_usage_tab_look(page: Page, paged: LiveServer) -> None:
@@ -13261,20 +13276,23 @@ def test_home_panels_narrow(page: Page, server: LiveServer, monkeypatch: pytest.
         assert above["y"] + above["height"] <= below["y"]
 
 
-HAIRLINE = 2
-"""The gap between a frame's values, in pixels (`--hairline`)."""
-
-
-def bullets(items: Locator) -> list[bool]:
-    """Return whether each item shows its bullet: its box has a height, which an only item of one line's doesn't."""
-    shown: list[bool] = items.evaluate_all(
-        """(all) => all.map((each) => { const style = getComputedStyle(each, "::before");
-        return style.content.includes("•") && parseFloat(style.height) > 0; })"""
-    )
-    return shown
-
-
-def test_item_bullets(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("size", "media"),
+    [
+        pytest.param(WIDE, {}, id="wide"),
+        pytest.param(NARROW, {}, id="narrow"),
+        pytest.param(WIDE, {"media": "print"}, id="printed"),
+        pytest.param(
+            WIDE,
+            {"forced_colors": "active"},
+            id="forced colors",
+            marks=pytest.mark.not_in("webkit", reason="Playwright's WebKit doesn't emulate forced colors"),
+        ),
+    ],
+)
+def test_item_bullets(
+    page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch, size: ViewportSize, media: dict[str, Any]
+) -> None:
     """Check that values have bullets if their property's take more than one line, one value wrapped or several (P-91).
 
     A name that wraps beside a value of one line gives it none, nor does a fold's summary have one, only its items.
@@ -13293,14 +13311,39 @@ def test_item_bullets(page: Page, server: LiveServer, monkeypatch: pytest.Monkey
         ],
     )
     monkeypatch.setattr(browl.home, "annotation_properties_kept", lambda connection, read: read)  # no rows
-    page.set_viewport_size(WIDE)
+    page.set_viewport_size(size)
     page.goto(f"{server.url}/example.org/onto")
     panel = page.get_by_role("region", name="Annotations")
     panel.locator("summary").click()
+    page.emulate_media(**media)
     shown = browl.pages.VALUE_FOLD.shown
-    assert box(panel.locator("dt").last)["height"] > 2 * box(panel.locator("dd").last)["height"]  # the name wraps
+    if size == WIDE:
+        assert box(panel.locator("dt").last)["height"] > 2 * box(panel.locator("dd").last)["height"]  # the name wraps
     assert bullets(panel.locator("dd")) == [False, True, True, True, *[True] * shown, False, False]
-    assert bullets(panel.locator("dd li")) == [True] * (values - shown)
+    items = panel.locator("dd li")
+    assert bullets(items) == [True] * (values - shown)
+    first, second = box(items.nth(0)), box(items.nth(1))
+    assert second["y"] == pytest.approx(first["y"] + first["height"] + length(page, "--hairline"), abs=0.1)
+
+
+def test_bullet_threshold(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that an only value's bullet needs a second line: annotations' boxes, even nested, don't make one."""
+    notes: tuple[owl.Annotation, ...] = ()
+    for _ in range(3):  # each in the next one's box
+        note = owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=IRI("urn:n"))
+        text = owl.Literal(lexical="x", datatype=IRI(f"{XSD}string"))
+        notes = (owl.Annotation(property=note, value=text, annotations=notes),)
+    annotate_comment(monkeypatch, notes, "two words")
+    page.set_viewport_size(WIDE)
+    page.goto(f"{server.url}/example.org/thing")
+    value = page.locator("section.annotations dd")
+    expect(value.locator(".axiom-annotation")).to_have_count(3)
+    line = value.evaluate("(each) => parseFloat(getComputedStyle(each).lineHeight)")
+    assert line * 1.5 < box(value)["height"] < line * 1.9  # one line, made taller
+    assert bullets(value) == [False]
+    value.evaluate("(each) => each.replaceChildren('two', document.createElement('br'), 'lines')")
+    assert box(value)["height"] == pytest.approx(2 * line, abs=2)
+    assert bullets(value) == [True]
 
 
 def test_ontology_panel_names(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -13329,8 +13372,9 @@ def test_wrapped_name_no_gap(page: Page, server: LiveServer, monkeypatch: pytest
     assert name["height"] > 2 * first["height"]  # it wraps
     assert first["y"] == name["y"]
     # Approximately: Firefox's sums of fractional pixels can be off in the last few digits.
-    assert second["y"] == pytest.approx(first["y"] + first["height"] + HAIRLINE)
-    assert third["y"] == pytest.approx(second["y"] + second["height"] + HAIRLINE)
+    gap = length(page, "--hairline")
+    assert second["y"] == pytest.approx(first["y"] + first["height"] + gap)
+    assert third["y"] == pytest.approx(second["y"] + second["height"] + gap)
 
 
 def test_tall_name_folded(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -13349,7 +13393,7 @@ def test_tall_name_folded(page: Page, server: LiveServer, monkeypatch: pytest.Mo
     assert [row["height"] for row in rows] == pytest.approx([line] * len(rows), abs=1)  # not spread apart
     assert rows[0]["y"] == pytest.approx(name["y"], abs=1)
     for above, below in itertools.pairwise(rows):
-        assert below["y"] == pytest.approx(above["y"] + above["height"] + HAIRLINE, abs=1)
+        assert below["y"] == pytest.approx(above["y"] + above["height"] + length(page, "--hairline"), abs=1)
     gap = panel.locator("dt").nth(1).evaluate("(each) => parseFloat(getComputedStyle(each).marginTop)")
     assert next_name["y"] == pytest.approx(name["y"] + name["height"] + gap, abs=1)
 

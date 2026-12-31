@@ -18,7 +18,7 @@ from browl.individuals import MAX_MEMBER_TYPES, PAGE_MEMBERS, read_member_page
 from browl.usage_tab import UsageTab
 from tests.conftest import Build
 from tests.helpers import LiveServer, OwnServer, TestClient, connect, derived_stage, make_app
-from tests.test_browser import PHONE_FONTS, PHONE_WIDTHS, assert_fits_phone, expect_beside, settled
+from tests.test_browser import PHONE_FONTS, PHONE_WIDTHS, assert_fits_phone, bullets, expect_beside, settled
 from tests.test_lookup import HASH_SCRIPT
 
 pytestmark = pytest.mark.usefixtures("data_dir")
@@ -506,6 +506,17 @@ def test_pager_beside_heading(page: Page, server: LiveServer) -> None:
     page.set_viewport_size({"width": 1280, "height": 800})
     page.goto(f"{server.url}/_browl/individuals")
     expect_beside(page.locator(".list-head h1"), pager(page))
+
+
+def test_individuals_bullets(page: Page, server: LiveServer) -> None:
+    """Check that individuals have bullets, their text past them, but for an only one on one line (P-91)."""
+    page.goto(f"{server.url}/Big?tab=individuals")
+    assert bullets(page.locator(".member-list li")) == [True] * PAGE_MEMBERS
+    item, name = first_line(page).bounding_box(), first_line(page).locator("a").first.bounding_box()
+    assert item is not None and name is not None
+    assert name["x"] > item["x"] + 4
+    page.goto(f"{server.url}/Cat?tab=individuals")
+    assert bullets(page.locator(".member-list li")) == [False]
 
 
 def test_list_is_region(server: LiveServer, page: Page) -> None:
