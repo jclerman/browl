@@ -376,7 +376,8 @@ async def role_needed(request: Request, error: Exception) -> Response:
     else:
         title, access = "No access", "hasn't been given access. An admin can add it."
     message = f"You're signed in as {request.state.user}, which {access}"
-    return auth_page(request, title, message, status.HTTP_403_FORBIDDEN, link_api_access=request.state.role is None)
+    api_access = route_href(request, "api_access_page") if request.state.role is None else None
+    return auth_page(request, title, message, status.HTTP_403_FORBIDDEN, api_access=api_access)
 
 
 def auth_page(
@@ -385,7 +386,7 @@ def auth_page(
     message: str,
     status_code: int,
     headers: dict[str, str] | None = None,
-    link_api_access: bool = False,
+    api_access: str | None = None,
 ) -> Response:
     """Return a page saying why sign-in failed or a page was refused, with a link to sign in (`sign_in_again_href`).
 
@@ -395,7 +396,7 @@ def auth_page(
         message: Why.
         status_code: The response's status.
         headers: Any headers to add.
-        link_api_access: Whether to link the API access page too.
+        api_access: The link to the API access page, if the page is to give it.
     """
     return templates.TemplateResponse(
         request,
@@ -404,7 +405,7 @@ def auth_page(
             "title": title,
             "message": message,
             "sign_in": sign_in_again_href(request),
-            "link_api_access": link_api_access,
+            "api_access": api_access,
         },
         status_code=status_code,
         headers={"Cache-Control": "no-store"} | (headers or {}),

@@ -488,7 +488,6 @@ def frame_context(request: Request) -> dict[str, object]:
             "suggest": href(request, f"{reserved}/{SEARCH_PATH}?{SUGGEST_PARAM}=1"),
             "max_query_chars": MAX_QUERY_CHARS,
             "own_links": own_links,
-            "api_access": route_href(request, "api_access_page"),
             "is_admin": role.role is Role.ADMIN,
             "signed_in": role.signed_in,
             "sign_in": route_href(request, "sign_in"),
