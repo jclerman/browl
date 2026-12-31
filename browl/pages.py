@@ -329,8 +329,8 @@ def join_link(root: str, path: str, fragment: str | None = None) -> str:
 
 
 def href(request: Request, path: str, fragment: str | None = None) -> str:
-    """Return a root-relative link to a path from the app's root, with a fragment if given."""
-    return join_link(link_root(request.scope), path, fragment)
+    """Return a link to a path from the app's root (`link_base`), with a fragment if given."""
+    return join_link(link_base(request), path, fragment)
 
 
 def route_href(request: Request, name: str, query: Mapping[str, str] | None = None) -> str:
@@ -589,15 +589,17 @@ def is_api(scope: Scope) -> bool:
     return is_under(app_path(scope), f"/{scope['app'].state.settings.reserved_prefix}/{API_PATH}")
 
 
+def unavailable_detail(site: SiteState) -> str:
+    """Return why no ontology can be served, for the JSON API and the MCP endpoint."""
+    return "The ontology is loading. Try again shortly." if site == SiteState.LOADING else "No ontology is available."
+
+
 def unavailable_json(site: SiteState) -> Response:
     """Return the JSON API's answer while none can be served: 503, with `Retry-After` while a load runs."""
     headers = {"Cache-Control": "no-store"}
     if site == SiteState.LOADING:
         headers["Retry-After"] = str(RETRY_AFTER_S)
-        detail = "The ontology is loading. Try again shortly."
-    else:
-        detail = "No ontology is available."
-    return JSONResponse({"detail": detail}, status_code=503, headers=headers)
+    return JSONResponse({"detail": unavailable_detail(site)}, status_code=503, headers=headers)
 
 
 async def read_derived[T](
@@ -652,9 +654,23 @@ def link_root(scope: Scope) -> str:
     return root.rstrip("/")
 
 
+def link_base(request: Request) -> str:
+    """Return what links in a request's response start with: the app's root path, unless they're to be absolute.
+
+    Then it's the app's root URL (`make_links_absolute`).
+    """
+    base: str | None = getattr(request.state, "link_base", None)
+    return link_root(request.scope) if base is None else base
+
+
+def make_links_absolute(request: Request) -> None:
+    """Have the links in a request's response be absolute (`absolute_url`), for a client that isn't a browser."""
+    request.state.link_base = absolute_url(request.app, "")
+
+
 def links_root(request: Request) -> tuple[str, str]:
-    """Return the reserved prefix and the app's root path (`link_root`), which links are built from."""
-    return request.app.state.settings.reserved_prefix, link_root(request.scope)
+    """Return the reserved prefix and what links start with (`link_base`), which links are built from."""
+    return request.app.state.settings.reserved_prefix, link_base(request)
 
 
 def app_path(scope: Scope) -> str:
