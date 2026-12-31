@@ -4179,9 +4179,9 @@ page says why the site is unavailable; the failure reason is shown only on the a
 Pages link to the service's own routes by root-relative paths, never by URLs built from the request's scheme and
 `Host`, which a proxy may change and a client may forge (P-5). Its redirects are root-relative too, but for sign-in's to
 Google, and FastAPI's own of a path with a slash too many or too few at its end, whose URL FastAPI builds from the
-request. The app gets plain HTTP from its proxy, so a middleware (`browl.pages.SiteScheme`) gives each request
-`BASE_URL`'s scheme; else that redirect would have a client send its API token unencrypted. Its host is still the
-request's, so the proxy must pass on `Host` _(P-76)_.
+request. The app gets plain HTTP from its proxy, so a middleware (`browl.pages.SiteScheme`) gives each request to
+`BASE_URL`'s host its scheme; else that redirect would have a client send its API token unencrypted. Its host is still
+the request's, so the proxy should pass on `Host` _(P-76)_.
 
 **JSON API** (U-42, P-33). Read-only routes under `api/v1/` that return, as JSON, the same data the HTML pages show,
 from the same functions ([2.8](#28-entity-pages), "Panel data apart from its HTML"), and the entity lists (P-60, below),

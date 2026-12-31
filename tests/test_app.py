@@ -190,6 +190,14 @@ def test_slash_redirects(scheme: str, settings: Mapping[str, object]) -> None:
         ):
             response = client.request(method, path)
             assert (response.status_code, response.headers["Location"]) == (307, f"{site}{target}")
+        for host, by in (
+            ("Ontology.Example:443", scheme),
+            ("127.0.0.1:8000", "http"),  # from a proxy that doesn't pass on `Host`, which can then correct it
+            ("ontology.example.evil.example", "http"),
+        ):
+            response = client.get("/_browl/api-access/", headers={"Host": host})
+            if response.status_code != 400:  # with authentication off, no other host is served
+                assert response.headers["Location"].lower() == f"{by}://{host.lower()}/_browl/api-access"
         # The container's health check, which calls the app itself.
         assert client.get("/_browl/health", headers={"Host": "localhost:8000"}).status_code == 200
 

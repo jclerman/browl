@@ -366,7 +366,7 @@ def create_app(
         same_site="lax",
         https_only=settings.base_url.scheme == "https",
     )
-    app.add_middleware(SiteScheme, scheme=settings.base_url.scheme)
+    app.add_middleware(SiteScheme, scheme=settings.base_url.scheme, host=settings.base_url.host or "")
     if settings.auth_disabled:
         # Outermost, so a refused request reaches nothing else. With authentication off everyone is an admin, so
         # another site's domain resolved to this machine (DNS rebinding) must not get its pages as same-origin.

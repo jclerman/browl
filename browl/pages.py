@@ -22,7 +22,7 @@ import jinja2
 import regex
 from fastapi import APIRouter, HTTPException, status
 from starlette.applications import Starlette
-from starlette.datastructures import MutableHeaders
+from starlette.datastructures import Headers, MutableHeaders
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.templating import Jinja2Templates
@@ -711,25 +711,30 @@ def is_under(path: str, prefix: str) -> bool:
 
 
 class SiteScheme:
-    """Give each request `BASE_URL`'s scheme, as the proxy that serves the site over HTTPS calls the app over HTTP.
+    """Give each request to `BASE_URL`'s host `BASE_URL`'s scheme.
 
-    It's for FastAPI's own redirects, of a path with a slash too many or too few at its end (`redirect_slashes`), whose
-    URL it builds from the request: by the request's own scheme, they would have a client send the request again, with
-    its API token, unencrypted.
+    A proxy that serves the site over HTTPS calls the app over HTTP. FastAPI builds its own redirects, of a path with a
+    slash too many or too few at its end (`redirect_slashes`), from the request. By the request's own scheme, they would
+    have a client send the request again, with its API token, unencrypted.
+
+    A request to another host keeps its own scheme. It came straight to the app, by HTTP, or from a proxy that doesn't
+    pass on `Host`: nginx then corrects the redirect itself, but only if it has the scheme that nginx calls the app by.
 
     Args:
         app: The application it wraps.
         scheme: `BASE_URL`'s scheme.
+        host: `BASE_URL`'s host, without a port.
     """
 
-    def __init__(self, app: ASGIApp, scheme: str) -> None:
+    def __init__(self, app: ASGIApp, scheme: str, host: str) -> None:
         """Wrap the app."""
         self.app = app
         self.scheme = scheme
+        self.host = host
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Serve the request, by the site's scheme."""
-        if scope["type"] == "http":
+        """Serve the request, by the site's scheme if it's to the site's host, on any port."""
+        if scope["type"] == "http" and f"{Headers(scope=scope).get('host', '').lower()}:".startswith(f"{self.host}:"):
             scope["scheme"] = self.scheme
         await self.app(scope, receive, send)
 

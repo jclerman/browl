@@ -420,8 +420,9 @@ other machines: Docker publishes ports on every interface by default, past host 
 
 Caddy passes on the `Host` header itself; nginx needs the `proxy_set_header Host $host;` above. Without it:
 
-- An address with a slash too many at its end, such as `/_browl/search/`, is redirected to the proxy's own name for
-  browl, such as `127.0.0.1:8000`, which visitors can't reach.
+- An address with a slash too many at its end, such as `/_browl/search/`, may be redirected to the proxy's own name for
+  browl, such as `127.0.0.1:8000`, which visitors can't reach. nginx corrects that itself, unless `proxy_redirect` is
+  off.
 - If the proxy is on another machine, or in a container of its own, AI apps can't connect
   ([Using an AI app](user.md#using-an-ai-app)). The MCP endpoint, `/_browl/mcp`, answers only to `BASE_URL`'s host,
   `localhost` and `127.0.0.1`. An app gets `421 Invalid Host header` for any other, and browl's log has a warning that
