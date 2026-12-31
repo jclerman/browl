@@ -526,7 +526,7 @@ async def ontology_info(context: Context) -> OntologyResult:
     """Describe the ontology this site serves: its title, version, size, description, license and downloads.
 
     Call it first, to learn what the ontology covers and whether this connection may use the other tools. It needs no
-    API token; the others may. Next, call search to find an entity, or browse_hierarchy to look around.
+    API token; the others may. Next, call search to find an entity, or browse_hierarchy to explore from the roots.
     """
     request = _request(context)
     ontology = await read_ontology(request, await request.app.state.jobs.current())
@@ -722,7 +722,8 @@ def _node(node: HierarchyNode, notes: _Notes) -> Node:
 async def browse_hierarchy(
     context: Context,
     iri: Annotated[
-        IRI | None, Field(description="The entity to go from. Leave it out for the hierarchy's roots.")
+        IRI | None,
+        Field(description="The entity whose children or parents to list. Leave it out to list the hierarchy's roots."),
     ] = None,
     direction: Annotated[
         Direction, Field(description="Which way to go from iri: children (narrower) or parents (broader).")
@@ -730,18 +731,19 @@ async def browse_hierarchy(
     hierarchy: Annotated[
         Hierarchy | None,
         Field(
-            description="Which hierarchy. Left out, it's the one that iri is in, or classes for the roots. Needed only"
-            " if an IRI is in several."
+            description="Which hierarchy. Without iri, the one whose roots to list; classes if left out. With iri,"
+            " needed only if it's in several."
         ),
     ] = None,
     page: PageArgument = 1,
     page_size: Annotated[int, Field(ge=1, le=100, description="How many entities a page has.")] = 25,
 ) -> HierarchyPage:
-    """List the direct children or parents of a class or property, or without iri, the roots of a hierarchy.
+    """List the roots of a hierarchy, or the direct children or parents of a class or property.
 
-    Use it to look around, or to find broader and narrower terms, one level at a time: call it again with a node's iri.
-    Each node says how many children and descendants it has. For a class's instances, use list_individuals. Next, call
-    get_entity for a node's details.
+    To explore the ontology without knowing any of its terms, call it without arguments: it gives the root classes. Then
+    go down one level at a time, by calling it again with a node's iri. For the root properties, set hierarchy. Use it
+    also to find broader and narrower terms. Each node says how many children and descendants it has. For a class's
+    instances, use list_individuals. Next, call get_entity for a node's details.
     """
     request = _request(context)
     state = await request.app.state.jobs.current()
@@ -997,7 +999,7 @@ TOOLS = (
     ToolDefinition(ontology_info, "Describe the ontology", {}, open=True),
     ToolDefinition(search, "Search for entities", {"query": "heart", "types": ["class"]}),
     ToolDefinition(get_entity, "Get an entity's details", {"iri": _HEART}),
-    ToolDefinition(browse_hierarchy, "Browse a hierarchy", {"iri": _HEART, "direction": "parents"}),
+    ToolDefinition(browse_hierarchy, "Browse the hierarchies from their roots", {"hierarchy": "classes"}),
     ToolDefinition(find_usages, "Find an entity's usages", {"iri": _HEART, "page_size": 5}),
     ToolDefinition(list_individuals, "List individuals", {"class_iri": _HEART}),
     ToolDefinition(find_mentions, "Find the entities a text mentions", {"text": "The heart pumps blood to the lungs."}),
