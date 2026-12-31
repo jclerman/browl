@@ -41,8 +41,8 @@ the site's administrator
 <h2>Using an AI app</h2>
 <p>AI apps can search and read the ontology through MCP, the Model Context Protocol. This site's MCP server is at
   <code dir="ltr">{{ mcp_url }}</code>. <a href="{{ mcp_tools }}">Its tools</a> are read-only.</p>
-<p>For example, this adds it to Claude Code:</p>
-<p><code dir="ltr">claude mcp add --transport http ontology "{{ mcp_url }}"
+<p>For example, this adds it to Claude Code, for use in any folder:</p>
+<p><code dir="ltr">claude mcp add --scope user --transport http ontology "{{ mcp_url }}"
   {%- if not auth_disabled %} --header "Authorization: Bearer browl_…"{% endif %}</code></p>
 {% if not auth_disabled %}
 <p>In another app, add a remote or custom MCP server with that address, and in its settings, the header

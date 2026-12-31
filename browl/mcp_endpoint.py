@@ -61,10 +61,14 @@ _UNEXPECTED = (
 )
 
 
+_NEEDS_TOKEN = f"Every tool but {', '.join(sorted(_OPEN_TOOLS))} needs an API token"
+"""Which tools need a token, unless none does (`AUTH_DISABLED`)."""
+
+
 def access_advice(app: FastAPI) -> str:
-    """Return what a model is told where a tool needs a token and the client sent none."""
+    """Return what a model is told where tools need a token and the client sent none, by them and by `ontology_info`."""
     return (
-        "This tool needs an API token, and this connection has none. Tell the user how to get one, at"
+        f"{_NEEDS_TOKEN}, and this connection has none. Tell the user how to get one, at"
         f" {api_access_url(app)}, and to put it in their AI app's settings for this MCP server, as the header"
         " Authorization: Bearer <token>. Don't ask for the token, and tell them not to paste it in the chat."
     )
@@ -77,7 +81,7 @@ def instructions(app: FastAPI) -> str:
         "No API token is needed."
         if settings.auth_disabled
         else (
-            f"Every tool but {', '.join(sorted(_OPEN_TOOLS))} needs an API token. If a tool says that this connection"
+            f"{_NEEDS_TOKEN}. If a tool says that this connection"
             f" has none, tell the user how to get one, at {api_access_url(app)}, and to put it in their AI app's"
             " settings for this MCP server, as the header Authorization: Bearer <token>. Never ask for the token, and"
             " tell them not to paste it in the chat."

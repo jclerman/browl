@@ -147,7 +147,7 @@ class AnnotationText(Documented, BaseModel):
     Attributes:
         property: The annotation property's name, e.g. `rdfs:comment`.
         property_iri: Its IRI.
-        value: The value: text, or an IRI, whose name is in `entities` if it has one.
+        value: The value: text, or an IRI.
         language: The text's language tag; null if it has none.
         annotations: The annotation's own annotations, such as its sources, in Manchester syntax.
     """

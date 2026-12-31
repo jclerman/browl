@@ -213,7 +213,7 @@ def refused(client: TestClient, tool: str, mode: str = "auto", **arguments: obje
     """Return a tool's refusal of a client without a token, checking that it gives no data."""
     result = call(client, tool, arguments or ARGUMENTS[tool], mode=mode)
     assert result.is_error and result.structured_content is None
-    assert "This tool needs an API token" in text_of(result)
+    assert "Every tool but ontology_info needs an API token, and this connection has none." in text_of(result)
     return result
 
 
@@ -824,6 +824,22 @@ def test_definitions(client: TestClient) -> None:
                 assert field.get("description") or "$ref" in field, (tool.name, name)
 
 
+def test_descriptions_name_own_fields(client: TestClient) -> None:
+    """Check that where a tool's descriptions name some tool's field or argument, in backticks, it has that itself."""
+
+    def names(tool: Tool, keyword: str) -> set[str]:
+        schemas = (tool.input_schema, tool.output_schema or {})
+        parts = [part for each in schemas for part in (each, *each.get("$defs", {}).values())]
+        return {name for part in parts for name in part.get(keyword, ())}
+
+    tools = tools_of(client)
+    fields = set().union(*(names(tool, "properties") for tool in tools))
+    for tool in tools:
+        named = set(re.findall(r"`(\w+)`", json.dumps([tool.description, tool.input_schema, tool.output_schema])))
+        # It may also name a value of its own that's another tool's field, such as `exact`.
+        assert named & fields <= names(tool, "properties") | names(tool, "enum"), tool.name
+
+
 def test_examples_valid(client: TestClient) -> None:
     """Check that every tool's example fits its input schema, and has only arguments that the tool takes."""
     examples = {tool.name: tool.example for tool in TOOLS}
@@ -909,7 +925,7 @@ def test_access_page(data_dir: Path, auth: bool) -> None:
     """Check that the API access page gives the endpoint's address and an example, with a token if one is needed."""
     with serving(AUTH_ON if auth else {}) as client:
         text, _, _ = content(client, "/_browl/api-access")
-    command = f'claude mcp add --transport http ontology "{SITE}{MCP}"'
+    command = f'claude mcp add --scope user --transport http ontology "{SITE}{MCP}"'
     assert (f'{command} --header "Authorization: Bearer browl_…"' in text) == auth
     assert command in text
     assert ("Can't: ChatGPT" in text) == auth

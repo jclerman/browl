@@ -395,10 +395,11 @@ The **API access** page gives the address of the site's MCP server, `https://you
 token to do more than describe the ontology: get one as for [the JSON API](#using-the-json-api), a read-only one. Put it
 in the app's settings, never in a chat.
 
-- **Claude Code:** run this, with your site's address and your token:
+- **Claude Code:** run this, with your site's address and your token. Without `--scope user`, it would work only in the
+  folder where you ran it:
 
   ```sh
-  claude mcp add --transport http ontology "https://your.site/_browl/mcp" --header "Authorization: Bearer browl_…"
+  claude mcp add --scope user --transport http ontology "https://your.site/_browl/mcp" --header "Authorization: Bearer browl_…"
   ```
 
 - **Claude's web, desktop and mobile apps:** add a custom connector with the address, and set its `Authorization` header
