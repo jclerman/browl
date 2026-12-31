@@ -18,7 +18,7 @@ built-in MCP server. browl loads ontologies of millions of entities in minutes, 
 - **Your ontology in AI assistants, through MCP**: Connect a chat app or coding agent that supports
   [MCP](https://modelcontextprotocol.io/) (Model Context Protocol), and ask in your own words, such as "what are the
   parts of the heart?" or "which terms does this report mention?" The assistant looks up the answer in the ontology
-  itself, and can link each entity to its page ([Using an AI app][docs/manual/user.md#using-an-ai-app]).
+  itself, and can link each entity to its page ([Using an AI assistant][docs/manual/user.md#using-an-ai-assistant]).
 - **Very large ontologies, loaded fast**: Without a reasoner, small ontologies load in seconds, and NCBITaxon (3 million
   classes, 24 million triples) in about 10 minutes. Its entity pages then take about 20 ms at the median, and serving
   it takes about 4 GiB of memory ([Performance and footprint](#performance-and-footprint)).
@@ -196,7 +196,7 @@ repository" button formats them.
 [docs/DESIGN.md]: https://github.com/jclerman/browl/blob/main/docs/DESIGN.md
 [docs/screenshots/autocomplete-radlex.png]: https://raw.githubusercontent.com/jclerman/browl/main/docs/screenshots/autocomplete-radlex.png
 [docs/manual/user.md]: https://github.com/jclerman/browl/blob/main/docs/manual/user.md
-[docs/manual/user.md#using-an-ai-app]: https://github.com/jclerman/browl/blob/main/docs/manual/user.md#using-an-ai-app
+[docs/manual/user.md#using-an-ai-assistant]: https://github.com/jclerman/browl/blob/main/docs/manual/user.md#using-an-ai-assistant
 [docs/manual/admin.md]: https://github.com/jclerman/browl/blob/main/docs/manual/admin.md
 [docs/manual/screenshots/entity-overview.png]: https://raw.githubusercontent.com/jclerman/browl/main/docs/manual/screenshots/entity-overview.png
 [docs/manual/screenshots/tree.png]: https://raw.githubusercontent.com/jclerman/browl/main/docs/manual/screenshots/tree.png

@@ -1,4 +1,4 @@
-"""The MCP endpoint, through which AI apps use the ontology (U-61; DESIGN.md §2.13, MCP endpoint).
+"""The MCP endpoint, through which AI assistants use the ontology (U-61; DESIGN.md §2.13, MCP endpoint).
 
 It serves the tools of `browl.mcp_tools` over MCP's Streamable HTTP transport, by the official SDK, without sessions, to
 clients of the current protocol and of the older ones that open with a handshake.
@@ -70,9 +70,9 @@ _NEEDS_TOKEN = f"Every tool but {', '.join(sorted(_OPEN_TOOLS))} needs an API to
 def _token_advice(app: FastAPI) -> str:
     """Return how a model is to help a user whose client has no token, to follow what says that it needs one."""
     return (
-        f"tell the user how to get one, at {api_access_url(app)}, and to put it in their AI app's settings for this MCP"
-        " server, as the header Authorization: Bearer <token>. Never ask for the token, and tell them not to paste it"
-        " in the chat."
+        f"tell the user how to get one, at {api_access_url(app)}, and to put it in their AI assistant's settings for"
+        " this MCP server, as the header Authorization: Bearer <token>. Never ask for the token, and tell them not to"
+        " paste it in the chat."
     )
 
 

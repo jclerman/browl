@@ -326,11 +326,11 @@ uploads the ontology again. The reasoner settings and `MATERIALIZE_PROPERTIES` t
 
 ## Requests for API access
 
-Most of the JSON API's routes, and of the MCP endpoint's tools for AI apps, need a token, which only people an admin has
-added can create. Anyone else is sent to the public page `/_browl/api-access`: the navigation bar links it, the API's
-refusals give its address, and an account with no access lands on it after signing in. It says to ask the site's
-administrator, and gives `ACCESS_CONTACT`, if you set it, either to an email address or to the URL of a form of your
-own:
+Most of the JSON API's routes, and of the MCP endpoint's tools for AI assistants, need a token, which only people an
+admin has added can create. Anyone else is sent to the public page `/_browl/api-access`: the navigation bar links it,
+the API's refusals give its address, and an account with no access lands on it after signing in. It says to ask the
+site's administrator, and gives `ACCESS_CONTACT`, if you set it, either to an email address or to the URL of a form of
+your own:
 
 ```sh
 ACCESS_CONTACT=ontology-help@example.org
@@ -423,10 +423,10 @@ Caddy passes on the `Host` header itself; nginx needs the `proxy_set_header Host
 - An address with a slash too many at its end, such as `/_browl/search/`, may be redirected to the proxy's own name for
   browl, such as `127.0.0.1:8000`, which visitors can't reach. nginx corrects that itself, unless `proxy_redirect` is
   off.
-- If the proxy is on another machine, or in a container of its own, AI apps can't connect
-  ([Using an AI app](user.md#using-an-ai-app)). The MCP endpoint, `/_browl/mcp`, answers only to `BASE_URL`'s host,
-  `localhost` and `127.0.0.1`. An app gets `421 Invalid Host header` for any other, and browl's log has a warning that
-  names it.
+- If the proxy is on another machine, or in a container of its own, AI assistants can't connect ([Using an AI
+  assistant](user.md#using-an-ai-assistant)). The MCP endpoint, `/_browl/mcp`, answers only to `BASE_URL`'s host,
+  `localhost` and `127.0.0.1`. An assistant gets `421 Invalid Host header` for any other, and browl's log has a warning
+  that names it.
 
 browl has no rate limits of its own. If you need them, e.g. for the JSON API (`/_browl/api/`) and the MCP endpoint
 (`/_browl/mcp`), whose tokens you may give to people outside your team, set them in the reverse proxy.

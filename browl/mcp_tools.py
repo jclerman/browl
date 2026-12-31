@@ -1,4 +1,4 @@
-"""The MCP endpoint's tools: what AI apps can ask of the ontology (U-61; DESIGN.md §2.13, MCP endpoint).
+"""The MCP endpoint's tools: what AI assistants can ask of the ontology (U-61; DESIGN.md §2.13, MCP endpoint).
 
 `TOOLS` is the one list of them: the endpoint serves them from it (`browl.mcp_endpoint`), and through that the public
 page documents them (`browl.mcp_page`). A tool's docstring and its parameters' descriptions are what a model reads to

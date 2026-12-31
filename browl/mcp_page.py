@@ -158,7 +158,7 @@ def tool_docs(tool: Tool) -> ToolDocs:
 
 @router.api_route(f"/{MCP_TOOLS_PATH}", methods=["GET", "HEAD"], response_class=HTMLResponse, include_in_schema=False)
 async def mcp_tools_page(request: Request) -> HTMLResponse:
-    """Document the tools that AI apps can use through the MCP endpoint."""
+    """Document the tools that AI assistants can use through the MCP endpoint."""
     settings: Settings = request.app.state.settings
     server: ToolServer = request.app.state.mcp
     return templates.TemplateResponse(

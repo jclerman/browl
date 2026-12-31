@@ -186,7 +186,8 @@ your browser, or send an API token with each request, in the header `Authorizati
 create a token on the API tokens page. An admin can also create one for you. [API access]({api_access}) says how to \
 get access.
 
-**AI apps:** They can use the ontology through this site's MCP server instead. [MCP tools]({mcp_tools}) describes it.
+**AI assistants:** They can use the ontology through this site's MCP server instead. [MCP tools]({mcp_tools}) \
+describes it.
 
 **Admin routes:** The routes under "Admin" are only for admins. They manage users and API tokens, and report on and \
 clear browl's caches. To use them with a token, it must be a read/write token.

@@ -161,7 +161,7 @@ API_ACCESS_PATH = "api-access"
 navigation bar links, and the API's refusals name."""
 
 MCP_PATH = "mcp"
-"""The MCP endpoint's path under the reserved prefix (`browl.mcp_endpoint`), which AI apps connect to."""
+"""The MCP endpoint's path under the reserved prefix (`browl.mcp_endpoint`), which AI assistants connect to."""
 
 MCP_TOOLS_PATH = "mcp-tools"
 """The path under the reserved prefix of the page that documents the MCP endpoint's tools (`browl.mcp_page`)."""
