@@ -65,7 +65,7 @@ from browl.api_tokens import ApiToken, TokenStore
 from browl.app import create_app
 from browl.derived import DerivedReader
 from browl.emails import canonical_email
-from browl.enums import EntityType, Reasoner
+from browl.enums import EntityType, JobStage, Reasoner
 from browl.fuseki import (
     _QUERY_NAME,
     END_VARIABLE,
@@ -1298,6 +1298,17 @@ async def new_dataset(http: httpx2.AsyncClient, tries: int = 5) -> int:
             response.raise_for_status()
             return generation
     raise AssertionError(f"no free test generation in {tries} tries")
+
+
+def load_onto(client: TestClient) -> None:
+    """Run a load job, on the client's app, that serves an ontology at `/onto`, with a class."""
+    jobs = client.app.state.jobs
+    stage = derived_stage(
+        [("http://example.org/x", EntityType.CLASS)], "http://example.org/onto", title="Onto", edges=[]
+    )
+    jobs.register(JobStage.PRE_CACHING, stage)
+    client.call(jobs.start)
+    client.call(jobs.wait)
 
 
 @asynccontextmanager

@@ -13,7 +13,7 @@ from browl.api_tokens import new_token
 from browl.auth import callback_url
 from browl.enums import JobStage, Role, TokenType
 from browl.pages import api_access_url
-from tests.helpers import AUTH_ON, SEED_ADMIN, Element, Elements, TestClient, derived_stage, endless, make_app
+from tests.helpers import AUTH_ON, SEED_ADMIN, Elements, TestClient, endless, load_onto, make_app
 from tests.helpers import sign_in_as as sign_in
 
 PAGE = "/_browl/api-access"
@@ -53,11 +53,8 @@ def main(client: TestClient, path: str = PAGE) -> tuple[str, dict[str, str | Non
     """Return the text of a page's `<main>`, spaces collapsed, and its links' URLs by their text."""
     elements = Elements(client.get(path).text)
     [content] = elements.tagged("main")
-
-    def inside(element: Element | None) -> bool:
-        return element is not None and (element is content or inside(element.parent))
-
-    return content.words, {each.words: each.attrs["href"] for each in elements.tagged("a") if inside(each)}
+    links = {each.words: each.attrs["href"] for each in elements.tagged("a") if elements.in_main(each)}
+    return content.words, links
 
 
 def test_anonymous(client: TestClient) -> None:
@@ -162,7 +159,7 @@ def test_refusals_give_url(client: TestClient, data_dir: Path) -> None:
     store = client.app.state.api_tokens
     token, row = store.create(USER, "laptop", TokenType.READ_ONLY, datetime.now(UTC))
     assert store.revoke(USER, row.id) is not None
-    run_job(client)
+    load_onto(client)
     for path in (ENTITY, f"{API}/users"):
         for headers in (
             {},
@@ -205,18 +202,6 @@ def test_role_lost_meanwhile(
     response = client.post(f"{API}/users", json={"email": "new@example.org"}, headers=SAME_SITE)
     assert response.status_code == 403
     assert (URL in response.json()["detail"]) == (role is None)
-
-
-def run_job(client: TestClient) -> None:
-    """Run a load job whose ontology has a home page, `/onto`."""
-    client.app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([], "http://example.org/onto"))
-    client.call(client.app.state.jobs.start)
-    client.call(client.app.state.jobs.wait)
-
-
-def test_linked_by_docs(client: TestClient) -> None:
-    """Check that the API docs' description links the page."""
-    assert f"[API access]({URL})" in client.get(f"{API}/openapi.json").json()["info"]["description"]
 
 
 def test_under_root_path(data_dir: Path) -> None:

@@ -32,9 +32,9 @@ from browl.auth import (
     safe_next,
     session_key,
 )
-from browl.enums import EntityType, JobStage, Role, TokenType
+from browl.enums import Role, TokenType
 from browl.jobs import STATE_DB
-from tests.helpers import AUTH_ON, TestClient, derived_stage, make_app, session_cookie
+from tests.helpers import AUTH_ON, TestClient, load_onto, make_app, session_cookie
 
 ISSUER = "https://accounts.google.com"
 AUTHORIZE = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -131,22 +131,11 @@ def auth_app(google: FakeGoogle, settings: Mapping[str, object] = {}) -> FastAPI
     return make_app(oidc_transport=google.transport, settings=AUTH_ON | dict(settings))
 
 
-def run_job(client: TestClient) -> None:
-    """Run a load job that serves an ontology at `/onto`, with a class."""
-    app = client.app
-    stage = derived_stage(
-        [("http://example.org/x", EntityType.CLASS)], "http://example.org/onto", title="Onto", edges=[]
-    )
-    app.state.jobs.register(JobStage.PRE_CACHING, stage)
-    client.call(app.state.jobs.start)
-    client.call(app.state.jobs.wait)
-
-
 @pytest.fixture
 def client(data_dir: Path, google: FakeGoogle) -> Iterator[TestClient]:
     """Yield a client of an app with authentication on, with an ontology loaded; it doesn't follow redirects."""
     with TestClient(auth_app(google), follow_redirects=False) as test_client:
-        run_job(test_client)
+        load_onto(test_client)
         yield test_client
 
 
@@ -652,7 +641,7 @@ def test_user_sign_in(client: TestClient, google: FakeGoogle, data_dir: Path) ->
         assert page.status_code == 200, path
         assert API_LINK in page.text
         links = set(re.findall(r'(?:href|action)="(/_browl/admin/[^"]*)"', page.text))
-        assert links == {SIGN_OUT} | ({TOKENS, f"{TOKENS}/revoke"} if path == TOKENS else set()) & links, path
+        assert links == ({SIGN_OUT, TOKENS} if path == TOKENS else {SIGN_OUT}), path  # its form creates a token
     page = client.get(UPLOAD)
     assert page.status_code == 403
     assert "user@example.org, which isn&#39;t an admin&#39;s account." in page.text
@@ -791,11 +780,15 @@ def test_under_root_path(data_dir: Path, google: FakeGoogle) -> None:
         assert client.post("/root/_site/admin/sign-out").headers["Location"] == "/root/_site/search"
         assert 'href="/root/_site/admin/sign-in"' in client.get("/root/_site/search").text
         add_account(data_dir, "user@example.org", Role.USER)
-        for page_url, returned in (("/root/other", "/root/other"), ("/rooted", "/root/_site/search")):
+        for email, page_url, returned in (
+            ("user@example.org", "/root/other", "/root/other"),
+            ("user@example.org", "/rooted", "/root/_site/search"),
+            (VISITOR, "/root/other", "/root/_site/api-access"),
+        ):
             headers = {"Referer": f"http://example.org{page_url}"}
             location = urlsplit(client.get("/root/_site/admin/sign-in", headers=headers).headers["Location"])
             query = {name: values[0] for name, values in parse_qs(location.query).items()}
-            google.nonce, google.email = query["nonce"], "user@example.org"
+            google.nonce, google.email = query["nonce"], email
             response = client.get("/root/_site/admin/oidc-callback", params={"code": "c", "state": query["state"]})
             assert response.headers["Location"] == returned
             client.cookies.clear()
