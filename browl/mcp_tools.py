@@ -999,7 +999,11 @@ TOOLS = (
     ToolDefinition(ontology_info, "Describe the ontology", {}, open=True),
     ToolDefinition(search, "Search for entities", {"query": "heart", "types": ["class"]}),
     ToolDefinition(get_entity, "Get an entity's details", {"iri": _HEART}),
-    ToolDefinition(browse_hierarchy, "Browse the hierarchies from their roots", {"hierarchy": "classes"}),
+    ToolDefinition(
+        browse_hierarchy,
+        "Browse the hierarchies from their roots or from a specified entity",
+        {"hierarchy": "classes"},
+    ),
     ToolDefinition(find_usages, "Find an entity's usages", {"iri": _HEART, "page_size": 5}),
     ToolDefinition(list_individuals, "List individuals", {"class_iri": _HEART}),
     ToolDefinition(find_mentions, "Find the entities a text mentions", {"text": "The heart pumps blood to the lungs."}),
