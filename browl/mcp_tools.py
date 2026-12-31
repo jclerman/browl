@@ -11,7 +11,6 @@ neither access nor whether an ontology is served, as the endpoint does so before
 raise.
 """
 
-import math
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -66,8 +65,14 @@ from browl.documented import Documented
 from browl.links import EntityLink
 from browl.owl import Annotation as AxiomAnnotation
 from browl.owl import AnyAxiom, manchester_text
+from browl.pager import page_count
 from browl.pages import cut_text, front_href, route_href
 from browl.rdf import IRI
+from browl.search import MAX_OFFSET
+from browl.tasks import task_group
+
+type NoSubject = Literal["none"]
+"""The type of `NO_SUBJECT`."""
 
 MAX_TEXT_CHARS = 2_000
 """The longest text a tool gives of one annotation value or axiom; a longer one is cut short, and the result says so."""
@@ -84,7 +89,7 @@ ONTOLOGY_ANNOTATIONS = 20
 SUBJECT_AXIOMS = 5
 """The most axioms `find_usages` gives of each entity that uses the one asked about."""
 
-NO_SUBJECT = "none"
+NO_SUBJECT: NoSubject = "none"
 """The `subject` of `find_usages` that asks for the usages with no single subject: no IRI, as it has no scheme."""
 
 
@@ -251,6 +256,8 @@ class SearchHits(Paged):
     """A page of the entities that a search found, best first.
 
     Attributes:
+        next_page: The next page's number; null if this is the last, or the last that can be given, as
+            `omissions_and_tips` then says.
         total_exact: Whether `total` is exact; if not, there are at least that many.
         results: The entities.
     """
@@ -260,9 +267,12 @@ class SearchHits(Paged):
 
 
 class EntityDetails(Paged):
-    """An entity's details. `total` is the longer of its annotations' and its axioms' counts, which share the pages.
+    """An entity's details. Its annotations and its axioms share the pages.
 
     Attributes:
+        next_page: The next page's number; null if this is the last, or if it isn't known whether there are more, as
+            `omissions_and_tips` then says.
+        total: The larger of `annotation_total` and `axiom_total`, or the one that's known; 0 if neither is.
         entity: The entity.
         undeclared: Whether the ontology uses it without declaring it, as some do annotation properties.
         equivalents: Its equivalent classes.
@@ -487,25 +497,39 @@ def _slice[T](items: Sequence[T], page: int, page_size: int) -> Sequence[T]:
     return items[(page - 1) * page_size : page * page_size]
 
 
+def _missing(what: str, too_many: bool, again: str) -> str:
+    """Return the note on an entity's annotations or axioms that a result hasn't.
+
+    Args:
+        what: Which they are.
+        too_many: Whether there are too many to give. If not, reading them failed, which may not last.
+        again: What to do in that case.
+    """
+    if too_many:
+        return f"The {what} aren't given: there are too many."
+    return f"The {what} couldn't be read, because of a temporary problem on the site. {again}"
+
+
 type _Flat = tuple[AnnotationText, list[IRI]]
 """An annotation, and the IRIs it mentions."""
 
 
-def _flat_annotations(panel: AnnotationsPanel, first: int, last: int, notes: _Notes) -> tuple[list[_Flat], int | None]:
+def _flat_annotations(
+    panel: AnnotationsPanel, first: int, last: int, notes: _Notes, again: str
+) -> tuple[list[_Flat], int | None]:
     """Return an annotations panel's annotations from one number to another, in its order, and how many there are.
 
-    None, with a note, if the panel hasn't them.
+    None, with a note, if the panel hasn't them; `again` is as for `_missing`.
     """
     if panel.groups is None:
-        why = "there are too many" if panel.too_many else "they couldn't be read just now; try again later"
-        notes.add(f"The annotations aren't given: {why}.")
+        notes.add(_missing("annotations", panel.too_many, again))
         return [], None
     if panel.annotations_left_out is not None:
         notes.add("The annotations' own annotations, such as their sources, couldn't be given.")
     pairs = [(group.property, value) for group in panel.groups for value in group.values]
     flat: list[_Flat] = []
     for property_, value in pairs[first:last]:
-        mentioned = [each.property.iri for each in value.annotations[:MAX_SHOWN_ANNOTATIONS]]
+        mentioned = [iri for each in value.annotations[:MAX_SHOWN_ANNOTATIONS] for iri in each.iris()]
         if isinstance(value, IRIValue):
             text, language = str(value.iri), None
             mentioned.append(value.iri)
@@ -531,7 +555,8 @@ async def ontology_info(context: Context) -> OntologyResult:
     request = _request(context)
     ontology = await read_ontology(request, await request.app.state.jobs.current())
     notes = _Notes(request)
-    flat, total = _flat_annotations(ontology.annotations, 0, ONTOLOGY_ANNOTATIONS, notes)
+    again = "To get them, call ontology_info again."
+    flat, total = _flat_annotations(ontology.annotations, 0, ONTOLOGY_ANNOTATIONS, notes, again)
     if total is not None and total > ONTOLOGY_ANNOTATIONS:
         notes.add(
             f"Only the first {ONTOLOGY_ANNOTATIONS} of the ontology's {total} annotations. Its page has them all."
@@ -605,9 +630,16 @@ async def search(
     notes = _Notes(request)
     if not found.items:
         notes.add("Nothing matches. Try a synonym, a shorter query, or exact=false and no types.")
+    next_page = _next(page, page_size, found.total)
+    if next_page is not None and page * page_size > MAX_OFFSET:  # what `read_search` refuses
+        next_page = None
+        notes.add(
+            "There are more results, but no page after this one can be given. To narrow the search, use a longer query,"
+            " exact=true or types."
+        )
     return SearchHits(
         page=page,
-        next_page=_next(page, page_size, found.total),
+        next_page=next_page,
         total=found.total,
         total_exact=found.total_exact,
         results=[
@@ -630,15 +662,16 @@ async def search(
 
 
 def _axioms_page(
-    axioms: EntityAxioms, page: int, page_size: int, notes: _Notes
+    axioms: EntityAxioms, page: int, page_size: int, notes: _Notes, again: str
 ) -> tuple[list[SectionAxiom], list[IRI], int | None]:
     """Return a page of an entity's axioms, the IRIs they mention, and how many there are.
 
-    None, with a note, if they can't be given.
+    None, with a note, if they can't be given; `again` is as for `_missing`.
     """
     if axioms.sections is None:
-        why = "there are too many" if axioms.too_many else "they couldn't be read just now; try again later"
-        notes.add(f"The axioms aren't given: {why}. find_usages gives those of other entities that mention it.")
+        notes.add(_missing("axioms", axioms.too_many, again))
+        if axioms.too_many:
+            notes.add("find_usages gives the axioms of other entities that mention this one.")
         return [], [], None
     if axioms.annotations_left_out is not None:
         notes.add("The axioms' annotations, such as their sources, couldn't be given.")
@@ -680,13 +713,20 @@ async def get_entity(
     request = _request(context)
     state = await request.app.state.jobs.current()  # one, so that all of it is of one generation
     header = await read_header(request, state, iri)
-    panel = await read_entity_annotations(request, state, iri)
-    axioms = await read_entity_axioms(request, state, iri)
+    async with task_group() as group:
+        panel_task = group.create_task(read_entity_annotations(request, state, iri))
+        axioms_task = group.create_task(read_entity_axioms(request, state, iri))
+    panel, axioms = panel_task.result(), axioms_task.result()
     notes = _Notes(request)
-    flat, annotation_total = _flat_annotations(panel, (page - 1) * page_size, page * page_size, notes)
-    axiom_texts, mentioned, axiom_total = _axioms_page(axioms, page, page_size, notes)
-    total = max(annotation_total or 0, axiom_total or 0)
-    if page > max(1, math.ceil(total / page_size)):
+    again = (
+        "So this page is incomplete, and there may be more pages. To get the rest, call get_entity again with"
+        f" page={page}."
+    )
+    flat, annotation_total = _flat_annotations(panel, (page - 1) * page_size, page * page_size, notes, again)
+    axiom_texts, mentioned, axiom_total = _axioms_page(axioms, page, page_size, notes, again)
+    known = [count for count in (annotation_total, axiom_total) if count is not None]
+    total = max(known, default=0)
+    if len(known) == 2 and page > page_count(total, page_size):  # else the page may be one of those not counted
         raise page_past(page)
     if (next_page := _next(page, page_size, total)) is not None:
         notes.add(f"There are more annotations or axioms: call get_entity again with page={next_page}.")
@@ -763,7 +803,7 @@ async def browse_hierarchy(
         shown = "parents"
         parents = await read_parents(request, state, iri, hierarchy)
         total = len(parents.parents)
-        if page > max(1, math.ceil(total / page_size)):
+        if page > page_count(total, page_size):
             raise page_past(page)
         nodes = list(_slice(parents.parents, page, page_size))
         if parents.more:
@@ -782,10 +822,10 @@ async def find_usages(
     context: Context,
     iri: IRIArgument,
     subject: Annotated[
-        IRI | Literal["none"] | None,
+        IRI | NoSubject | None,
         Field(
-            description="To get all the usages by one entity, its IRI; or none for the axioms with no single subject."
-            " Leave it out to list every entity that uses iri."
+            description=f"To get all the usages by one entity, its IRI; or {NO_SUBJECT} for the axioms with no single"
+            " subject. Leave it out to list every entity that uses iri."
         ),
     ] = None,
     page: PageArgument = 1,
@@ -948,7 +988,11 @@ async def find_mentions(
     ],
     types: Annotated[
         list[EntityType] | None,
-        Field(min_length=1, description="Find only entities of these types, e.g. class to leave out relations."),
+        Field(
+            min_length=1,
+            max_length=len(EntityType),  # as `MentionsRequest` has it
+            description="Find only entities of these types, e.g. class to leave out relations.",
+        ),
     ] = None,
     low_confidence: Annotated[
         bool, Field(description="Whether to also match less exact names, such as broad and related synonyms.")

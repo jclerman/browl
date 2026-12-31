@@ -15,6 +15,8 @@ The endpoint is a route, not a mounted app: a mounted one would have its own `ap
 reads and the links depend.
 """
 
+import inspect
+import sqlite3
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlsplit
@@ -65,13 +67,18 @@ _NEEDS_TOKEN = f"Every tool but {', '.join(sorted(_OPEN_TOOLS))} needs an API to
 """Which tools need a token, unless none does (`AUTH_DISABLED`)."""
 
 
+def _token_advice(app: FastAPI) -> str:
+    """Return how a model is to help a user whose client has no token, to follow what says that it needs one."""
+    return (
+        f"tell the user how to get one, at {api_access_url(app)}, and to put it in their AI app's settings for this MCP"
+        " server, as the header Authorization: Bearer <token>. Never ask for the token, and tell them not to paste it"
+        " in the chat."
+    )
+
+
 def access_advice(app: FastAPI) -> str:
     """Return what a model is told where tools need a token and the client sent none, by them and by `ontology_info`."""
-    return (
-        f"{_NEEDS_TOKEN}, and this connection has none. Tell the user how to get one, at"
-        f" {api_access_url(app)}, and to put it in their AI app's settings for this MCP server, as the header"
-        " Authorization: Bearer <token>. Don't ask for the token, and tell them not to paste it in the chat."
-    )
+    return f"{_NEEDS_TOKEN}, and this connection has none. To use them, {_token_advice(app)}"
 
 
 def instructions(app: FastAPI) -> str:
@@ -80,12 +87,7 @@ def instructions(app: FastAPI) -> str:
     access = (
         "No API token is needed."
         if settings.auth_disabled
-        else (
-            f"{_NEEDS_TOKEN}. If a tool says that this connection"
-            f" has none, tell the user how to get one, at {api_access_url(app)}, and to put it in their AI app's"
-            " settings for this MCP server, as the header Authorization: Bearer <token>. Never ask for the token, and"
-            " tell them not to paste it in the chat."
-        )
+        else f"{_NEEDS_TOKEN}. If a tool says that this connection has none, {_token_advice(app)}"
     )
     return (
         f"Search and read the ontology served at {absolute_url(app, '/')}: its classes, properties and individuals,"
@@ -117,7 +119,10 @@ class ToolServer(MCPServer[None]):
         refusal: str | None = request.state.mcp_refusal
         if refusal is not None and name not in _OPEN_TOOLS:
             raise ToolError(refusal)
-        job: JobState = await request.app.state.jobs.current()
+        try:
+            job: JobState = await request.app.state.jobs.current()
+        except (sqlite3.Error, OSError) as error:
+            raise UnexpectedToolError(_UNEXPECTED) from error
         if job.site != SiteState.AVAILABLE:  # as `SiteGate` has it, which lets the endpoint through
             raise ToolError(unavailable_detail(job.site))
         self._check_names(name, arguments)
@@ -160,7 +165,7 @@ def tool_server(app: FastAPI) -> ToolServer:
         log_level=None,  # `browl.logs` configures logging
     )
     for tool in TOOLS:
-        server.add_tool(tool.run, title=tool.title, annotations=READ_ONLY)
+        server.add_tool(tool.run, title=tool.title, description=inspect.getdoc(tool.run), annotations=READ_ONLY)
     return server
 
 

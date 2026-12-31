@@ -106,7 +106,7 @@ def _list_text(text: str | None) -> str | None:
         return None
     normalized = normalize(encodable(text))
     if not normalized:
-        raise ValueError("the text is blank; leave q out to list every entity")
+        raise ValueError("the text is blank; leave it out to list every entity")
     return normalized
 
 

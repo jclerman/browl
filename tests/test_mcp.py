@@ -1,6 +1,7 @@
 """Tests for the MCP endpoint, its tools, and the page that documents them (P-76; U-61; DESIGN.md §2.13)."""
 
 import gzip
+import inspect
 import json
 import logging
 import re
@@ -19,16 +20,21 @@ from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.types import CallToolResult, TextContent, Tool
 
+import browl.api_models
 import browl.api_reads
 import browl.mcp_endpoint
 import browl.mcp_tools
 from browl.api_mentions import max_body_bytes
+from browl.api_models import LeftOut
+from browl.api_reads import MAX_PAGE, ReadError
 from browl.api_tokens import new_token
 from browl.derived import NotCurrentError
-from browl.enums import EntityType, JobStage, Role, TokenType
+from browl.enums import EntityType, JobStage, ReadFailure, Role, TokenType
 from browl.mcp_tools import MAX_SHOWN_ANNOTATIONS, MAX_TEXT_CHARS, SUBJECT_AXIOMS, TOOLS
 from browl.pages import api_access_url, mcp_url
-from browl.rdf import RDFS
+from browl.precache.values import OBO_IN_OWL
+from browl.rdf import OWL, RDFS
+from browl.search import MAX_OFFSET
 from tests import test_download
 from tests.helpers import (
     AUTH_ON,
@@ -52,7 +58,13 @@ SITE = "http://example.org"
 NS = "http://example.org/axioms#"
 CLASS, INDIVIDUAL, OBJECT_PROPERTY = EntityType.CLASS, EntityType.NAMED_INDIVIDUAL, EntityType.OBJECT_PROPERTY
 SUB_CLASS = f"{RDFS}subClassOf"
+EQUIVALENT = f"{OWL}equivalentClass"
 LABEL = f"{RDFS}label"
+VERSION_TRIPLES = f"""
+<{SITE}/axioms> <{OWL}versionIRI> <{SITE}/axioms/1.0> .
+<{SITE}/axioms> <{OWL}versionInfo> "1.0" .
+"""
+"""What the test ontology's header lacks."""
 MODES = ("auto", "legacy")
 """The SDK client's ways to connect: by the current protocol, and by the handshake of the older ones."""
 GATED = [tool.name for tool in TOOLS if not tool.open]
@@ -133,11 +145,64 @@ def tools_of(client: TestClient, token: str | None = None, mode: str = "auto") -
     return connect(client, use, token, mode)
 
 
+def check_paging(
+    client: TestClient, tool: str, items: Callable[[Any], list[Any]], in_order: bool = True, **arguments: object
+) -> None:
+    """Check that a tool's pages of one item, followed by `next_page`, together have what one large page has.
+
+    Args:
+        client: The client.
+        tool: The tool.
+        items: Returns a page's items.
+        in_order: Whether they have it in its order too.
+        arguments: The tool's other arguments.
+    """
+    whole = get(client, tool, page_size=50, **arguments)
+    assert whole["next_page"] is None
+    assert len(items(whole)) > 1
+    found: list[Any] = []
+    page: int | None = 1
+    while page is not None:
+        part = get(client, tool, page=page, page_size=1, **arguments)
+        assert (part["page"], part["total"]) == (page, whole["total"])
+        assert len(items(part)) <= 1
+        found += items(part)
+        assert part["next_page"] in (page + 1, None)
+        page = part["next_page"]
+    assert sorted(found, key=json.dumps) == sorted(items(whole), key=json.dumps)
+    if in_order:
+        assert found == items(whole)
+
+
+def check_named(result: Any, axioms: list[Any]) -> None:
+    """Check that a result's `entities` have the name and page of every entity its axioms or annotations mention."""
+    named = {each["iri"]: each for each in result["entities"]}
+    texts = [text for each in axioms for text in (each.get("axiom", ""), *each["annotations"])]
+    # A rule's variables aren't entities.
+    mentioned = {iri for text in texts for iri in re.findall(r"(?<!Variable\()<([^>]+)>", text)}
+    values = {each["value"] for each in axioms if each.get("value", "").startswith(NS)}
+    assert mentioned | values
+    for iri in mentioned | values:
+        assert named[iri]["url"].startswith(f"{SITE}/") and named[iri]["name"]
+
+
 @contextmanager
 def serving(settings: Mapping[str, object] = {}) -> Iterator[TestClient]:
     """Yield a client of an app with a class, `http://example.org/x`, loaded; it doesn't follow redirects."""
     with TestClient(make_app(settings=settings), follow_redirects=False) as client:
         load_onto(client)
+        yield client
+
+
+@contextmanager
+def serving_entities(entities: list[tuple[str, EntityType]], **stage: Any) -> Iterator[TestClient]:
+    """Yield a client of an app that serves these entities, given as `derived_stage` takes them, with CURIEs."""
+    built = derived_stage(entities, f"{SITE}/onto", "Onto", curies=True, **stage)
+    with TestClient(make_app(settings={"EXTRA_PREFIXES": {"ex": f"{SITE}/"}})) as client:
+        jobs = client.app.state.jobs
+        jobs.register(JobStage.PRE_CACHING, built)
+        client.call(jobs.start)
+        client.call(jobs.wait)
         yield client
 
 
@@ -158,7 +223,8 @@ def secured(data_dir: Path) -> Iterator[TestClient]:
 @pytest.fixture(scope="module")
 def axioms(jvm: None, fuseki_url: str, tmp_path_factory: pytest.TempPathFactory) -> Iterator[TestClient]:
     """Yield a client of an app that serves the test ontology, with every kind of axiom, from Fuseki."""
-    with serving_dataset(fuseki_url, ontology_ntriples(), tmp_path_factory.mktemp("mcp")) as test_client:
+    ntriples = ontology_ntriples() + VERSION_TRIPLES.encode()
+    with serving_dataset(fuseki_url, ntriples, tmp_path_factory.mktemp("mcp")) as test_client:
         yield test_client
 
 
@@ -221,6 +287,7 @@ def test_no_token(secured: TestClient, mode: str) -> None:
     for advice in (to_get_access, *(text_of(refused(secured, each, mode)) for each in GATED)):
         assert f"{SITE}/_browl/api-access" in advice
         assert "settings" in advice and "not to paste it in the chat" in advice
+        assert "Never ask for the token" in advice
 
 
 def refused(client: TestClient, tool: str, mode: str = "auto", **arguments: object) -> CallToolResult:
@@ -372,9 +439,20 @@ def test_stateless(client: TestClient) -> None:
     assert response.headers["Content-Type"].startswith("application/json")
     assert "Mcp-Session-Id" not in response.headers
     assert client.get(MCP, headers={"Accept": "text/event-stream"}).status_code == 405
-    current = HEADERS | {"MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "subscriptions/listen"}
-    listen = client.post(MCP, json=LIST | {"method": "subscriptions/listen"}, headers=current)
-    assert listen.status_code != 200
+    version = "2026-07-28"
+    protocol = "io.modelcontextprotocol"
+    meta = {f"{protocol}/protocolVersion": version, f"{protocol}/clientCapabilities": {}}
+    params = {"_meta": meta, "notifications": {"toolsListChanged": True}}
+    listen = LIST | {"method": "subscriptions/listen", "params": params}
+    current = HEADERS | {"MCP-Protocol-Version": version, "Mcp-Method": "subscriptions/listen"}
+
+    async def subscribe() -> httpx2.Response:
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=client.app)) as http:
+            with anyio.fail_after(10):  # a subscription would be answered for as long as the client stays
+                return await http.post(mcp_url(client.app), json=listen, headers=current)
+
+    response = client.call(subscribe)
+    assert (response.status_code, response.json()["error"]["message"]) == (404, "Method not found")
 
 
 def test_under_root_path(data_dir: Path) -> None:
@@ -444,7 +522,34 @@ def test_unexpected_error(
     with caplog.at_level(logging.ERROR):
         message = error(client, "search", query="x")
     assert message == browl.mcp_endpoint._UNEXPECTED
-    assert "secret" in caplog.text
+    assert logged_causes(caplog, "search") == ["RuntimeError('secret')"]
+
+
+def logged_causes(caplog: pytest.LogCaptureFixture, tool: str) -> list[str]:
+    """Return the causes of a tool's unexpected errors that the SDK logged."""
+    message = f"Tool {tool!r} raised an unexpected exception"
+    errors = [record.exc_info[1] for record in caplog.records if record.getMessage() == message and record.exc_info]
+    return [repr(error.__cause__) for error in errors if error is not None]
+
+
+def test_job_state_unreadable(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Check that a client learns nothing of why the job state couldn't be read, once the site gate has read it."""
+
+    async def fail() -> None:
+        raise sqlite3.OperationalError("secret")
+
+    async def then_fail(*args: object) -> object:
+        monkeypatch.setattr(client.app.state.jobs, "current", fail)
+        return object()  # access, whatever it is
+
+    monkeypatch.setattr(browl.mcp_endpoint, "token_access", then_fail)  # after the site gate, before the tool
+    body = LIST | {"method": "tools/call", "params": {"name": "search", "arguments": {"query": "x"}}}
+    with caplog.at_level(logging.ERROR):
+        result = post(client, body).json()["result"]
+    assert (result["isError"], result["content"][0]["text"]) == (True, browl.mcp_endpoint._UNEXPECTED)
+    assert logged_causes(caplog, "search") == ["OperationalError('secret')"]
 
 
 @pytest.mark.parametrize(
@@ -473,8 +578,9 @@ def test_unexpected_error(
         ("browse_hierarchy", {"iri": f"{SITE}/x", "hierarchy": "object-properties"}, "it's in: classes."),
         ("browse_hierarchy", {"iri": f"{SITE}/x", "direction": "parents", "page": 2}, "Page 2 is past the last."),
         ("list_individuals", {"class_iri": f"{SITE}/onto"}, "The entity isn't a class. Give a class's IRI"),
-        ("list_individuals", {"query": " "}, "blank"),
+        ("list_individuals", {"query": " "}, "the text is blank; leave it out to list every entity"),
         ("find_mentions", {"text": "x", "types": []}, "types"),
+        ("find_mentions", {"text": "x", "types": ["class"] * (len(EntityType) + 1)}, "types"),
         ("no_such_tool", {}, "no_such_tool"),
     ],
 )
@@ -483,6 +589,47 @@ def test_errors(client: TestClient, tool: str, arguments: dict[str, object], mes
     text = error(client, tool, **arguments)
     if message is not None:
         assert message in text
+
+
+BOUNDS: Mapping[tuple[str, str], tuple[int, int]] = {
+    ("search", "page_size"): (1, 50),
+    ("get_entity", "page_size"): (1, 100),
+    ("browse_hierarchy", "page_size"): (1, 100),
+    ("find_usages", "page_size"): (1, 50),
+    ("list_individuals", "page_size"): (1, 100),
+    ("find_mentions", "max_mentions"): (1, 500),
+    **{(tool, "page"): (1, MAX_PAGE) for tool in GATED if tool != "find_mentions"},
+}
+"""The least and the most that each tool's numbers may be."""
+
+
+def test_bounds(client: TestClient) -> None:
+    """Check that every number a tool takes has bounds, and that one outside them is refused, naming the argument."""
+    numbers = {
+        (tool.name, name)
+        for tool in tools_of(client)
+        for name, argument in tool.input_schema.get("properties", {}).items()
+        if argument.get("type") == "integer"
+    }
+    assert numbers == BOUNDS.keys()
+    for (tool, name), (least, most) in BOUNDS.items():
+        others = dict(ARGUMENTS[tool])
+        assert not call(client, tool, others | {name: least}).is_error
+        for value in (least - 1, most + 1):
+            assert re.search(rf"\b{name}\b", error(client, tool, **others | {name: value})), (tool, name)
+        if name != "page":  # there's no such page
+            assert not call(client, tool, others | {name: most}).is_error
+
+
+def test_usages_too_large(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a model is told how to get usages that are too large to give at once."""
+
+    async def fail(*args: object) -> None:
+        raise ReadError(500, "The page's usages are too large to give.", ReadFailure.USAGES_TOO_LARGE)
+
+    monkeypatch.setattr(browl.mcp_tools, "read_usage_page", fail)
+    message = "The page's usages are too large to give. Ask for fewer, with a smaller page_size."
+    assert error(client, "find_usages", iri=f"{SITE}/x") == message
 
 
 # The tools' results. The JSON API gives the same data, so its own tests cover more of the cases.
@@ -498,6 +645,18 @@ def test_ontology_info(axioms: TestClient) -> None:
     assert info["axiom_counts"] == served["axiom_counts"]
     [label] = [each for each in info["annotations"] if each["property_iri"] == LABEL]
     assert label["value"] == "Axioms & <friends>"
+    assert (info["version_iri"], info["version"]) == (f"{SITE}/axioms/1.0", "1.0")
+    assert info["loaded_at"] == served["meta"]["loaded_at"].replace("Z", "+00:00")
+    assert info["omissions_and_tips"] == []
+
+
+def test_ontology_info_cut_short(axioms: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that only the first of many annotations of the ontology are given, with a note."""
+    every = get(axioms, "ontology_info")["annotations"]
+    monkeypatch.setattr(browl.mcp_tools, "ONTOLOGY_ANNOTATIONS", 1)
+    info = get(axioms, "ontology_info")
+    assert info["annotations"] == every[:1] != every
+    assert info["omissions_and_tips"] == ["Only the first 1 of the ontology's 2 annotations. Its page has them all."]
 
 
 @pytest.mark.usefixtures("data_dir")
@@ -515,11 +674,12 @@ def test_ontology_info_downloads(gzipped: bool) -> None:
     assert (file["size"], file["gzipped_size"]) == sizes
 
 
-def test_get_entity(axioms: TestClient) -> None:
+@pytest.mark.parametrize("name", ["Dog", "Kidney"])  # the first has no annotations, the second annotated ones
+def test_get_entity(axioms: TestClient, name: str) -> None:
     """Check that an entity's details have all that the JSON API gives, over its pages, each entity named."""
-    iri = f"{NS}Dog"
+    iri = f"{NS}{name}"
     first = get(axioms, "get_entity", iri=iri, page_size=2)
-    assert first["entity"]["url"] == f"{SITE}/axioms#Dog"
+    assert first["entity"]["url"] == f"{SITE}/axioms#{name}"
     assert (first["page"], first["next_page"]) == (1, 2)
     assert first["omissions_and_tips"] == ["There are more annotations or axioms: call get_entity again with page=2."]
     pages = [first]
@@ -534,13 +694,62 @@ def test_get_entity(axioms: TestClient) -> None:
     assert first["axiom_total"] == len(expected) > 2
     panel = axioms.get(f"{API}/entity/annotations", params={"iri": iri}).json()
     values = [value.get("lexical", value.get("iri")) for group in panel["groups"] for value in group["values"]]
-    assert [each["value"] for page in pages for each in page["annotations"]] == values
+    annotations = [each for page in pages for each in page["annotations"]]
+    assert [each["value"] for each in annotations] == values
+    assert first["annotation_total"] == len(values) == (0 if name == "Dog" else 3)
+    if name == "Kidney":
+        assert [(each["language"], each["annotations"]) for each in annotations] == [
+            ("fr", [f'<{NS}note> "en français"']),
+            (None, [f'<{NS}note> "a source"', f'<{NS}note> "second"']),
+            (None, [f"<{NS}remark> <{NS}Organ>"]),
+        ]
+        assert [f'<{NS}note> "restricted"'] in [each["annotations"] for each in found]
     for page in pages:
-        names = {each["iri"]: each for each in page["entities"]}
-        for axiom in page["axioms"]:
-            for mentioned in re.findall(r"<([^>]+)>", axiom["axiom"]):
-                if mentioned.startswith(NS):
-                    assert names[mentioned]["url"].startswith(f"{SITE}/")
+        check_named(page, [*page["annotations"], *page["axioms"]])
+
+
+def test_get_entity_reads_at_once(axioms: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that an entity's annotations and axioms are read at the same time, not one after the other."""
+    names = ("read_entity_annotations", "read_entity_axioms")
+    started = {name: anyio.Event() for name in names}
+
+    def together(name: str) -> None:
+        real = getattr(browl.mcp_tools, name)
+
+        async def read(*args: Any) -> Any:
+            started[name].set()
+            with anyio.fail_after(10):
+                for each in started.values():
+                    await each.wait()
+            return await real(*args)
+
+        monkeypatch.setattr(browl.mcp_tools, name, read)
+
+    for name in names:
+        together(name)
+    assert get(axioms, "get_entity", iri=f"{NS}Kidney")["annotation_total"] == 3
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "items"),
+    [
+        ("get_entity", {"iri": f"{NS}Kidney"}, lambda page: page["annotations"]),
+        ("get_entity", {"iri": f"{NS}Kidney"}, lambda page: page["axioms"]),
+        ("browse_hierarchy", {}, lambda page: page["nodes"]),
+        ("browse_hierarchy", {"iri": f"{NS}Animal"}, lambda page: page["nodes"]),
+        ("find_usages", {"iri": f"{NS}Animal"}, lambda page: page["usages"]),
+        ("find_usages", {"iri": f"{NS}Animal", "subject": f"{NS}Dog"}, lambda page: page["usages"][0]["axioms"]),
+        ("find_usages", {"iri": f"{NS}partOf", "subject": "none"}, lambda page: page["usages"][0]["axioms"]),
+        ("list_individuals", {}, lambda page: page["individuals"]),
+        ("search", {"query": "a"}, lambda page: page["results"]),
+    ],
+)
+def test_paging(
+    axioms: TestClient, tool: str, arguments: Mapping[str, object], items: Callable[[Any], list[Any]]
+) -> None:
+    """Check that each tool's pages have everything, once and in order, in each of its modes."""
+    # One subject's usages are put on pages in one order, and each page's sorted in another (`browl.usage_axioms`).
+    check_paging(axioms, tool, items, in_order="subject" not in arguments, **arguments)
 
 
 def test_get_entity_one_generation(axioms: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -576,6 +785,7 @@ def test_find_usages(axioms: TestClient) -> None:
     assert [each["total"] for each in found["usages"]] == [each["usages"] for each in served["items"]]
     assert all(len(each["axioms"]) <= SUBJECT_AXIOMS for each in found["usages"])
     assert None in subjects
+    check_named(found, [axiom for each in found["usages"] for axiom in each["axioms"]])
     for subject in (*[each for each in subjects if each is not None][:2], None):
         whole = get(axioms, "find_usages", iri=iri, subject=subject or "none", page_size=50)
         [group] = whole["usages"]
@@ -603,10 +813,6 @@ def test_list_individuals(axioms: TestClient) -> None:
     served = axioms.get(f"{API}/individuals").json()
     assert [each["iri"] for each in everyone["individuals"]] == [each["iri"] for each in served["items"]]
     assert everyone["total"] == served["total"] > 1
-    one = get(axioms, "list_individuals", page_size=1)
-    assert (len(one["individuals"]), one["next_page"]) == (1, 2)
-    name = everyone["individuals"][0]["name"]
-    assert name in [each["name"] for each in get(axioms, "list_individuals", query=name[:3])["individuals"]]
     class_ = next(each["types"][0]["iri"] for each in everyone["individuals"] if each["types"])
     members = get(axioms, "list_individuals", class_iri=class_, query="x")
     of_class = axioms.get(f"{API}/class/individuals", params={"iri": class_}).json()
@@ -631,14 +837,38 @@ def organs(data_dir: Path) -> Iterator[TestClient]:
     """Yield a client of an app that serves `ENTITIES`, with a small hierarchy, names and CURIEs."""
     values = [(iri, LABEL, name, "en") for iri, (name, _) in NAMES.items() if name is not None]
     edges = [(f"{SITE}/{name}", SUB_CLASS, f"{SITE}/Organ") for name in ("Heart", "Lung", "pun")]
-    stage = derived_stage(
-        ENTITIES, f"{SITE}/onto", "Onto", names=NAMES, edges=edges, annotation_values=values, curies=True
-    )
-    with TestClient(make_app(settings={"EXTRA_PREFIXES": {"ex": f"{SITE}/"}})) as client:
-        jobs = client.app.state.jobs
-        jobs.register(JobStage.PRE_CACHING, stage)
-        client.call(jobs.start)
-        client.call(jobs.wait)
+    with serving_entities(ENTITIES, names=NAMES, edges=edges, annotation_values=values) as client:
+        yield client
+
+
+@pytest.fixture
+def varied(data_dir: Path) -> Iterator[TestClient]:
+    """Yield a client of an app whose entities have what `organs`' don't.
+
+    A class, `leaf`, has three parents, one of them deprecated, and another with two equivalents. Another, `kind`, has
+    three instances, one of them deprecated. `leaf` has a broad synonym, "greenery", and the ontology is named "Onto".
+    """
+    parents = [f"{SITE}/{name}" for name in ("bush", "plant", "tree")]
+    equivalents = [f"{SITE}/{name}" for name in ("herb", "shrub")]
+    leaf, kind = f"{SITE}/leaf", f"{SITE}/kind"
+    individuals = [f"{SITE}/{name}" for name in ("oak", "holm-oak", "pine")]
+    iris = [*parents, *equivalents, leaf, kind, *individuals]
+    names = {iri: (iri.rpartition("/")[2].replace("-", " "), None) for iri in iris}
+    values: list[tuple[str, str, str, str | None]] = [(iri, LABEL, name, None) for iri, (name, _) in names.items()]
+    edges = [(leaf, SUB_CLASS, parent) for parent in parents]
+    edges += [(parents[0], EQUIVALENT, each) for each in equivalents]
+    with serving_entities(
+        [(iri, INDIVIDUAL if iri in individuals else CLASS) for iri in iris],
+        names=names,
+        edges=edges,
+        types=[(iri, kind) for iri in individuals],
+        deprecated=[parents[2], individuals[1]],
+        annotation_values=[
+            *values,
+            (leaf, f"{OBO_IN_OWL}hasBroadSynonym", "greenery", None),
+            (f"{SITE}/onto", LABEL, "Onto", None),
+        ],
+    ) as client:
         yield client
 
 
@@ -693,19 +923,116 @@ def test_search_exact(data_dir: Path, query: str, exact: bool, names: list[str])
         f"{SITE}/0002": "left aortic valve",
         f"{SITE}/0003": "valve of the aortic root",
     }
-    stage = derived_stage(
-        [(iri, EntityType.CLASS) for iri in named],
-        f"{SITE}/onto",
-        "Onto",
+    with serving_entities(
+        [(iri, CLASS) for iri in named],
         names={iri: (name, None) for iri, name in named.items()},
         annotation_values=[(iri, LABEL, name, "en") for iri, name in named.items()],
-        curies=True,
-    )
-    with TestClient(make_app(settings={"EXTRA_PREFIXES": {"ex": f"{SITE}/"}})) as client:
-        client.app.state.jobs.register(JobStage.PRE_CACHING, stage)
-        client.call(client.app.state.jobs.start)
-        client.call(client.app.state.jobs.wait)
+    ) as client:
         assert [each["name"] for each in get(client, "search", query=query, exact=exact)["results"]] == names
+
+
+def test_search_past_limit(data_dir: Path) -> None:
+    """Check that `search` offers no page that it refuses, and says that there are more results, just if there are."""
+    count = MAX_OFFSET + 11  # one more than pages of 10 can give
+    names = {f"{SITE}/{number}": (f"part {number}", None) for number in range(count)}
+    values = [(iri, LABEL, name, None) for iri, (name, _) in names.items()]
+    with serving_entities([(iri, CLASS) for iri in names], names=names, annotation_values=values) as client:
+        arguments = {"query": "part", "page_size": 10}
+        last = MAX_OFFSET // 10 + 1
+        before = get(client, "search", page=last - 1, **arguments)
+        assert (before["next_page"], before["omissions_and_tips"]) == (last, [])
+        found = get(client, "search", page=last, **arguments)
+        assert (len(found["results"]), found["total"], found["next_page"]) == (10, count, None)
+        [tip] = found["omissions_and_tips"]
+        assert "no page after this one can be given" in tip and "narrow the search" in tip
+        assert "Search can't page past" in error(client, "search", page=last + 1, **arguments)
+        whole = get(client, "search", query="part", page_size=50, page=MAX_OFFSET // 50 + 1)
+        assert (len(whole["results"]), whole["next_page"], whole["omissions_and_tips"]) == (11, None, [])
+
+
+def test_search_total_not_exact(organs: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a search says whether it counted every result."""
+    assert get(organs, "search", query="heart")["total_exact"] is True
+    monkeypatch.setattr(browl.api_reads, "MAX_COUNT", 1)
+    assert get(organs, "search", query="heart")["total_exact"] is False
+
+
+def test_paging_derived(varied: TestClient) -> None:
+    """Check the pages of what the test ontology has too little of: parents, and a class's individuals, or by name."""
+    check_paging(varied, "browse_hierarchy", lambda page: page["nodes"], iri=f"{SITE}/leaf", direction="parents")
+    check_paging(varied, "list_individuals", lambda page: page["individuals"], class_iri=f"{SITE}/kind")
+    check_paging(varied, "list_individuals", lambda page: page["individuals"], query="oak")
+
+
+def test_list_individuals_query(varied: TestClient) -> None:
+    """Check that `query` leaves out the individuals that it doesn't match."""
+
+    def names(**arguments: object) -> list[str]:
+        return [each["name"] for each in get(varied, "list_individuals", **arguments)["individuals"]]
+
+    assert names() == ["holm oak", "oak", "pine"]
+    assert names(query="oak") == ["holm oak", "oak"]
+    assert names(query="hol") == ["holm oak"]
+
+
+def test_deprecated(varied: TestClient) -> None:
+    """Check that every tool says which entities are deprecated, and that `deprecated` leaves out the others."""
+
+    def flags(items: list[Any]) -> dict[str, bool]:
+        return {each["name"]: each["deprecated"] for each in items}
+
+    parents = get(varied, "browse_hierarchy", iri=f"{SITE}/leaf", direction="parents")["nodes"]
+    assert flags(parents) == {"bush": False, "plant": False, "tree": True}
+    individuals = get(varied, "list_individuals")["individuals"]
+    assert flags(individuals) == {"holm oak": True, "oak": False, "pine": False}
+    for name, deprecated in (("tree", True), ("plant", False)):
+        assert get(varied, "get_entity", iri=f"{SITE}/{name}")["entity"]["deprecated"] is deprecated
+
+    def searched(**arguments: object) -> dict[str, bool]:
+        return flags(get(varied, "search", query="oak", **arguments)["results"])
+
+    assert searched() == {"oak": False, "holm oak": True}
+    assert searched(deprecated=False) == {"oak": False}
+    assert searched(deprecated=True) == {"holm oak": True}
+
+    def mentioned(**arguments: object) -> dict[str, bool]:
+        found = get(varied, "find_mentions", text="A tree or a plant", **arguments)["mentions"]
+        return flags([entity for each in found for entity in each["entities"]])
+
+    assert mentioned() == {"tree": True, "plant": False}
+    assert mentioned(deprecated=False) == {"plant": False}
+
+
+def test_equivalents(varied: TestClient, axioms: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that an entity's and a node's equivalents are given, or with many, the first, with a note."""
+
+    def node() -> tuple[list[str], list[str]]:
+        found = get(varied, "browse_hierarchy", iri=f"{SITE}/leaf", direction="parents")
+        [bush] = [each for each in found["nodes"] if each["name"] == "bush"]
+        return [each["name"] for each in bush["equivalents"]], found["omissions_and_tips"]
+
+    def entity() -> tuple[list[str], list[str]]:
+        found = get(axioms, "get_entity", iri=f"{NS}LivingThing")
+        return [each["iri"].removeprefix(NS) for each in found["equivalents"]], found["omissions_and_tips"]
+
+    assert node() == (["herb", "shrub"], [])
+    assert entity() == (["Adult", "Vertebrate"], [])
+    monkeypatch.setattr(browl.mcp_tools, "MAX_SHOWN_EQUIVALENTS", 1)
+    note = "A class with more than 1 equivalent classes has only the first. Its page (url) has more."
+    assert node() == (["herb"], [note])
+    assert entity() == (["Adult"], [note])
+
+
+def test_find_mentions_options(varied: TestClient) -> None:
+    """Check that broad synonyms, and the ontology itself, are found just if asked for, and how names fit."""
+
+    def confidences(**arguments: object) -> dict[str, str]:
+        found = get(varied, "find_mentions", text="Onto has a leaf in its greenery", **arguments)["mentions"]
+        return {each["text"]: each["entities"][0]["confidence"] for each in found}
+
+    assert confidences() == {"leaf": "exact"}
+    assert confidences(low_confidence=True) == {"leaf": "exact", "greenery": "low"}
+    assert confidences(types=["ontology", "class"]) == {"Onto": "exact", "leaf": "exact"}
 
 
 def test_browse_hierarchy(organs: TestClient) -> None:
@@ -795,6 +1122,14 @@ def test_links_elsewhere_relative(organs: TestClient) -> None:
 def test_cut_short(axioms: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that long texts and lists of annotations are cut short, with a note of where to get them whole."""
     assert (MAX_TEXT_CHARS, MAX_SHOWN_ANNOTATIONS) == (2_000, 10)
+    whole = get(axioms, "get_entity", iri=f"{NS}Kidney")
+    monkeypatch.setattr(browl.mcp_tools, "MAX_SHOWN_ANNOTATIONS", 1)
+    found = get(axioms, "get_entity", iri=f"{NS}Kidney")
+    assert [each["annotations"] for each in found["annotations"]] == [
+        each["annotations"][:1] for each in whole["annotations"]
+    ]
+    [note] = found["omissions_and_tips"]
+    assert "more than 1 annotations of its own has only the first" in note and f"{SITE}{API}/docs" in note
     monkeypatch.setattr(browl.mcp_tools, "MAX_TEXT_CHARS", 10)
     found = get(axioms, "get_entity", iri=f"{NS}Dog")
     assert all(len(each["axiom"]) <= 10 for each in found["axioms"])
@@ -802,22 +1137,78 @@ def test_cut_short(axioms: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     assert "is cut short" in note and f"{SITE}{API}/docs" in note
 
 
-@pytest.mark.parametrize("too_many", [True, False])
-def test_panels_missing(axioms: TestClient, monkeypatch: pytest.MonkeyPatch, too_many: bool) -> None:
-    """Check that annotations or axioms that can't be given are said to be, and not taken for none."""
+@pytest.mark.parametrize("why", LeftOut)
+def test_annotations_left_out(axioms: TestClient, monkeypatch: pytest.MonkeyPatch, why: LeftOut) -> None:
+    """Check that a result says that annotations' or axioms' own annotations couldn't be given."""
 
-    async def no_annotations(*args: Any) -> Any:
+    def leave_out(name: str) -> None:
+        real = getattr(browl.mcp_tools, name)
+
+        async def read(*args: Any) -> Any:
+            return (await real(*args)).model_copy(update={"annotations_left_out": why})
+
+        monkeypatch.setattr(browl.mcp_tools, name, read)
+
+    for name in ("read_entity_annotations", "read_entity_axioms", "read_usage_page", "read_subject_usage_page"):
+        leave_out(name)
+    assert get(axioms, "get_entity", iri=f"{NS}Kidney")["omissions_and_tips"] == [
+        "The annotations' own annotations, such as their sources, couldn't be given.",
+        "The axioms' annotations, such as their sources, couldn't be given.",
+    ]
+    for arguments in ({}, {"subject": f"{NS}Dog"}):
+        [note] = get(axioms, "find_usages", iri=f"{NS}Animal", **arguments)["omissions_and_tips"]
+        assert "The axioms' annotations couldn't be given" in note
+
+
+def lose(monkeypatch: pytest.MonkeyPatch, panel: str, too_many: bool) -> None:
+    """Have an entity's annotations or axioms not be given: because there are too many, or reading them failed."""
+
+    async def annotations(*args: Any) -> Any:
         return browl.api_models.AnnotationsPanel(groups=None, too_many=too_many, entities={})
 
-    async def none(request: Any, state: Any, iri: Any) -> Any:
+    async def axioms(request: Any, state: Any, iri: Any) -> Any:
         return browl.api_models.EntityAxioms(iri=iri, sections=None, too_many=too_many, entities={})
 
-    monkeypatch.setattr(browl.mcp_tools, "read_entity_annotations", no_annotations)
-    monkeypatch.setattr(browl.mcp_tools, "read_entity_axioms", none)
-    found = get(axioms, "get_entity", iri=f"{NS}Dog")
-    assert (found["annotation_total"], found["axiom_total"]) == (None, None)
-    why = "there are too many" if too_many else "couldn't be read just now"
-    assert len(found["omissions_and_tips"]) == 2 and all(why in note for note in found["omissions_and_tips"])
+    monkeypatch.setattr(browl.mcp_tools, f"read_entity_{panel}", {"annotations": annotations, "axioms": axioms}[panel])
+
+
+@pytest.mark.parametrize("too_many", [True, False])
+@pytest.mark.parametrize("number", [1, 2, 3, 4])  # the last is past what the other panel has
+@pytest.mark.parametrize(("lost", "kept"), [("annotations", "axioms"), ("axioms", "annotations")])
+def test_panel_missing(
+    axioms: TestClient, monkeypatch: pytest.MonkeyPatch, lost: str, kept: str, number: int, too_many: bool
+) -> None:
+    """Check that where annotations or axioms can't be given, the others are, on any page, and what a model is told.
+
+    To try again, if reading them failed, but not if there are too many.
+    """
+    whole = get(axioms, "get_entity", iri=f"{NS}Kidney")
+    lose(monkeypatch, lost, too_many)
+    found = get(axioms, "get_entity", iri=f"{NS}Kidney", page=number, page_size=1)
+    assert found[kept] == whole[kept][number - 1 : number]
+    assert (found[lost], found[f"{lost.removesuffix('s')}_total"]) == ([], None)
+    assert (found["total"], found[f"{kept.removesuffix('s')}_total"]) == (3, 3)
+    assert found["next_page"] == (number + 1 if number < 3 else None)
+    note, *others = found["omissions_and_tips"]
+    if too_many:
+        assert note == f"The {lost} aren't given: there are too many."
+        assert not any(f"again with page={number}." in each or "temporary" in each for each in others)
+    else:
+        assert f"The {lost} couldn't be read, because of a temporary problem on the site." in note
+        assert "this page is incomplete, and there may be more pages" in note
+        assert f"call get_entity again with page={number}." in note
+
+
+@pytest.mark.parametrize("too_many", [True, False])
+def test_panels_missing(axioms: TestClient, monkeypatch: pytest.MonkeyPatch, too_many: bool) -> None:
+    """Check that where neither annotations nor axioms can be given, a result says so, not that there are none."""
+    for panel in ("annotations", "axioms"):
+        lose(monkeypatch, panel, too_many)
+    found = get(axioms, "get_entity", iri=f"{NS}Kidney", page=2)
+    totals = [found[name] for name in ("annotation_total", "axiom_total", "total", "next_page")]
+    assert totals == [None, None, 0, None]
+    why = "there are too many" if too_many else "call get_entity again with page=2"
+    assert [why in note for note in found["omissions_and_tips"][:2]] == [True, True]
 
 
 # The tools' definitions, and the page.
@@ -829,6 +1220,7 @@ def test_definitions(client: TestClient) -> None:
         assert tool.annotations is not None
         assert (tool.annotations.read_only_hint, tool.annotations.destructive_hint) == (True, False)
         assert tool.title and tool.description
+        assert tool.description == inspect.getdoc(getattr(browl.mcp_tools, tool.name))  # without its indentation
         assert "context" not in tool.input_schema.get("properties", {})
         for name, argument in tool.input_schema.get("properties", {}).items():
             assert argument.get("description"), (tool.name, name)
@@ -851,6 +1243,8 @@ def test_descriptions_name_own_fields(client: TestClient) -> None:
     fields = set().union(*(names(tool, "properties") for tool in tools))
     for tool in tools:
         named = set(re.findall(r"`(\w+)`", json.dumps([tool.description, tool.input_schema, tool.output_schema])))
+        # Nor any class of browl's, which only its developers know.
+        assert not [name for name in named if hasattr(browl.api_models, name)], tool.name
         # It may also name a value of its own that's another tool's field, such as `exact`.
         assert named & fields <= names(tool, "properties") | names(tool, "enum"), tool.name
 
@@ -923,6 +1317,7 @@ def test_page_public(secured: TestClient) -> None:
     text, links, _ = content(secured)
     assert f"at {SITE}{MCP}." in text
     assert text.count("Needs no API token.") == 1
+    assert "The examples are from Uberon" in text
     assert links["API access"] == "/_browl/api-access"
     assert content(secured, "/_browl/api-access")[1]["Its tools"] == PAGE
     schema = secured.get(f"{API}/openapi.json").json()
@@ -943,4 +1338,5 @@ def test_access_page(data_dir: Path, auth: bool) -> None:
     command = f'claude mcp add --scope user --transport http ontology "{SITE}{MCP}"'
     assert (f'{command} --header "Authorization: Bearer browl_…"' in text) == auth
     assert command in text
+    assert ("Use a read-only token" in text) == auth
     assert ("Can't: ChatGPT on the web" in text) == auth
