@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{# How to use the JSON API, and what this viewer does next to get access (U-60, `browl.api_access`). #}
+{# Whom to ask: `ACCESS_CONTACT`, if it's set. Never an admin's address from the settings or the Users page. #}
+{% macro administrator() -%}
+the site's administrator
+{%- if contact is not none %} (<a href="{{ contact.href }}">{{ contact.text | visible_iri }}</a>){% endif %}
+{%- endmacro %}
+{% block title %}API access{% endblock %}
+{% block content %}
+<div class="api-access">
+<h1>API access</h1>
+<p>Programs can read this site's ontology as JSON, through its API at <code dir="ltr">{{ api_url }}</code>.
+  <a href="{{ api_docs }}">The API's docs</a> list its routes.</p>
+{% if auth_disabled %}
+<p>Sign-in is off on this site, so the API needs no token.</p>
+{% else %}
+<h2>Sending a token</h2>
+<p>A few routes are open to everyone. The others need an API token, sent with each request in the
+  <code>Authorization</code> header. For example:</p>
+<p><code dir="ltr">curl -H "Authorization: Bearer browl_…" "{{ api_url }}/classes"</code></p>
+<h2>Getting a token</h2>
+{% if role is not none %}
+<p>Your account has access. Create and revoke your tokens on the <a href="{{ tokens }}">API tokens</a> page.</p>
+{% elif user is not none %}
+<p>You're signed in as {{ user }}, which has no access yet. Ask {{ administrator() }} to add this account. You can then
+  create your own tokens.</p>
+<p>If another account of yours has access, <a href="{{ sign_in }}">sign in with that one</a>.</p>
+{% else %}
+<p>Ask {{ administrator() }} for access. They can do either of these:</p>
+<ul>
+  <li>Add your Google account, so you can sign in and create your own tokens.</li>
+  <li>Create a token and send it to you.</li>
+</ul>
+<p>If your account has been added already, <a href="{{ sign_in }}">sign in</a>.</p>
+{% endif %}
+{% endif %}
+</div>
+{% endblock %}

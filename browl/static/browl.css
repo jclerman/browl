@@ -540,7 +540,7 @@ code {
   padding: var(--sp-1) 0;
 }
 
-/* The tree links (and Admin): in the text's color, the accent on hover and focus. */
+/* The tree links, and browl's own (API and Admin): in the text's color, the accent on hover and focus. */
 .site-menu a {
   color: var(--fg);
 }
@@ -785,9 +785,25 @@ code {
       gap: 0 var(--sp-4);
     }
 
-    .role-link {
+    /* A line between the ontology's links and browl's own: API, and Admin. */
+    li:not(.own-link) + .own-link {
       padding-left: var(--sp-4);
       border-left: 1px solid var(--border);
+    }
+  }
+}
+
+/* Where the links don't fit beside the rest: all of them get a row of their own, under the name, the search box and the
+   bar's end, rather than the bar's end wrapping alone, to a third row in the narrowest windows. */
+@media (48rem <= width < 72rem) {
+  @supports selector(::details-content) {
+    .site-end {
+      order: 1;
+    }
+
+    .site-menu {
+      order: 2;
+      flex-basis: 100%;
     }
   }
 }
@@ -1195,6 +1211,12 @@ code {
 }
 
 .new-token .token {
+  overflow-wrap: anywhere;
+}
+
+/* The API access page: its URLs and its example request wrap anywhere, as a phone's screen is narrower than them. */
+.api-access {
+  max-width: var(--measure);
   overflow-wrap: anywhere;
 }
 

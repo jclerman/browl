@@ -48,8 +48,9 @@ STATUS = "/_browl/admin/status"
 TOKENS = "/_browl/admin/tokens"
 SEED = "seed@example.org"
 VISITOR = "visitor@example.org"
-ADMIN_LINK = f'<li class="role-link"><a href="{UPLOAD}"'
-TOKENS_LINK = f'<li class="role-link"><a href="{TOKENS}"'
+ADMIN_LINK = f'<li class="own-link"><a href="{UPLOAD}"'
+API_ACCESS = "/_browl/api-access"
+API_LINK = f'<li class="own-link"><a href="{API_ACCESS}"'
 PUBLIC_PAGES = ["/onto", "/_browl/tree/classes", "/_browl/search"]
 """The ontology's home page, a tree page, and the search page, all served once the fixtures' job has run."""
 
@@ -544,6 +545,7 @@ OPEN_ROUTES = {
     ("GET", "/_browl/search"),
     ("GET", "/_browl/individuals"),
     ("GET", "/_browl/load-progress"),
+    ("GET", API_ACCESS),
     ("GET", "/{_}"),
 }
 """The routes anyone may use, by method and path; a HEAD is its GET's. The static files, a mount, aren't routes."""
@@ -648,9 +650,9 @@ def test_user_sign_in(client: TestClient, google: FakeGoogle, data_dir: Path) ->
     for path in [TOKENS, *PUBLIC_PAGES]:
         page = client.get(path)
         assert page.status_code == 200, path
-        assert TOKENS_LINK in page.text
+        assert API_LINK in page.text
         links = set(re.findall(r'(?:href|action)="(/_browl/admin/[^"]*)"', page.text))
-        assert links == {TOKENS, SIGN_OUT} | ({f"{TOKENS}/revoke"} & links), path
+        assert links == {SIGN_OUT} | ({TOKENS, f"{TOKENS}/revoke"} if path == TOKENS else set()) & links, path
     page = client.get(UPLOAD)
     assert page.status_code == 403
     assert "user@example.org, which isn&#39;t an admin&#39;s account." in page.text
@@ -671,7 +673,7 @@ def test_user_sign_in(client: TestClient, google: FakeGoogle, data_dir: Path) ->
         (Role.USER, f"http://example.org{UPLOAD}", "/onto"),  # its refusal: they'd only be refused again
         (Role.USER, f"http://example.org/{'a' * 5000}", "/onto"),
         (Role.ADMIN, "http://example.org/other.org/y", UPLOAD),
-        (None, "http://example.org/other.org/y", TOKENS),  # which says they have no access
+        (None, "http://example.org/other.org/y", API_ACCESS),  # which says they have no access, and how to get it
     ],
 )
 def test_sign_in_returns(
@@ -692,18 +694,25 @@ def test_next_before_page(client: TestClient, google: FakeGoogle, data_dir: Path
     assert sign_in(client, google, "user@example.org", next=TOKENS).headers["Location"] == TOKENS
 
 
-def test_role_link_current(client: TestClient, google: FakeGoogle, data_dir: Path) -> None:
-    """Check that the bar marks its "Admin" link on every admin page, and "API tokens" on a user's, and nowhere else."""
+def test_own_links_current(client: TestClient, google: FakeGoogle, data_dir: Path) -> None:
+    """Check that the bar marks "Admin" on every admin page, and "API" on the API access page, and nowhere else.
+
+    For a user, whose only page under `admin/` is their API tokens, that's marked "API" too; for an admin, "Admin".
+    """
     add_account(data_dir, "user@example.org", Role.USER)
-    current = re.compile(r'<li class="role-link"><a href="[^"]*" aria-current="page">([^<]*)</a>')
+    current = re.compile(r'<li class="own-link"><a href="[^"]*" aria-current="page">([^<]*)</a>')
     named = re.compile(r'<span class="current-browse">: ([^<]*)</span>')  # by the menu's button, on narrow screens
     pages = [UPLOAD, "/_browl/admin/status", "/_browl/admin/users", TOKENS]
-    marked = {SEED: {path: ["Admin"] for path in pages}, "user@example.org": {TOKENS: ["API tokens"], UPLOAD: []}}
-    unmarked: dict[str, list[str]] = {"/onto": [], "/_browl/search": []}
+    marked: dict[str, dict[str, list[str]]] = {
+        SEED: {path: ["Admin"] for path in pages},
+        "user@example.org": {TOKENS: ["API"], UPLOAD: []},
+        VISITOR: {TOKENS: [], UPLOAD: []},
+    }
+    everyone: dict[str, list[str]] = {API_ACCESS: ["API"], "/onto": [], "/_browl/search": []}
     for email, expected in marked.items():
         client.cookies.clear()
         client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, email))
-        for path, labels in (expected | unmarked).items():
+        for path, labels in (expected | everyone).items():
             text = client.get(path).text
             assert (current.findall(text), named.findall(text)) == (labels, labels), (email, path)
         assert not current.search(client.get("/_browl/tree/classes").text)
@@ -748,13 +757,14 @@ def test_sign_in_accounts_unreadable(
         connection.execute("DROP TABLE account")
         connection.execute("DROP TABLE sign_out")
     response = client.get(CALLBACK, params={"code": "the-code", "state": query["state"]})
-    assert (response.status_code, response.headers["Location"]) == (303, TOKENS)
+    assert (response.status_code, response.headers["Location"]) == (303, API_ACCESS)
     assert "Couldn't read the accounts" in caplog.text
 
 
 def test_sign_in_no_role(client: TestClient, google: FakeGoogle) -> None:
-    """Check that someone with no role who signs in is told so, and how to get one."""
-    assert sign_in(client, google, VISITOR).headers["Location"] == TOKENS
+    """Check that someone with no role who signs in lands on the API access page, and is refused the tokens page."""
+    assert sign_in(client, google, VISITOR).headers["Location"] == API_ACCESS
+    assert f"{VISITOR}, which has no access yet." in client.get(API_ACCESS).text
     page = client.get(TOKENS)
     assert page.status_code == 403
     assert f"{VISITOR}, which hasn&#39;t been given access. An admin can add it" in page.text

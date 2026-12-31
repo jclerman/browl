@@ -338,7 +338,7 @@ def test_admin_nav(client: TestClient) -> None:
         assert 'aria-label="Admin"' in page
         assert f'<a href="{path}" aria-current="page">' in page
         assert page.count('aria-current="page"') == 2
-        assert '<li class="role-link"><a href="/_browl/admin/upload" aria-current="page">Admin</a>' in page
+        assert '<li class="own-link"><a href="/_browl/admin/upload" aria-current="page">Admin</a>' in page
 
 
 @pytest.mark.parametrize(

@@ -21,6 +21,7 @@ import idna.core
 import jinja2
 import regex
 from fastapi import APIRouter, HTTPException, status
+from starlette.applications import Starlette
 from starlette.datastructures import MutableHeaders
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -33,6 +34,7 @@ from browl.job_view import progress_context
 from browl.jobs import JobState
 from browl.owl import manchester_lines
 from browl.search import MAX_QUERY_CHARS
+from browl.settings import Settings
 from browl.static import static_url
 from browl.tabs import with_query
 from browl.urls import FALLBACK_PATH
@@ -153,6 +155,10 @@ API_PATH = "api"
 
 SEARCH_PATH = "search"
 """The search route's path under the reserved prefix (`browl.search_page`), which the navigation bar's box opens."""
+
+API_ACCESS_PATH = "api-access"
+"""The path under the reserved prefix of the page that says how to get API access (`browl.api_access`), which the
+navigation bar links, and the API's refusals name."""
 
 SUGGEST_PARAM = "suggest"
 """The query parameter that asks for the autocomplete fragment, as `suggest=1`, rather than the search page."""
@@ -333,6 +339,20 @@ def route_href(request: Request, name: str, query: Mapping[str, str] | None = No
     return f"{link}?{urllib.parse.urlencode(query)}" if query else link
 
 
+def absolute_url(app: Starlette, path: str) -> str:
+    """Return the absolute URL of a path from the app's root, by `BASE_URL`, not the request, which a proxy may change.
+
+    For links used outside browl's pages, such as in the API's responses and by Google.
+    """
+    settings: Settings = app.state.settings
+    return f"{str(settings.base_url).rstrip('/')}{path}"
+
+
+def api_access_url(app: Starlette) -> str:
+    """Return the absolute URL of the page that says how to get API access (`browl.api_access`)."""
+    return absolute_url(app, app.url_path_for("api_access_page"))
+
+
 def is_htmx(request: Request) -> bool:
     """Return whether htmx sent a request (`HX-Request`), which then gets a fragment or an htmx header, not a page."""
     return request.headers.get("HX-Request") == "true"
@@ -420,17 +440,21 @@ def frame_role(request: Request) -> FrameRole:
     return FrameRole(bool(getattr(request.state, "user", None)), getattr(request.state, "role", None))
 
 
-def _role_link(request: Request, role: Role) -> tuple[str, str, bool]:
-    """Return the link of the pages a role adds, its label, and whether the page shown is one of them.
+def _own_links(request: Request, role: Role | None) -> list[tuple[str, str, bool]]:
+    """Return the links of browl's own pages, each its URL, its label, and whether the page shown is one of its pages.
 
-    They're all the admin pages for an admin, and the API tokens page for a user.
+    "API", for everyone, is for the API access page, and for a user, their API tokens page too. For an admin, that's one
+    of the admin pages, which "Admin" is for.
     """
-    match role:
-        case Role.ADMIN:
-            route, label, pages = "upload_page", "Admin", f"/{request.app.state.settings.reserved_prefix}/admin"
-        case Role.USER:
-            route, label, pages = "tokens_page", "API tokens", str(request.app.url_path_for("tokens_page"))
-    return route_href(request, route), label, is_under(app_path(request.scope), pages)
+    path = app_path(request.scope)
+    api_pages = [str(request.app.url_path_for("api_access_page"))]
+    if role is Role.USER:
+        api_pages.append(str(request.app.url_path_for("tokens_page")))
+    links = [(route_href(request, "api_access_page"), "API", is_under_any(path, api_pages))]
+    if role is Role.ADMIN:
+        admin_pages = f"/{request.app.state.settings.reserved_prefix}/admin"
+        links.append((route_href(request, "upload_page"), "Admin", is_under(path, admin_pages)))
+    return links
 
 
 def frame_context(request: Request) -> dict[str, object]:
@@ -451,20 +475,20 @@ def frame_context(request: Request) -> dict[str, object]:
         *((tree_href(request, tree), tree.label, tree.slug == current) for tree in TREES),
         (href(request, f"{reserved}/{INDIVIDUALS_PATH}"), INDIVIDUALS_LABEL, current == INDIVIDUALS_PATH),
     ]
-    role_link = None if role.role is None else _role_link(request, role.role)
-    links = browse if role_link is None else [*browse, role_link]
+    own_links = _own_links(request, role.role)
     return {
         "frame": {
             "name": link.name,
             "home": home_href(request),
             "browse": browse,
-            "current_browse": next((label for _, label, is_current in links if is_current), None),
+            "current_browse": next((label for _, label, is_current in [*browse, *own_links] if is_current), None),
             "search": href(request, f"{reserved}/{SEARCH_PATH}"),
             "search_defaults": SEARCH_DEFAULTS,
             "advanced_search": href(request, with_query(f"{reserved}/{SEARCH_PATH}", SEARCH_DEFAULTS)),
             "suggest": href(request, f"{reserved}/{SEARCH_PATH}?{SUGGEST_PARAM}=1"),
             "max_query_chars": MAX_QUERY_CHARS,
-            "role_link": role_link,
+            "own_links": own_links,
+            "api_access": route_href(request, "api_access_page"),
             "is_admin": role.role is Role.ADMIN,
             "signed_in": role.signed_in,
             "sign_in": route_href(request, "sign_in"),

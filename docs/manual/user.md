@@ -123,8 +123,10 @@ On every page:
   ([Individuals](#individuals)). On a narrow screen they're under a **Browse** menu.
 - The **theme switch**: automatic (follow your browser or system setting), light or dark. Your choice is remembered
   in your browser. Pages always print in the light theme.
-- **Sign in**, for admins ([Administering browl](admin.md)) and [users of the JSON API](#using-the-json-api). Once signed
-  in, **Admin** or **API tokens**, and **Sign out**.
+- **API**: how programs can use the site's API, and how to get access to it ([Using the JSON API](#using-the-json-api)).
+  Admins also have an **Admin** link.
+- **Sign in**, for admins ([Administering browl](admin.md)) and [users of the JSON API](#using-the-json-api). Once you're
+  signed in, it's **Sign out**.
 
 ## Entity pages
 
@@ -354,11 +356,16 @@ elements and in `Link` headers, so a program needn't parse it to find them. JSON
 
 Programs can read what the pages show as JSON. The API's docs, at `/_browl/api/v1/docs`, are open to anyone, and
 [Administering browl](admin.md#the-json-api-and-its-tokens) describes its routes, such as `classes`, which lists every
-class, and `mentions`, which finds the entities that a text of yours mentions. Most of them need an API token:
+class, and `mentions`, which finds the entities that a text of yours mentions. Most of them need an API token.
+
+**API** in the navigation bar opens the **API access** page, at `/_browl/api-access`, which says what to do next to get
+one, and whom to ask if the site's operator has given a contact. It's open to anyone. The API's own refusals give its
+address too. To get a token:
 
 1. Ask an admin of the site to add your Google account's email address.
-2. Choose **Sign in** in the navigation bar, and sign in with that account. You return to the page you were on.
-   Then choose **API tokens** in the navigation bar.
+2. Choose **Sign in** in the navigation bar, and sign in with that account. You return to the page you were on, or if
+   the account hasn't been added yet, go to the API access page. Then choose **API** in the navigation bar, and
+   **API tokens** on that page.
 3. Give the token a label, such as the name of the program that will use it, and choose **Create**. Each of your tokens
    needs a label of its own.
 4. Copy the token at once, as it isn't shown again, and send it with each request:

@@ -151,15 +151,16 @@ def test_roles(data_dir: Path) -> None:
         assert info(client) == CacheInfo(hits=4, misses=4, maxsize=10, currsize=4)
     admin_link, tokens_link = (
         '<a href="/_browl/admin/upload">Admin</a>',
-        '<a href="/_browl/admin/tokens">API tokens</a>',
+        '<a href="/_browl/admin/tokens"',
     )
-    # Each frame's "Sign out", "Sign in", admin and tokens links.
-    parts = ("Sign out", ">Sign in</a>", admin_link, tokens_link)
+    api_link = '<a href="/_browl/api-access">API</a>'
+    # Each frame's "Sign out", "Sign in", admin and API links; none links the tokens page, which the API page does.
+    parts = ("Sign out", ">Sign in</a>", admin_link, api_link, tokens_link)
     assert [[part in page for part in parts] for page in pages.values()] == [
-        [False, True, False, False],
-        [True, False, False, False],
-        [True, False, False, True],
-        [True, False, True, False],
+        [False, True, False, True, False],
+        [True, False, False, True, False],
+        [True, False, False, True, False],
+        [True, False, True, True, False],
     ]
 
 

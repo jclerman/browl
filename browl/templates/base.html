@@ -89,10 +89,9 @@
           {% for link, label, current in frame.browse %}
           <li><a href="{{ link }}"{% if current %} aria-current="page"{% endif %}>{{ label }}</a></li>
           {% endfor %}
-          {% if frame.role_link is not none %}
-          {% set link, label, current = frame.role_link %}
-          <li class="role-link"><a href="{{ link }}"{% if current %} aria-current="page"{% endif %}>{{ label }}</a></li>
-          {% endif %}
+          {% for link, label, current in frame.own_links %}
+          <li class="own-link"><a href="{{ link }}"{% if current %} aria-current="page"{% endif %}>{{ label }}</a></li>
+          {% endfor %}
         </ul>
       </details>
       {# In the bar, not a footer, so it stays in view on an entity page, which fills the window (DESIGN.md §2.9). #}

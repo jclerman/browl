@@ -4,7 +4,7 @@ import logging
 import re
 from pathlib import Path
 
-from pydantic import AliasGenerator, Field, HttpUrl, SecretStr, ValidationInfo, field_validator
+from pydantic import AliasGenerator, Field, HttpUrl, SecretStr, TypeAdapter, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from browl.emails import canonical_email, parse_email
@@ -30,6 +30,7 @@ replaced after every render."""
 
 _RESERVED_PREFIX = re.compile(r"_[A-Za-z0-9._~-]+")  # one path segment of URL-safe characters
 _SIZE = re.compile(r"[1-9][0-9]*[kKmMgG]")  # -Xmx syntax, with a unit: a bare number would be bytes
+_HTTP_URL = TypeAdapter(HttpUrl)
 _SIZE_UNITS = {"k": 2**10, "m": 2**20, "g": 2**30}
 
 
@@ -137,6 +138,8 @@ class Settings(BaseSettings):
         oidc_client_secret: Google OAuth client secret (O-6).
         seed_admins: Admin email addresses, lowercased; they can't be changed or removed in the UI (O-6).
             `browl.accounts.AccountStore` compares them.
+        access_contact: Whom to ask for API access, shown publicly on the API access page: an email address, lowercased,
+            or an `http` or `https` URL (O-14). None if it's unset or empty.
         auth_disabled: Turns authentication off, for development only (O-7).
     """
 
@@ -189,6 +192,7 @@ class Settings(BaseSettings):
     oidc_client_id: str | None = None
     oidc_client_secret: SecretStr | None = None
     seed_admins: list[str] = []
+    access_contact: HttpUrl | str | None = None
     auth_disabled: bool = False
 
     @field_validator("base_url", "fuseki_url")
@@ -277,6 +281,25 @@ class Settings(BaseSettings):
             raise ValueError(f"not email addresses: {', '.join(invalid)}")
         confirm_unique([canonical_email(address) for address in addresses])
         return addresses
+
+    @field_validator("access_contact", mode="before")
+    @classmethod
+    def check_access_contact(cls, value: object) -> object:
+        """Read an `http` or `https` URL as an `HttpUrl`, and an email address as text; an empty value is unset (O-14).
+
+        A text that starts with a scheme is only ever a URL, as `parse_email` is loose: it takes `mailto:a@b.org`.
+        """
+        if not isinstance(value, str):
+            return value
+        text = value.strip()
+        if not text:
+            return None
+        try:
+            return _HTTP_URL.validate_python(text) if IRI_SCHEME.match(text) else parse_email(text)
+        except ValueError:  # pydantic's `ValidationError` is one
+            raise ValueError(
+                f"must be an email address, or a URL that starts with http:// or https://, not {text!r}"
+            ) from None
 
     # After the validators above: pydantic runs a field's validators in the order they're defined, so this sees the
     # normalized values, and e.g. "EN" and "en" count as duplicates.

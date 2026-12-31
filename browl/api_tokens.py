@@ -30,7 +30,7 @@ from browl.accounts import AccountStore, NotAllowedError, NotAUserError, OwnerIs
 from browl.auth import RoleNeededError, require_role, sign_in_required
 from browl.emails import canonical_email, parse_email
 from browl.enums import Role, TokenType
-from browl.pages import FORM_LIMITS, route_href, same_origin, templates
+from browl.pages import FORM_LIMITS, api_access_url, route_href, same_origin, templates
 from browl.settings import Settings
 from browl.token_labels import MAX_LABEL_CHARS, parse_label
 
@@ -53,6 +53,9 @@ bearer = HTTPBearer(
     description="An API token, which its owner, or an admin for a user or a service, creates on the API tokens page.",
 )
 """The API's `Authorization: Bearer …` header; absent or of another scheme, it's None, and a session may be used."""
+
+ONLY_ADMINS = "Only an admin may do this."
+"""Why the API refuses an account that isn't an admin's on an admin route."""
 
 _COLUMNS = "id, owner, issuer, type, label, created_at, last_used_at"
 """The columns of `api_token` that `ApiToken` holds, in its order."""
@@ -462,9 +465,26 @@ class TokenStore(StateStore):
             connection.execute("UPDATE api_token SET last_used_at = ? WHERE id = ?", (at.isoformat(), token.id))
 
 
-def refused(detail: str) -> HTTPException:
-    """Return the API's 401 for a request without valid credentials, saying what it needs."""
-    return HTTPException(status.HTTP_401_UNAUTHORIZED, detail, headers={"WWW-Authenticate": "Bearer"})
+def refused(request: Request, detail: str) -> HTTPException:
+    """Return the API's 401 for a request without valid credentials, saying what it needs, and where to get access."""
+    headers = {"WWW-Authenticate": "Bearer"}
+    return HTTPException(status.HTTP_401_UNAUTHORIZED, _with_api_access(request, detail), headers=headers)
+
+
+def forbidden(request: Request, detail: str, role: Role | None) -> HTTPException:
+    """Return the API's 403 for a request whose role doesn't allow it.
+
+    Args:
+        request: The request.
+        detail: Why.
+        role: The role it acts in; for None, an account with no role, the detail also says where to get access.
+    """
+    return HTTPException(status.HTTP_403_FORBIDDEN, detail if role is not None else _with_api_access(request, detail))
+
+
+def _with_api_access(request: Request, detail: str) -> str:
+    """Return a refusal's detail with the API access page's URL, last, so nothing after it reads as part of it."""
+    return f"{detail} How to get access: {api_access_url(request.app)}"
 
 
 async def checked_token(request: Request, given: str) -> Role:
@@ -487,7 +507,7 @@ async def checked_token(request: Request, given: str) -> Role:
         logger.exception("Couldn't check an API request's access in %s", tokens.path)
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Couldn't check the request's access.") from error
     if found is None:
-        raise refused("The API token isn't valid: it's unknown, revoked, or its owner's access has ended.")
+        raise refused(request, "The API token isn't valid: it's unknown, revoked, or its owner's access has ended.")
     token, role = found
     try:
         await asyncio.to_thread(tokens.used, token, datetime.now(UTC))
@@ -535,9 +555,10 @@ async def require_api_access(
         await checked_token(request, credentials.credentials)
     elif request.state.role is None:
         if request.state.user is not None:
-            raise HTTPException(status.HTTP_403_FORBIDDEN, "The account signed in has no access to the API.")
+            raise forbidden(request, "The account signed in has no access to the API.", None)
         raise refused(
-            "An API token (Authorization: Bearer …), or signing in with an account that has access, is required."
+            request,
+            "An API token (Authorization: Bearer …), or signing in with an account that has access, is required.",
         )
 
 
@@ -560,12 +581,13 @@ async def require_admin_access(
         if request.state.role is Role.ADMIN:
             return
         if request.state.user is not None:
-            raise HTTPException(status.HTTP_403_FORBIDDEN, "Only an admin may do this.")
-        raise refused("A read/write API token (Authorization: Bearer …), or an admin's session, is required.")
+            raise forbidden(request, ONLY_ADMINS, request.state.role)
+        raise refused(request, "A read/write API token (Authorization: Bearer …), or an admin's session, is required.")
     if settings.auth_disabled:
         return
-    if await checked_token(request, credentials.credentials) is not Role.ADMIN:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "This needs an admin's read/write API token.")
+    role = await checked_token(request, credentials.credentials)
+    if role is not Role.ADMIN:
+        raise forbidden(request, "This needs an admin's read/write API token.", role)
 
 
 async def page_sign_in_required(request: Request, error: Exception) -> Response:

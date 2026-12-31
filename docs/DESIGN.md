@@ -99,6 +99,7 @@ User's. Each one is marked **v1** or **Later**.
 | **U-41** · Each class page can list similar classes, ranked by similarity computed from the ontology's structure (graph embeddings of its axioms and hierarchies), at least as an option alongside any similarity from label text. | Later |
 | **U-42** · The main content of the pages is also available as JSON from a read-only API: an entity's header, annotations, logical axioms, direct parents and children, and Usage, plus search and the ontology's metadata. It returns the same data the pages show, from the same functions (see [2.13](#213-url-space-for-the-services-own-pages)). It also lists every entity, or those of one or more types, by name, to the end, optionally only those whose name has a word that starts with some text, or by deprecation, with the exact number in the list; the Advanced search page shows these lists too, without datatypes. _(P-60)_ It lists the properties search covers too. _(P-82)_ Where Usage gives only some of a subject's usages, it says so, and one subject's can be paged through to the end. _(P-79)_ | v1 |
 | **U-59** · An API user can call every read-only route of the API (U-42), but no admin route. They sign in with Google, and create and revoke their own API tokens, which are read-only. _(P-72)_ | v1 |
+| **U-60** · Anyone, or any program, refused by the API can find out how to get access: a public page gives the API's address and docs, how to send a token, and the viewer's own next step. Every page's navigation bar, the home page, the API's docs and its refusals lead there. _(P-75)_ | v1 |
 | **U-56** · The hierarchy trees and the hierarchy column can hide deprecated entities (U-46), at a visitor's choice. _(P-39 left it Later)_ | Later |
 | **U-57** · Search can be filtered by deprecation (U-46): only current entities, or only deprecated ones, on the Advanced search page, in the search box's suggestions and in the API. With a filter by type or deprecation, the page also lists entities without a search term. _(P-39's review, P-84)_ | v1 |
 | **U-43** · Ontology diff: show how two versions of an ontology differ, with each change in its local graph context. A new area of work, with its own requirements and open questions in [ONTOLOGY-DIFF.md](ONTOLOGY-DIFF.md). | Later |
@@ -138,6 +139,7 @@ User's. Each one is marked **v1** or **Later**.
 | **O-10** · The page cache size is configurable, in pages (default 2,000) and in MiB (default 64). _(Q13)_ | v1 |
 | **O-11** · Extra CURIE prefix mappings are configurable and override the ontology's own and the built-in ones. _(Q18b)_ | v1 |
 | **O-13** · The name properties, the language ranking (O-4, O-5) and the properties search leaves out (U-47) set in the environment are defaults. An admin's changes (A-11) override them for the ontology they were made for, by its IRI, and survive restarts. Ideally they're also kept for later uploads of the same ontology IRI; P-44 may leave that for later. _(P-44)_ | v1 |
+| **O-14** · Whom to ask for API access, an email address or a URL, is configurable, and shown publicly. Without it, no contact is shown, and admins' addresses never are. _(P-75)_ | v1 |
 | **O-12** · The object properties that get relation trees (U-38) are configurable. | Later |
 
 ### 1.5 Non-functional requirements
@@ -2865,11 +2867,12 @@ Every page has the same frame (U-27, U-28, U-29):
     schema's and the hook's build keys, so the derived database is rebuilt once, with no migration.
 - The full search page with type and property filters (U-10) is reached from the search box, by "All results…" or
   Enter (below, Search).
-- The bar has one link by role (`browl.pages.frame_context`), from `request.state.role`, which `browl.auth.RoleMark`
-  sets (2.11): "Admin" for a signed-in admin, to the upload page; "API tokens" for a user who isn't an admin, to their
-  only page. It's marked as the current page on any of those pages, as the tree links are on theirs. At the bar's end is
-  a small "Sign in" link; once signed in, "Sign out" is in its place. With `AUTH_DISABLED`, everyone is an admin, and
-  the bar has neither.
+- After a line, the bar has browl's own links (`browl.pages.frame_context`): "API" for everyone, to the API access page
+  (2.11), so it's easy to find, and "Admin" for a signed-in admin, to the upload page. Each is marked as the current page
+  on its pages, as the tree links are on theirs: "Admin" on every admin page, "API" on the API access page, and for a
+  user who isn't an admin, on their API tokens page too, which the API access page links. The role is
+  `request.state.role`, which `browl.auth.RoleMark` sets (2.11). At the bar's end is a small "Sign in" link; once signed
+  in, "Sign out" is in its place. With `AUTH_DISABLED`, everyone is an admin, and the bar has neither. _(P-75)_
   Pages have no footer: an entity page, filling the window, has no room for one.
 - _(#274)_ Before the sign-in or sign-out link, a small **theme switch**: automatic (the browser's setting), light or
   dark, a segmented control (`.segmented`, unrelated to the switches below): three icons in a pill (a half-filled
@@ -2891,9 +2894,10 @@ Every page has the same frame (U-27, U-28, U-29):
   SVG for the browser's setting, not the page's `color-scheme`, so `static/browl-wordmark.svg`, which follows
   `prefers-color-scheme` for the README, ignored the theme switch there. Chosen over the SVG inlined in every page. A
   test keeps the variants in step with it. The logo (`static/browl-logo.svg`) is every page's favicon.
-- On narrow screens, the tree links collapse into a menu: a `<details>` element, so it opens without JS.
+- On narrow screens (under 48rem), the tree links and browl's own collapse into a menu: a `<details>` element, so it
+  opens without JS. From there to 72rem, where they don't fit beside the rest, they have a row of their own under it.
 - **Look**: a quiet bar on its own tint (`--bar-bg`), chosen over the page's background, white and cooler neutrals.
-  The tree links, and Admin, are in the text's color (`--fg`), not underlined, and turn the accent color, underlined,
+  The tree links, API and Admin are in the text's color (`--fg`), not underlined, and turn the accent color, underlined,
   on hover and focus, in the bar and in the narrow screens' menu panel alike. "Advanced search" sits beside the box as
   words, small (`--text-sm`) and muted (4.8:1 on the bar, dark 5.2:1): an unlabeled filter icon in the box was less
   discoverable for domain experts. The search box has a magnifier at its start and, at its end, a hint of its `/`
@@ -3793,8 +3797,8 @@ How sign-in works (P-22, `browl.auth`):
   path of this app (no open redirect). Without one, an admin goes to the upload page, which shows the site's status
   too, and a user who isn't an admin stays on the page they signed in from. That's the sign-in request's `Referer`, as a
   link in the page would be stale once a tab changed the URL; it counts only if it's one of this site's, by `BASE_URL`,
-  outside `admin/`, else they go to the home page. An account with no role goes to the API tokens page, whose refusal
-  says it has none. Someone already signed in whose account has a role goes straight there,
+  outside `admin/`, else they go to the home page. An account with no role goes to the API access page (below), which
+  says it has none, and how to get one. Someone already signed in whose account has a role goes straight there,
   or to `next`, from the sign-in route, and from the callback too if they reach it again (a second sign-in tab, or
   Back), as Authlib keeps only the latest sign-in's state. The refusal pages' link to sign in with another account
   asks Google all the same (`?switch=1`). The routes are in `browl.auth`, beside the admin routes' guard.
@@ -3819,7 +3823,8 @@ How sign-in works (P-22, `browl.auth`):
   redirected (303) to sign in and back, on a GET; an htmx request, such as the status poll after the session expired,
   gets 401 with `HX-Refresh`, so the page reloads and its GET is redirected; any other request gets 401. A signed-in
   account without the role gets 403, and an htmx request 403 with `HX-Refresh`, so the status poll of an admin removed
-  meanwhile reloads to the refusal rather than polling on. The pages take no API token: a request with one gets JSON
+  meanwhile reloads to the refusal rather than polling on. The refusal of an account with no role links the API access
+  page. The pages take no API token: a request with one gets JSON
   instead of the redirect, 403 if the token is valid, else 401. The admin routes' pages and API docs are all covered;
   sign-in, the callback and sign-out are not.
 - **Sign-out** (`admin/sign-out`) is a POST, refused from another site's page like the upload (`Sec-Fetch-Site`), so
@@ -3937,7 +3942,9 @@ The **users page** (P-23, P-72; `browl.users_page`, `admin/users`) delivers A-7 
   repeated ones ("ci", "ci (2)").
 - **Refusals.** On an admin route, a valid token or session without enough access gets 403, and a missing or invalid one
   401 (or, for a page, the redirect to sign in). A token is invalid if it's unknown or revoked, or its owner has no role.
-  On the API's other routes, a signed-in account with no role gets 403 too.
+  On the API's other routes, a signed-in account with no role gets 403 too. Every 401, and every 403 for want of any
+  role, ends with the API access page's absolute URL: they're made in one place (`browl.api_tokens.refused` and
+  `forbidden`, which takes the role).
 - **Logging.** Each creation and revocation is logged with who did it (an account, or the API token used), and the
   token's number, label, owner and issuer, never the token. The label is quoted with any quotes in it escaped, so it
   can't pass for another owner. `browl.logs` sets up logging for the app, whose own lines uvicorn wouldn't show from
@@ -3946,6 +3953,23 @@ The **users page** (P-23, P-72; `browl.users_page`, `admin/users`) delivers A-7 
   token routes answer 409; its users routes work, as the users page does.
 - **Not included:** self-service sign-up, tokens that expire, permissions by route, a setting that seeds users who aren't
   admins, and rate limits (2.13, JSON API, Not done).
+
+**The API access page** _(P-75; `browl.api_access`, `api-access`; U-60, O-14)_ says how to use the API, and how to get
+access:
+
+- **It gives** the API's address, a link to its docs, how to send a token, and what the viewer does next. Someone not
+  signed in asks an admin, who can add their Google account or send them a token; an account with no role, which the page
+  names, asks an admin to add it, or signs in with another; a user or an admin goes to the API tokens page. With
+  `AUTH_DISABLED`, it says instead that the API needs no token.
+- **Whom to ask** is "the site's administrator", with `ACCESS_CONTACT` if it's set (2.12): an email address, as a
+  `mailto:` link, or a URL. Admins' addresses are never shown.
+- **It's public,** served even while no ontology is ready, as the API's docs are, and sent with `Cache-Control: no-store`
+  and kept out of the page cache, as it depends on the viewer.
+- **What leads there:** the navigation bar's "API" link and a line in the home page's Ontology panel, the same for
+  everyone; the API docs' description; the API's refusals, and the pages' refusal of an account with no role; and
+  signing in with such an account. The docs and the API's refusals give its absolute URL, from `BASE_URL`
+  (`browl.pages.absolute_url`), as the sign-in callback's is.
+- Asking for access through browl itself isn't included.
 
 ### 2.12 Configuration
 
@@ -3989,6 +4013,7 @@ validated at startup (`browl/settings.py`). Lists and mappings are given as JSON
 | `MAX_UPLOAD_BYTES` | `20000000000` (20 GB) | the largest upload accepted, decompressed; a gzipped one may be a fifth of it as sent (P-29a); A-2 |
 | `SANDBOX_SOCKET` | none; the Compose deployment sets it | the tool sandbox's Unix socket (`browl.sandbox`), where ROBOT and the OFN lister run (P-30); unset, they run in the app container, and startup logs a warning |
 | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `SEED_ADMINS` | none | required unless `AUTH_DISABLED`; O-6 |
+| `ACCESS_CONTACT` | none | whom to ask for API access, on the public API access page ([2.11](#211-authentication-and-admins)): an email address, or an `http` or `https` URL; empty is unset; O-14 (P-75) |
 | `AUTH_DISABLED` | `false` | O-7 |
 
 **The Compose deployment**: three services, `app`, `fuseki` and `sandbox` (2.4), and a one-shot `jobs-init`, which
@@ -4052,6 +4077,7 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 | `individuals` | _(P-48)_ The list of named individuals (U-18), `page=` and `panel=1` as on the Usage tab; "None." if the ontology has none, as a tree page has. See [2.9](#29-page-layout), Navigation bar |
 | `iri?iri=…` | Fallback entity URLs (Q1b) |
 | `hash?path=…&fragment=…` | The page for a hash URL's path and fragment, for the hash-IRI script ([2.3](#23-iri--url-mapping), Lookup); marked `noindex`, as its pages are at their hash URLs |
+| `api-access` | _(P-75)_ How to use the JSON API and get access to it, by who's viewing ([2.11](#211-authentication-and-admins)); public |
 | `load-progress` | The "loading" page's progress, an HTML fragment its htmx polls (below); marked `noindex`. Public, so it shows only what the page shows; a poll that finds the site would no longer serve "loading" gets `HX-Refresh`, which reloads the page (P-55) |
 | `download/{version}`, `download/{version}.gz` | _(P-61)_ A version of the ontology to download (U-37): `served`, `uploaded`, `uploaded-turtle` (an OFN upload in Turtle) or `reasoned`; plain, or gzipped; with `format=`, in an RDF format, converted on request (P-65). Sent with `Content-Security-Policy: default-src 'none'; sandbox`, so a browser that shows one, such as RDF/XML, runs nothing in it (P-65). Public, with no token, like the home page, and in the API's docs; 404 with JSON `{"detail": …}` for a version the load doesn't have, or whose file is gone. Streamed from the jobs volume, with an `ETag` from the file's SHA-256, `Last-Modified` from the load time, 304 Not Modified for a matching `If-None-Match` or `If-Modified-Since`, `HEAD`, and ranges where the file is on disk. See [2.4](#24-load-pipeline), Downloads |
 | `rdf?iri=…&format=…` | _(P-65)_ An entity's RDF to download (U-23), `format` one of `ttl` (the default), `rdfxml`, `nt` and `jsonld`, which alone chooses it (`Accept` is ignored); gzipped for a client that accepts gzip; public, and in the API's docs, like the downloads, with their `Content-Security-Policy`. See [2.8](#28-entity-pages), An entity's RDF |
@@ -4115,19 +4141,19 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 While there's no ontology the site can serve (2.4, Replacing the served load), every other URL (the ontology's pages,
 the other routes above, and paths nothing serves) gets the "loading" page if a load job runs, else the "not available"
 page (U-16). With one, every URL is served as usual, whatever the latest job does. `health`, `static/…`, `admin/…`,
-`load-progress`, and the API's `info`, docs and `users` routes are exempt. Both pages are 503 Service Unavailable with
-`Cache-Control: no-store`, so crawlers and caches treat the outage as temporary and keep the URLs. The loading page adds
-`Retry-After`, and at the same interval htmx polls `load-progress` for its progress, swapping it in place. Once a poll
-finds the site would no longer serve "loading" (no job runs, or the served load's derived database is current), the page
-reloads, as the admin status does, and `static/job-status.js` stops the polls (#203); while the site still would, as
-when another worker's rebuild hasn't started yet, or the job state can't be read, the polls go on without reloading. The
-reload is a GET of the page's URL (`location.replace`), so a POST the gate answered with the page isn't sent again; a
-URL with a fragment, which that would only scroll, reloads instead: browl's forms post to no fragment, so its page came
-by a GET. Without JS (U-17), a meta refresh in `<noscript>` reloads the page at that interval instead: a timed refresh
-for everyone would fail WCAG 2.2.1, Timing Adjustable (P-55). While a job runs, the page also shows the load's progress,
-as the admin status does (the stepper, and the running stage's details), without the uploaded file, the imports, the IRI
-a stage is on or a failure's reason, or none if it can't read the job state (P-31). Neither page says why the site is
-unavailable; the failure reason is shown only on the admin status (P-5).
+`load-progress`, `api-access`, and the API's `info`, docs and `users` routes are exempt. Both pages are 503 Service
+Unavailable with `Cache-Control: no-store`, so crawlers and caches treat the outage as temporary and keep the URLs. The
+loading page adds `Retry-After`, and at the same interval htmx polls `load-progress` for its progress, swapping it in
+place. Once a poll finds the site would no longer serve "loading" (no job runs, or the served load's derived database is
+current), the page reloads, as the admin status does, and `static/job-status.js` stops the polls (#203); while the site
+still would, as when another worker's rebuild hasn't started yet, or the job state can't be read, the polls go on
+without reloading. The reload is a GET of the page's URL (`location.replace`), so a POST the gate answered with the page
+isn't sent again; a URL with a fragment, which that would only scroll, reloads instead: browl's forms post to no
+fragment, so its page came by a GET. Without JS (U-17), a meta refresh in `<noscript>` reloads the page at that interval
+instead: a timed refresh for everyone would fail WCAG 2.2.1, Timing Adjustable (P-55). While a job runs, the page also
+shows the load's progress, as the admin status does (the stepper, and the running stage's details), without the uploaded
+file, the imports, the IRI a stage is on or a failure's reason, or none if it can't read the job state (P-31). Neither
+page says why the site is unavailable; the failure reason is shown only on the admin status (P-5).
 
 Pages link to the service's own routes by root-relative paths, never by URLs built from the request's scheme and
 `Host`, which a proxy may change and a client may forge (P-5).
@@ -4249,7 +4275,7 @@ Settled in P-33:
   a user, admin or not (for Swagger UI's "Try it out" on the same site); a token is valid while it's unrevoked and its
   owner, unless it's a service token, has a role ([2.11](#211-authentication-and-admins)). Without either, 401 with a
   JSON body; with the session of an account with no role, or on an admin route with a read-only token or the session of
-  a user who isn't an admin, 403.
+  a user who isn't an admin, 403. The 401s, and the 403s of an account with no role, say where to get access (2.11).
 - **Managing users and their tokens** _(P-73)_, for scripts.
   - **Only users who aren't admins.** A leaked read/write token mustn't give anyone admin access, or lock admins out. So
     the routes call the store's methods that can't do so, rather than checking first: `AccountStore.add_user` takes no
@@ -4547,6 +4573,7 @@ go into this document.
 | P-23 | Admin list management page and persistence | A-7 | P-22 | Done | [#19](https://github.com/jclerman/browl/issues/19) |
 | P-72 | API users: a role with read-only access to the JSON API, and one page where admins manage every user and their role; users' own tokens; service tokens; each token read-only or read/write, which only an admin's can be (2.11) | U-59, A-14, A-15 | P-22, P-23, P-33 | Done | [#346](https://github.com/jclerman/browl/issues/346) |
 | P-73 | Tokens that admins create for API users, on the admin pages and by script: admins see everyone's tokens and can revoke any user's, and admin-only API routes manage API users and their tokens (2.11, 2.13) | A-16 | P-72 | Done | [#349](https://github.com/jclerman/browl/issues/349) |
+| P-75 | A public page that says how to get API access, by who's viewing, with a contact the operator can set; linked from every page's navigation bar, the home page, the API's docs and its refusals; where an account with no role lands on signing in (2.9, 2.11, 2.12, 2.13) | U-60, O-14 | P-72, P-73 | Done | [#358](https://github.com/jclerman/browl/issues/358) |
 
 ### Phase 6: Hardening
 

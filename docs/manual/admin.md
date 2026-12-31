@@ -23,8 +23,10 @@ menu).
 
 Choose **Sign in** in the navigation bar and sign in with Google. If your browser is signed in to several Google
 accounts, Google asks which; choose the one your operator or another admin listed. A signed-in account that isn't an
-admin's is refused the admin pages. Signing in opens the Upload page for an admin. Anyone else returns to the page they
-were on, and has just the [API tokens](#the-json-api-and-its-tokens) page, linked in the navigation bar.
+admin's is refused the admin pages. Signing in opens the Upload page for an admin. A user who isn't an admin returns to
+the page they were on; their one page here is [API tokens](#the-json-api-and-its-tokens), linked from the **API access**
+page (**API** in the navigation bar). An account that no one has added goes to the API access page, which says how to get
+access.
 
 A sign-in lasts 12 hours. **Sign out** in the navigation bar ends your sign-ins on every device.
 
@@ -210,6 +212,10 @@ Anyone can browse the site without an account. The **Users** page lists the peop
 - A **User** can read the JSON API, and create read-only tokens for it ([below](#the-json-api-and-its-tokens)). They see
   no admin pages.
 - An **Admin** can do everything: load ontologies, manage users, and create tokens of every kind.
+
+People who need access are sent to the public **API access** page (**API** in the navigation bar), which tells them to ask
+the site's administrator. It gives a contact only if the operator has set one (`ACCESS_CONTACT`,
+[Settings](operator.md#settings)), and never shows an admin's address.
 
 **Seed admins**, set by the operator (`SEED_ADMINS`), come first; they can't be changed here. The others are listed with
 who added them and when.

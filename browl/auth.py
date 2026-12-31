@@ -30,6 +30,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from browl.accounts import AccountStore
 from browl.enums import Role
 from browl.pages import (
+    absolute_url,
     app_path,
     front_href,
     href,
@@ -180,9 +181,8 @@ class ExchangeLimit:
 
 
 def callback_url(app: Starlette) -> str:
-    """Return the sign-in callback's URL, from `BASE_URL`, not the request, which a proxy may change."""
-    settings: Settings = app.state.settings
-    return f"{str(settings.base_url).rstrip('/')}{app.url_path_for('oidc_callback')}"
+    """Return the sign-in callback's absolute URL."""
+    return absolute_url(app, app.url_path_for("oidc_callback"))
 
 
 def safe_next(value: str | None) -> str | None:
@@ -201,6 +201,11 @@ def safe_next(value: str | None) -> str | None:
 def sign_in_href(request: Request, next_path: str | None = None) -> str:
     """Return the link to sign in, then to return to a path relative to the app's root, if given."""
     return route_href(request, "sign_in", {"next": next_path} if next_path else None)
+
+
+def sign_in_again_href(request: Request) -> str:
+    """Return the link to sign in, or for someone signed in, to sign in with another account."""
+    return route_href(request, "sign_in", {"switch": "1"} if request.state.user is not None else None)
 
 
 def _page_before(request: Request) -> str | None:
@@ -240,8 +245,8 @@ def _signed_in_redirect(
     """Send someone signed in to `next`, or if none was asked for, to where their role starts.
 
     An admin starts at the upload page, which shows the site's status too. A user stays on the page they signed in
-    from, or if that's unknown, goes to the home page. Someone with no role goes to the API tokens page, whose refusal
-    says so.
+    from, or if that's unknown, goes to the home page. Someone with no role goes to the API access page, which says so,
+    and how to get one.
 
     Args:
         request: The request.
@@ -256,7 +261,7 @@ def _signed_in_redirect(
     elif role is Role.USER:
         target = href(request, page) if page is not None else front_href(request)
     else:
-        target = route_href(request, "tokens_page")
+        target = route_href(request, "api_access_page")
     return RedirectResponse(target, status.HTTP_303_SEE_OTHER, headers={"Cache-Control": "no-store"})
 
 
@@ -358,6 +363,8 @@ async def sign_in_required(request: Request, error: Exception) -> Response:
 async def role_needed(request: Request, error: Exception) -> Response:
     """Refuse a signed-in user without the role a page needs, with 403, saying what their account may do.
 
+    Someone with no role at all also gets a link to the API access page.
+
     An htmx request, such as the status poll of an admin removed meanwhile, gets `HX-Refresh`, so the page reloads
     and shows the refusal, rather than polling on with stale content.
     """
@@ -369,21 +376,36 @@ async def role_needed(request: Request, error: Exception) -> Response:
     else:
         title, access = "No access", "hasn't been given access. An admin can add it."
     message = f"You're signed in as {request.state.user}, which {access}"
-    return auth_page(request, title, message, status.HTTP_403_FORBIDDEN)
+    return auth_page(request, title, message, status.HTTP_403_FORBIDDEN, link_api_access=request.state.role is None)
 
 
 def auth_page(
-    request: Request, title: str, message: str, status_code: int, headers: dict[str, str] | None = None
+    request: Request,
+    title: str,
+    message: str,
+    status_code: int,
+    headers: dict[str, str] | None = None,
+    link_api_access: bool = False,
 ) -> Response:
-    """Return a page saying why sign-in failed or a page was refused, with a link to sign in.
+    """Return a page saying why sign-in failed or a page was refused, with a link to sign in (`sign_in_again_href`).
 
-    For someone signed in, the link is to sign in with another account.
+    Args:
+        request: The request.
+        title: The page's title.
+        message: Why.
+        status_code: The response's status.
+        headers: Any headers to add.
+        link_api_access: Whether to link the API access page too.
     """
-    switch = {"switch": "1"} if request.state.user is not None else None
     return templates.TemplateResponse(
         request,
         "admin/auth.html",
-        {"title": title, "message": message, "sign_in": route_href(request, "sign_in", switch)},
+        {
+            "title": title,
+            "message": message,
+            "sign_in": sign_in_again_href(request),
+            "link_api_access": link_api_access,
+        },
         status_code=status_code,
         headers={"Cache-Control": "no-store"} | (headers or {}),
     )

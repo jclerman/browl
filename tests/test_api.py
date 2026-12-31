@@ -708,7 +708,10 @@ def test_session(secured: TestClient, data_dir: Path) -> None:
     assert secured.get(f"{API}/entity", params={"iri": HASH}).status_code == 200
     sign_in_as(secured, data_dir, "someone@example.org")
     response = secured.get(f"{API}/entity", params={"iri": HASH})
-    assert (response.status_code, response.json()["detail"]) == (403, "The account signed in has no access to the API.")
+    assert (response.status_code, response.json()["detail"]) == (
+        403,
+        "The account signed in has no access to the API. How to get access: http://example.org/_browl/api-access",
+    )
 
 
 def test_token_lifecycle(secured: TestClient, data_dir: Path) -> None:
@@ -909,7 +912,7 @@ def test_tokens_page_needs_sign_in(secured: TestClient, data_dir: Path) -> None:
     sign_in_as(secured, data_dir, SEED)
     form = {"label": "x", "choice": "read-only"}
     assert secured.post(TOKENS, data=form, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
-    assert 'aria-current="page">API tokens' in secured.get(TOKENS).text
+    assert 'aria-current="page">API tokens' in secured.get(TOKENS).text  # of the admin pages' own links
 
 
 def test_auth_disabled(client: TestClient) -> None:

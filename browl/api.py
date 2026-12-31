@@ -90,10 +90,12 @@ from browl.api_models import (
 from browl.api_tokens import (
     MAX_TOKEN_ID,
     MAX_TOKENS,
+    ONLY_ADMINS,
     DuplicateLabelError,
     TokenStore,
     TooManyTokensError,
     acting_account,
+    forbidden,
     requester,
     require_admin_access,
     require_api_access,
@@ -126,6 +128,7 @@ from browl.pages import (
     API_PATH,
     TREES,
     TreePage,
+    api_access_url,
     app_path,
     is_api,
     is_under_any,
@@ -213,12 +216,14 @@ You can also download the whole ontology, or the RDF of a single entity, in seve
 
 **Access:** The routes under "Public" and "Download" are open to everyone. For the others, sign in to this site in \
 your browser, or send an API token with each request, in the header `Authorization: Bearer <your token>`. You can \
-create a token on the API tokens page. An admin can also create one for you.
+create a token on the API tokens page. An admin can also create one for you. [API access]({api_access}) says how to \
+get access.
 
 **Admin routes:** The routes under "Admin" are only for admins. They manage users and API tokens, and report on and \
 clear browl's caches. To use them with a token, it must be a read/write token.
 """
-"""What the API docs say first, in Markdown. It names the sections as `TAG_ORDER` does."""
+"""What the API docs say first, in Markdown, but for the API access page's URL, `{api_access}`: an absolute one, as
+clients may keep the schema. It names the sections as `TAG_ORDER` does."""
 
 _PREFLIGHT_MAX_AGE_S = 600
 """How long a browser may keep a preflight request's answer."""
@@ -399,7 +404,7 @@ async def api_openapi(request: Request) -> JSONResponse:
                 get_openapi(
                     title=API_TITLE,
                     version=browl.__version__,
-                    description=_API_DESCRIPTION,
+                    description=_API_DESCRIPTION.format(api_access=api_access_url(request.app)),
                     routes=routes,
                     tags=[{"name": name} for name in TAG_ORDER],
                 )
@@ -1131,7 +1136,7 @@ def _needs_sign_in(request: Request) -> None:
 
 
 @contextmanager
-def _refusals() -> Iterator[None]:
+def _refusals(request: Request) -> Iterator[None]:
     """Answer what the stores refuse in the block: 403, 404 or 409, saying why.
 
     An admin's address gets the answer that one with no role gets, but where it's to be added.
@@ -1142,7 +1147,7 @@ def _refusals() -> Iterator[None]:
     try:
         yield
     except NotAllowedError as error:  # no longer an admin, though they were when the request's access was checked
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only an admin may do this.") from error
+        raise forbidden(request, ONLY_ADMINS, error.role) from error
     except NotAUserError as error:
         detail = f"{error.email} isn't a user's address. The API doesn't manage admins or their tokens."
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail) from error
@@ -1196,7 +1201,7 @@ async def add_api_user(request: Request, new: NewUser) -> User:
     """
     accounts: AccountStore = request.app.state.accounts
     now = datetime.now(UTC)
-    with _refusals():
+    with _refusals(request):
         await asyncio.to_thread(accounts.add_user, new.email, acting_account(request), now)
     logger.info("User added: %s, as user, by %s", new.email, requester(request))
     return User(email=new.email, added_at=now)
@@ -1210,7 +1215,7 @@ async def add_api_user(request: Request, new: NewUser) -> User:
 async def remove_api_user(request: Request, email: EmailParam) -> None:
     """Remove a user, whose access ends at once, and delete their API tokens. Admins only."""
     accounts: AccountStore = request.app.state.accounts
-    with _refusals():
+    with _refusals(request):
         await asyncio.to_thread(accounts.remove_user, email, acting_account(request))
     logger.info("User removed: %s, by %s", email, requester(request))
 
@@ -1223,7 +1228,7 @@ async def remove_api_user(request: Request, email: EmailParam) -> None:
 async def user_tokens(request: Request, email: EmailParam) -> list[UserToken]:
     """Return a user's API tokens, newest first, without the tokens themselves. Admins only."""
     tokens: TokenStore = request.app.state.api_tokens
-    with _refusals():
+    with _refusals(request):
         rows = await asyncio.to_thread(tokens.users_tokens, email)
     return [UserToken.model_validate(row) for row in rows]
 
@@ -1249,7 +1254,7 @@ async def create_user_token(request: Request, new: NewToken) -> CreatedToken:
     tokens: TokenStore = request.app.state.api_tokens
     issuer = acting_account(request)
     assert issuer is not None  # sign-in is on, so an admin's session or token let the request in
-    with _refusals():
+    with _refusals(request):
         token, row = await asyncio.to_thread(tokens.create_for, new.email, issuer, new.label, datetime.now(UTC))
     logger.info("%s created by %s: %s", row, requester(request), row.type)
     return CreatedToken(**UserToken.model_validate(row).model_dump(), token=token)
@@ -1269,7 +1274,7 @@ async def revoke_user_token(
     tokens: TokenStore = request.app.state.api_tokens
     actor = acting_account(request)
     assert actor is not None  # as for `create_user_token`
-    with _refusals():
+    with _refusals(request):
         revoked = await asyncio.to_thread(tokens.revoke_users_token, actor, token_id)
     if revoked is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No user has a token with the number {token_id}.")

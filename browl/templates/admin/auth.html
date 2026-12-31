@@ -4,5 +4,8 @@
 {% block content %}
 <h1>{{ title }}</h1>
 <p>{{ message }}</p>
+{% if link_api_access %}
+<p>The <a href="{{ frame.api_access }}">API access</a> page says how to get access.</p>
+{% endif %}
 <p><a href="{{ sign_in }}">Sign in</a>{% if frame.signed_in %} with another account{% endif %}</p>
 {% endblock %}

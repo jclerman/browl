@@ -20,6 +20,7 @@ INVALID_TAG = "language tags browl doesn't support, or whose language isn't regi
 DUPLICATES = "duplicate entries"
 HEAP_SIZE = "must be a size in -Xmx syntax"
 PREFIX_RULE = "must start with '_' and be one path segment"
+CONTACT_RULE = "must be an email address, or a URL that starts with http:// or https://"
 NOT_EMAIL = "not email addresses"
 
 DEFAULTS = [
@@ -74,6 +75,7 @@ DEFAULTS = [
     ("oidc_client_id", None),
     ("oidc_client_secret", None),
     ("seed_admins", []),
+    ("access_contact", None),
     ("auth_disabled", False),
 ]
 """Every setting with a default (all but BASE_URL), and the default."""
@@ -168,6 +170,11 @@ def test_base_url_is_required(settings_env: pytest.MonkeyPatch) -> None:
         ("EXTRA_PREFIXES", '{"ex": "http://example.org/", "": "urn:x:"}', {"ex": "http://example.org/", "": "urn:x:"}),
         ("SEED_ADMINS", '["Admin@Example.org"]', ["admin@example.org"]),
         ("SEED_ADMINS", '[" J.Doe@Gmail.com", "j.doe@example.org"]', ["j.doe@gmail.com", "j.doe@example.org"]),
+        ("ACCESS_CONTACT", "", None),
+        ("ACCESS_CONTACT", " ", None),
+        ("ACCESS_CONTACT", " API-Help@Example.org ", "api-help@example.org"),
+        ("ACCESS_CONTACT", "https://example.org/ask?to=a@b.org", HttpUrl("https://example.org/ask?to=a@b.org")),
+        ("ACCESS_CONTACT", "HTTP://example.org/ask", HttpUrl("http://example.org/ask")),
         (
             "MATERIALIZE_PROPERTIES",
             '["http://purl.obolibrary.org/obo/BFO_0000050", "obo:BFO_0000051"]',
@@ -318,6 +325,13 @@ def test_only_uppercase_env_names_are_read(
         ("SEED_ADMINS", '["a@b.org", "A@b.org"]', f"{DUPLICATES}: a@b.org$"),
         ("SEED_ADMINS", '["jdoe@gmail.com", "j.doe@gmail.com"]', f"{DUPLICATES}: jdoe@gmail.com$"),
         ("SEED_ADMINS", '["a@localhost"]', f"{NOT_EMAIL}: a@localhost$"),
+        ("ACCESS_CONTACT", "the admins", f"{CONTACT_RULE}, not 'the admins'$"),
+        ("ACCESS_CONTACT", "example.org/ask", CONTACT_RULE),
+        ("ACCESS_CONTACT", "a@b.org, c@d.org", CONTACT_RULE),
+        ("ACCESS_CONTACT", "mailto:a@b.org", CONTACT_RULE),
+        ("ACCESS_CONTACT", "ftp://a@b.org", CONTACT_RULE),
+        ("ACCESS_CONTACT", "javascript:alert('a@b.org')", CONTACT_RULE),
+        ("ACCESS_CONTACT", "https://", CONTACT_RULE),
     ],
 )
 def test_invalid_setting_is_rejected(settings_env: pytest.MonkeyPatch, name: str, value: str, message: str) -> None:

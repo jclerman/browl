@@ -2409,7 +2409,7 @@ def test_signed_in_bar(page: Page, own_server: OwnServer, size: ViewportSize) ->
     page.goto(f"{own_server.url}/example.org/thing")
     nav = page.get_by_role("navigation", name="Site")
     expect(nav.get_by_role("link", name="Sign in")).to_have_count(0)
-    expect(nav.locator(".role-link")).to_have_count(1)  # hidden in the closed menu on a narrow screen
+    expect(nav.locator(".own-link")).to_have_text(["API", "Admin"])  # hidden in the closed menu on a narrow screen
     sign_out = nav.get_by_role("button", name="Sign out")
     button, credit = box(sign_out), box(nav.get_by_role("link", name="hosted with browl"))
     assert credit["y"] >= button["y"] + button["height"]  # under it, both at the bar's end
@@ -2418,7 +2418,21 @@ def test_signed_in_bar(page: Page, own_server: OwnServer, size: ViewportSize) ->
     sign_out.click()
     expect(nav.get_by_role("link", name="Sign in")).to_be_visible()
     expect(page.locator("main h1")).to_have_text(TITLE)  # the ontology's home page, not "Not found"
-    expect(nav.locator(".role-link")).to_have_count(0)
+    expect(nav.locator(".own-link")).to_have_text(["API"])
+
+
+@pytest.mark.parametrize("width", [768, 1024, 1151])
+def test_bar_two_rows(page: Page, server: LiveServer, width: int) -> None:
+    """Check that, where the bar's links don't fit beside the rest, they share a row under it, "Admin" included."""
+    sign_in(page, server)
+    page.set_viewport_size({"width": width, "height": 800})
+    page.goto(f"{server.url}/example.org/thing")
+    search, end = box(page.locator(".site-search")), box(page.locator(".site-end"))
+    assert end["y"] < search["y"] + search["height"]  # beside the box
+    links = [box(each) for each in page.locator(".site-menu li").all()]
+    assert len({link["y"] for link in links}) == 1
+    assert links[0]["y"] >= end["y"] + end["height"]
+    assert_fits(page)
 
 
 @NO_JS
@@ -2430,7 +2444,7 @@ def test_navigation_menu_narrow(page: Page, server: LiveServer) -> None:
     classes = nav.get_by_role("link", name="Classes")
     expect(classes).to_be_hidden()
     nav.get_by_text("Browse", exact=True).click()
-    for label in TREES:
+    for label in [*TREES, "API"]:
         expect(nav.get_by_role("link", name=label)).to_be_visible()
     assert_fits(page)
 
@@ -12993,6 +13007,7 @@ PHONE_PAGES = [
     "/example.org/onto?tab=usage",
     "/_browl/tree/classes",
     "/_browl/search?q=Epsilon",
+    "/_browl/api-access",
     "/_browl/admin/upload",
     "/_browl/admin/status",
     "/_browl/admin/users",
@@ -13942,6 +13957,13 @@ def open_user_tokens(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypa
     sign_in(page, server, "user@example.org")
     page.goto(f"{server.url}/_browl/admin/tokens")
     expect(page.locator("main h1")).to_have_text("API tokens")
+
+
+@scans("API access")
+def open_api_access(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the API access page signed out, which has the most to say."""
+    page.goto(f"{serve_routing(serve).url}/_browl/api-access")
+    expect(page.locator("main h1")).to_have_text("API access")
 
 
 @scans("no access")
