@@ -238,7 +238,7 @@ class Hit(Entity):
         matched_by: What matched: the entity's IRI, its CURIE, or a value.
         value: The text that matched.
         property: The name of the property whose value it is, e.g. `rdfs:label`; null for an IRI or a CURIE.
-        exact: Whether the whole text matched, and not only the start of a word in it.
+        exact: Whether the query is the whole of what matched, and not only a part of it.
     """
 
     matched_by: MatchedBy
@@ -573,10 +573,18 @@ PageArgument = Annotated[int, Field(ge=1, le=MAX_PAGE, description="The page to 
 
 async def search(
     context: Context,
-    query: Annotated[str, Field(description="A name, synonym, CURIE, ID or IRI, or the start of one.")],
+    query: Annotated[str, Field(description="A name, synonym, CURIE, ID or IRI, or part of one, as exact says.")],
     types: Annotated[list[EntityType] | None, Field(description="Find only entities of these types.")] = None,
     exact: Annotated[
-        bool, Field(description="Whether to find only whole names, and not those with a word that starts like query.")
+        bool,
+        Field(
+            description="true: find only entities with a name or synonym that is the whole query, or whose IRI or CURIE"
+            " it is. false: after those, also find entities with a name or synonym that contains the query as a phrase:"
+            " the same words, in the same order, with the same spaces and punctuation. Each must be a whole word, but"
+            " the last may be only the start of one, so “aortic val” finds “left aortic valve”, but not “valve of the"
+            " aortic root”. false also finds entities whose CURIE, or the ID at its end, starts with the query. Neither"
+            " minds case or accents in names."
+        ),
     ] = False,
     deprecated: Annotated[
         bool | None, Field(description="true: only deprecated entities; false: only current ones; null: both.")
@@ -586,8 +594,8 @@ async def search(
 ) -> SearchHits:
     """Find entities by name, synonym, CURIE, ID or IRI, best match first.
 
-    Use it to turn a word into the IRI that the other tools take. It matches whole names and the starts of words, not
-    meanings, so try a synonym or a shorter query if it finds nothing. For the entities in a sentence or a longer text,
+    Use it to turn a word into the IRI that the other tools take. It matches text, not meanings, so try a
+    synonym or a shorter query if it finds nothing. For the entities in a sentence or a longer text,
     use find_mentions. Next, call get_entity with a result's iri.
     """
     request = _request(context)

@@ -652,6 +652,47 @@ def test_search(organs: TestClient) -> None:
     assert nothing["omissions_and_tips"] and "Try a synonym" in nothing["omissions_and_tips"][0]
 
 
+@pytest.mark.parametrize(
+    ("query", "exact", "names"),
+    [
+        ("aortic valve", True, ["aortic valve"]),
+        ("AÓRTIC valve", True, ["aortic valve"]),
+        ("aortic val", True, []),
+        ("aortic val", False, ["aortic valve", "left aortic valve"]),
+        ("aortic valve", False, ["aortic valve", "left aortic valve"]),  # the whole name first
+        ("aort valve", False, []),  # only the last word may be a part of one
+        ("valve aortic", False, []),
+        ("ortic", False, []),
+        ("aortic-val", False, []),
+        ("aortic  val", False, []),
+        ("ex:0001", True, ["aortic valve"]),
+        ("0001", True, []),
+        ("0001", False, ["aortic valve"]),
+        ("ex:000", False, ["aortic valve", "left aortic valve", "valve of the aortic root"]),
+    ],
+)
+def test_search_exact(data_dir: Path, query: str, exact: bool, names: list[str]) -> None:
+    """Check what a search finds with and without `exact`, as the argument's description says."""
+    named = {
+        f"{SITE}/0001": "aortic valve",
+        f"{SITE}/0002": "left aortic valve",
+        f"{SITE}/0003": "valve of the aortic root",
+    }
+    stage = derived_stage(
+        [(iri, EntityType.CLASS) for iri in named],
+        f"{SITE}/onto",
+        "Onto",
+        names={iri: (name, None) for iri, name in named.items()},
+        annotation_values=[(iri, LABEL, name, "en") for iri, name in named.items()],
+        curies=True,
+    )
+    with TestClient(make_app(settings={"EXTRA_PREFIXES": {"ex": f"{SITE}/"}})) as client:
+        client.app.state.jobs.register(JobStage.PRE_CACHING, stage)
+        client.call(client.app.state.jobs.start)
+        client.call(client.app.state.jobs.wait)
+        assert [each["name"] for each in get(client, "search", query=query, exact=exact)["results"]] == names
+
+
 def test_browse_hierarchy(organs: TestClient) -> None:
     """Check the roots, children and parents, over pages, each with its counts and absolute URL."""
     roots = get(organs, "browse_hierarchy")
