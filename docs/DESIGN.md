@@ -3974,12 +3974,12 @@ The **users page** (P-23, P-72; `browl.users_page`, `admin/users`) delivers A-7 
 **The API access page** _(P-75; `browl.api_access`, `api-access`; U-60, O-14)_ says how to use the API, and how to get
 access:
 
-- **It gives** the API's address, a link to its docs, how to send a token, and what the viewer does next. It also gives
-  the MCP endpoint's address, a command that adds it to Claude Code, a link to its tools' page, and which AI apps can
-  send a token _(P-76)_. Someone not
+- **It gives** the API's address, a link to its docs, how to send a token, and what the viewer does next. Someone not
   signed in asks an admin, who can add their Google account or send them a token; an account with no role, which the page
   names, asks an admin to add it, or signs in with another; a user or an admin goes to the API tokens page. With
   `AUTH_DISABLED`, it says instead that the API needs no token.
+- **For AI apps** _(P-76)_, it gives the MCP endpoint's address, a command that adds it to Claude Code, a link to its
+  tools' page, and which apps can send a token.
 - **Whom to ask** is "the site's administrator", with `ACCESS_CONTACT` if it's set (2.12): an email address, as a
   `mailto:` link, or a URL. Admins' addresses are never shown. If it isn't set, the page reminds admins, and only them,
   to set it, and startup logs a warning.
@@ -4009,7 +4009,7 @@ validated at startup (`browl/settings.py`). Lists and mappings are given as JSON
 | `LINK_STOP_WORDS` | `true` (P-89) | whether those links include names made only of stop words, such as RadLex's "with" |
 | `LINK_ENTITY_TYPES` | every type but `ontology` (P-89) | the types of entity that prose links to, of `ontology`, `class`, `object_property`, `data_property`, `annotation_property` and `named_individual`; the others are as if the ontology didn't have them |
 | `LINK_DEPRECATED` | `false` (P-89) | whether prose links to a deprecated entity, if a mention names no current one |
-| `MENTIONS_MAX_CHARS` | `100000` (P-90) | the longest text, in characters, whose mentions the JSON API finds ([3](#later), Entity mentions in prose, The route); a longer one gets 413. The request's largest body follows from it |
+| `MENTIONS_MAX_CHARS` | `100000` (P-90) | the longest text, in characters, whose mentions the JSON API's `mentions` route ([3](#later), Entity mentions in prose, The route) and the MCP tool `find_mentions` (2.13) find; a longer one gets 413 from the route, and an error from the tool. The largest body of a request to either follows from it |
 | `LANGUAGE_RANKING` | `[en]` | Untagged is the reserved entry `none`, added at the end if not listed; O-5; proposed: a default an admin can override per ontology (O-13, P-44) |
 | `EXTRA_PREFIXES` | `{}` | O-11 |
 | `PAGE_CACHE_SIZE` | `2000` | `0` turns the cache off; about 50 KiB of memory a page; O-10 |
@@ -4469,9 +4469,10 @@ ones that open with a handshake.
   `find_mentions`, all read-only, and marked so. They and the API's routes call the same functions
   (`browl.api_reads`, `browl.api_mentions`), and neither calls the other.
   - A result is made for a model to read: small pages, axioms in Manchester syntax alone, every entity it mentions with
-    its name and its page's absolute URL, and `omissions_and_tips` that say what was left
-    out or cut short, and how to get it.
-    `get_entity` reads the header, annotations and axioms from one generation, and pages the last two together.
+    its name and its page's absolute URL, and `omissions_and_tips` that say what was left out or cut short, and
+    how to get it.
+  - `get_entity` reads the header, annotations and axioms from one generation, and pages the last two together. If one of
+    those couldn't be read, it gives the other, and says that the page is incomplete and to ask for it again.
   - Links are absolute because the request says so (`browl.pages.make_links_absolute`), where every link is made.
   - An error says what to try next, and nothing of the server's internals: an unexpected one is only logged. An argument
     that a tool doesn't have is refused, as the API refuses an unknown parameter.

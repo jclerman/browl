@@ -330,7 +330,7 @@ def isolate(text: str) -> str:
 
 
 def join_link(root: str, path: str, fragment: str | None = None) -> str:
-    """Return a root-relative link to a path from the app's root (`link_root`), with a fragment if given."""
+    """Return a link to a path from the app's root, given what links start with (`link_base`), and a fragment if any."""
     return f"{root}{path}" if fragment is None else f"{root}{path}#{fragment}"
 
 
@@ -340,7 +340,7 @@ def href(request: Request, path: str, fragment: str | None = None) -> str:
 
 
 def route_href(request: Request, name: str, query: Mapping[str, str] | None = None) -> str:
-    """Return a root-relative link to a named route, with query parameters if given."""
+    """Return a link (`href`) to a named route, with query parameters if given."""
     link = href(request, request.app.url_path_for(name))
     return f"{link}?{urllib.parse.urlencode(query)}" if query else link
 

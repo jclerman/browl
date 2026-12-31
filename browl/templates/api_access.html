@@ -46,8 +46,9 @@ the site's administrator
   {%- if not auth_disabled %} --header "Authorization: Bearer browl_…"{% endif %}</code></p>
 {% if not auth_disabled %}
 <p>In another app, add a remote or custom MCP server with that address, and in its settings, the header
-  <code>Authorization</code> with the value <code>Bearer browl_…</code>. Put the token only in the app's settings, never
-  in a chat. Without one, an app can connect and describe the ontology, but not search it.</p>
+  <code>Authorization</code> with the value <code>Bearer browl_…</code>. Use a read-only token, as the tools need no
+  more. Put it only in the app's settings, never in a chat. Without one, an app can connect and describe the ontology,
+  but not search it.</p>
 <ul>
   <li><b>Can send a token,</b> by their own docs: Claude Code, Claude's web, desktop and mobile apps, Codex, Gemini CLI,
     VS Code, and Grok Build (formerly Cursor). On Claude's Team and Enterprise plans, an owner enters one token for

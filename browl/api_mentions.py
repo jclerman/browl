@@ -268,7 +268,7 @@ class _EntityReader:
         connection: The derived database.
         found: The mentions, in the order in which their entities are asked for.
         prefix: The reserved prefix.
-        root: The app's root path, for links.
+        root: What links start with (`browl.pages.link_base`).
     """
 
     def __init__(self, connection: sqlite3.Connection, found: Sequence[Mention], prefix: str, root: str) -> None:

@@ -36,7 +36,9 @@ If the operator has turned sign-in off for development (`AUTH_DISABLED`), there'
 
 browl serves one ontology at a time. Uploading replaces the current one once the new one is ready. Until then, and if
 the load fails, the site keeps serving the current one, unless you choose otherwise
-([below](#stopping-the-current-ontology-during-a-load)).
+([below](#stopping-the-current-ontology-during-a-load)). Load only ontologies you trust: AI apps that use the site
+([Using an AI app](user.md#using-an-ai-app)) read their text as it is, and it could hold instructions meant to mislead
+them.
 
 On the **Upload** page:
 

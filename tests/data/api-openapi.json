@@ -2085,7 +2085,7 @@
         "type": "object"
       },
       "EntityType": {
-        "description": "An entity's type, as the API spells it, a punned IRI's each.\n\n`OWLEntityType` has the same words for OWL's own entity types, with `datatype` and without `ontology`.",
+        "description": "An entity's type. An IRI can have several.",
         "enum": [
           "ontology",
           "class",
@@ -4042,7 +4042,7 @@
         "type": "object"
       },
       "OWLEntityType": {
-        "description": "A type of OWL 2 entity, as the API spells it: a listed entity's or an axiom section's.\n\nNot an axiom's entities' kinds (`EntityKind`), which OWL 2 spells, as in `ObjectProperty`: the schema names the two apart.",
+        "description": "One of OWL 2's own types of entity, which include datatypes, but not the ontology itself.",
         "enum": [
           "class",
           "datatype",

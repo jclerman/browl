@@ -131,10 +131,10 @@ def api_value[E: StrEnum](enum: type[E], value: StrEnum) -> E:
 
 
 class EntityType(Documented, StrEnum):
-    """An entity's type (`browl.enums.EntityType`), as the API spells it, a punned IRI's each.
+    """An entity's type. An IRI can have several."""
 
-    `OWLEntityType` has the same words for OWL's own entity types, with `datatype` and without `ontology`.
-    """
+    # As the API spells `browl.enums.EntityType`. `OWLEntityType` has the same words for OWL's own entity types, with
+    # `datatype` and without `ontology`.
 
     ONTOLOGY = "ontology"
     CLASS = "class"
@@ -200,11 +200,10 @@ class TextUnits(Documented, StrEnum):
 
 
 class OWLEntityType(Documented, StrEnum):
-    """A type of OWL 2 entity (`browl.enums.EntityKind`), as the API spells it: a listed entity's or an axiom section's.
+    """One of OWL 2's own types of entity, which include datatypes, but not the ontology itself."""
 
-    Not an axiom's entities' kinds (`EntityKind`), which OWL 2 spells, as in `ObjectProperty`: the schema names the two
-    apart.
-    """
+    # As the API spells `browl.enums.EntityKind`: a listed entity's type, or an axiom section's. Not the kinds of an
+    # axiom's entities (`EntityKind` in the schema), which OWL 2 spells, as in `ObjectProperty`.
 
     CLASS = "class"
     DATATYPE = "datatype"

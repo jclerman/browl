@@ -393,7 +393,8 @@ The app can only read, and links the entities it names to their pages.
 
 The **API access** page gives the address of the site's MCP server, `https://your.site/_browl/mcp`. The app needs an API
 token to do more than describe the ontology: get one as for [the JSON API](#using-the-json-api), a read-only one. Put it
-in the app's settings, never in a chat.
+in the app's settings, never in a chat. The app reads the ontology's text as it is, whoever wrote it, so if it has other
+tools too, have it ask you before it acts with them.
 
 - **Claude Code:** run this, with your site's address and your token. Without `--scope user`, it would work only in the
   folder where you ran it:

@@ -155,7 +155,7 @@ def read_node(
         hierarchy: The hierarchy, by its entities' type.
         node: The node's representative (`node_ids`).
         prefix: The reserved prefix, for links.
-        root: The app's root path, for links (`browl.pages.link_root`).
+        root: What links start with (`browl.pages.link_base`).
     """
     nodes = read_nodes(connection, hierarchy, [node], prefix, root)
     return nodes[0] if nodes else None
@@ -176,7 +176,7 @@ def read_nodes(
         hierarchy: The hierarchy, by its entities' type.
         nodes: The nodes' representatives (`node_ids`).
         prefix: The reserved prefix, for links.
-        root: The app's root path, for links (`browl.pages.link_root`).
+        root: What links start with (`browl.pages.link_base`).
         group_names: The most members of an equivalence group a node names, its representative included; None for
             all, as the JSON API gives them (DESIGN.md §2.13).
     """
@@ -270,7 +270,7 @@ def read_children(
         hierarchy: The hierarchy, by its entities' type.
         parent: The node; None for the roots.
         prefix: The reserved prefix, for links.
-        root: The app's root path, for links (`browl.pages.link_root`).
+        root: What links start with (`browl.pages.link_base`).
         offset: How many to skip.
         limit: The most to return.
         group_names: The most members of an equivalence group a node names (`read_nodes`); None for all.

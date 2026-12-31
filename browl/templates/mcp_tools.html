@@ -22,7 +22,7 @@
   at <code dir="ltr">{{ mcp_url }}</code>. <a href="{{ api_access }}">API access</a> says how to connect an app
   {%- if not auth_disabled %}, and how to get the API token that most tools need{% endif %}. All are read-only.</p>
 <p>This page shows what an app is told of each tool. You don't call them yourself: ask the app a question, and it
-  chooses the tools to answer it.</p>
+  chooses the tools to answer it. The examples are from Uberon, an anatomy ontology, which may not be this site's.</p>
 {% for tool in tools %}
 <h2><code>{{ tool.name }}</code></h2>
 <p><b>{{ tool.title }}.</b>

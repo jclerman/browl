@@ -142,7 +142,7 @@ def read_list_page(
         page: The page's number, from 1.
         page_size: The most entities it holds.
         prefix: The reserved prefix, for links.
-        root: The app's root path, for links (`browl.pages.link_root`).
+        root: What links start with (`browl.pages.link_base`).
 
     Raises:
         PageNotFoundError: The page is past the last; the first never is.
