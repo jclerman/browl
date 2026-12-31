@@ -325,13 +325,17 @@ class SubjectUsages(Documented, BaseModel):
 
 
 class UsagesPage(Paged):
-    """A page of an entity's usages, by the entity that uses it. `total` counts those entities, or one's usages.
+    """A page of an entity's usages, by the entity that uses it, or with `subject`, of the usages by that one.
 
     Attributes:
+        total: How many entities use it, axioms with no single subject counting as one; or with `subject`, how many
+            usages that one has.
+        usage_total: How many usages all the pages have: by every entity, or with `subject`, by that one.
         usages: The usages, by subject.
         entities: The names of the entities that the axioms mention.
     """
 
+    usage_total: int
     usages: list[SubjectUsages]
     entities: list[Ref]
 
@@ -773,7 +777,8 @@ async def find_usages(
     if subject is None:
         found = await read_usage_page(request, state, iri, page, page_size, SUBJECT_AXIOMS)
         groups = [(each.subject, each.usages, each.axioms) for each in found.items]
-        total, left_out, entities = found.total, found.annotations_left_out, found.entities
+        total, usage_total = found.total, found.usages
+        left_out, entities = found.annotations_left_out, found.entities
         if any(each.more for each in found.items):
             notes.add(
                 f"A subject with more than {SUBJECT_AXIOMS} usages has only the first here. For the rest, call"
@@ -782,7 +787,8 @@ async def find_usages(
     else:
         one = None if subject == NO_SUBJECT else IRI(subject)
         of_subject = await read_subject_usage_page(request, state, iri, one, page, page_size)
-        total, left_out, entities = of_subject.total, of_subject.annotations_left_out, of_subject.entities
+        total = usage_total = of_subject.total
+        left_out, entities = of_subject.annotations_left_out, of_subject.entities
         groups = [(of_subject.subject, total, of_subject.items)] if total else []
     if left_out is not None:
         notes.add("The axioms' annotations couldn't be given, so an axiom may not show how it uses the entity.")
@@ -790,6 +796,7 @@ async def find_usages(
         page=page,
         next_page=_next(page, page_size, total),
         total=total,
+        usage_total=usage_total,
         usages=[
             SubjectUsages(
                 subject=None if link is None else _ref(link),

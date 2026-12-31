@@ -43,6 +43,26 @@ class Argument(NamedTuple):
     description: str
 
 
+class ResultField(NamedTuple):
+    """A field of a tool's result, as the page shows it.
+
+    Attributes:
+        name: Its name.
+        type: What it holds, e.g. `integer or null` or `list of object`.
+        choices: The values it holds, if it holds only some, or its keys, if it's `keyed`.
+        keyed: Whether it's an object with a value for each of some keys, rather than with fields.
+        description: What it means.
+        fields: The fields of the object, or of each object in the list, that it holds.
+    """
+
+    name: str
+    type: str
+    choices: list[str]
+    keyed: bool
+    description: str
+    fields: list["ResultField"]
+
+
 class ToolDocs(NamedTuple):
     """A tool, as the page shows it.
 
@@ -51,6 +71,8 @@ class ToolDocs(NamedTuple):
         title: Its name for people.
         paragraphs: Its description's paragraphs.
         arguments: Its arguments.
+        result: What its result is.
+        fields: Its result's fields.
         example: The arguments of an example call, in JSON.
         open: Whether it needs no API token.
     """
@@ -59,6 +81,8 @@ class ToolDocs(NamedTuple):
     title: str
     paragraphs: list[str]
     arguments: list[Argument]
+    result: str
+    fields: list[ResultField]
     example: str
     open: bool
 
@@ -75,18 +99,35 @@ def _variants(schema: Mapping[str, Any], definitions: Mapping[str, Any]) -> Iter
 
 
 def _type(schema: Mapping[str, Any], definitions: Mapping[str, Any]) -> tuple[str, list[str]]:
-    """Return what a schema takes, in words, and the values it's limited to, if it is."""
+    """Return what a schema takes, in words, and the values it's limited to, if it is; none if only a part of it is."""
     names: dict[str, None] = {}
-    choices: list[str] = []
+    limits: list[list[str]] = []
     for each in _variants(schema, definitions):
         name = each.get("type", "any")
+        choices = [str(value) for value in each.get("enum", [each["const"]] if "const" in each else [])]
         if name == "array":
-            item, item_choices = _type(each.get("items", {}), definitions)
+            item, choices = _type(each.get("items", {}), definitions)
             name = f"list of {item}"
-            choices += item_choices
+        elif isinstance(values := each.get("additionalProperties"), Mapping):
+            name = f"object of {_type(values, definitions)[0]}"
+            choices = _type(each.get("propertyNames", {}), definitions)[1]
         names[name] = None
-        choices += [str(value) for value in each.get("enum", [each["const"]] if "const" in each else [])]
-    return " or ".join(names), choices
+        limits.append(choices)
+    return " or ".join(names), [value for choices in limits for value in choices] if all(limits) else []
+
+
+def _result_fields(schema: Mapping[str, Any], definitions: Mapping[str, Any]) -> Iterator[ResultField]:
+    """Yield the fields of the objects that a schema describes, or that its lists hold, with those objects' own."""
+    for variant in _variants(schema, definitions):
+        if variant.get("type") == "array":
+            yield from _result_fields(variant.get("items", {}), definitions)
+        for name, each in variant.get("properties", {}).items():
+            type_, choices = _type(each, definitions)
+            if {"type": "null"} in each.get("anyOf", ()):
+                type_ += " or null"
+            keyed = "additionalProperties" in each
+            fields = list(_result_fields(each, definitions))
+            yield ResultField(name, type_, choices, keyed, each.get("description", ""), fields)
 
 
 def tool_docs(tool: Tool) -> ToolDocs:
@@ -102,7 +143,17 @@ def tool_docs(tool: Tool) -> ToolDocs:
     definition = _TOOLS[tool.name]
     paragraphs = [" ".join(each.split()) for each in (tool.description or "").split("\n\n")]
     example = json.dumps(definition.example, ensure_ascii=False)
-    return ToolDocs(tool.name, tool.title or tool.name, paragraphs, arguments, example, definition.open)
+    result = tool.output_schema or {}
+    return ToolDocs(
+        name=tool.name,
+        title=tool.title or tool.name,
+        paragraphs=paragraphs,
+        arguments=arguments,
+        result=result.get("description", ""),
+        fields=list(_result_fields(result, result.get("$defs", {}))),
+        example=example,
+        open=definition.open,
+    )
 
 
 @router.api_route(f"/{MCP_TOOLS_PATH}", methods=["GET", "HEAD"], response_class=HTMLResponse, include_in_schema=False)

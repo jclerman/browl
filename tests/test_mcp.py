@@ -535,6 +535,8 @@ def test_find_usages(axioms: TestClient) -> None:
     found = get(axioms, "find_usages", iri=iri, page_size=50)
     served = axioms.get(f"{API}/entity/usage", params={"iri": iri, "page_size": 50}).json()
     assert found["total"] == served["total"]
+    assert found["usage_total"] == served["usages"] == sum(each["total"] for each in found["usages"])
+    assert get(axioms, "find_usages", iri=iri, page_size=1)["usage_total"] == served["usages"]  # not the page's alone
     subjects = [None if each["subject"] is None else each["subject"]["iri"] for each in found["usages"]]
     assert subjects == [None if each["subject"] is None else each["subject"]["iri"] for each in served["items"]]
     assert [each["total"] for each in found["usages"]] == [each["usages"] for each in served["items"]]
@@ -543,7 +545,12 @@ def test_find_usages(axioms: TestClient) -> None:
     for subject in (*[each for each in subjects if each is not None][:2], None):
         whole = get(axioms, "find_usages", iri=iri, subject=subject or "none", page_size=50)
         [group] = whole["usages"]
-        assert group["total"] == whole["total"] == found["usages"][subjects.index(subject)]["total"]
+        assert (
+            group["total"]
+            == whole["total"]
+            == whole["usage_total"]
+            == found["usages"][subjects.index(subject)]["total"]
+        )
         assert (group["subject"] or {"iri": None})["iri"] == subject
     assert get(axioms, "find_usages", iri=iri, subject="http://example.org/unused")["usages"] == []
 
@@ -789,11 +796,31 @@ def test_page_matches_tools_list(client: TestClient) -> None:
             assert json.dumps(examples[tool.name]) in part
 
 
+def test_page_results(client: TestClient) -> None:
+    """Check that the page gives every field of every tool's result, nested as the schema has them, and its type."""
+    _, _, elements = content(client)
+    shown = [each.words for each in elements.tagged("li") if elements.in_main(each)]
+    for tool in tools_of(client):
+        assert tool.output_schema is not None
+        for schema in (tool.output_schema, *tool.output_schema.get("$defs", {}).values()):
+            for name, field in schema.get("properties", {}).items():
+                description = " ".join(field["description"].replace("`", "").split())
+                pattern = re.compile(rf"{name} \([^)]+\): {re.escape(description)}")
+                assert any(pattern.match(each) for each in shown), (tool.name, name)
+    text = " ".join(shown)
+    assert "next_page (integer or null): The next page's number" in text
+    assert "matched_by (string): What matched:" in text and "or a value. One of value, curie, iri." in text
+    assert "entity_counts (object of integer): How many" in text and "by type. Its keys are among class," in text
+    [usages] = [each for each in shown if each.startswith("usages (list of object): The usages, by subject.")]
+    assert "subject (object or null):" in usages and "axiom (string):" in usages  # two levels down
+
+
 def test_page_arguments(client: TestClient) -> None:
     """Check how the page gives arguments' types, defaults and choices."""
     text, _, _ = content(client)
     assert "query (string, required):" in text
     assert "page_size (integer, default 10):" in text
+    assert "One of none" not in text  # find_usages' subject takes any IRI too
     assert "types (list of string, optional): Find only entities of these types. One of ontology, class," in text
     assert 'direction (string, default "children"):' in text
     assert "One of children, parents." in text
