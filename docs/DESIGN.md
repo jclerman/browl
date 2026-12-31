@@ -2911,7 +2911,8 @@ Every page has the same frame (U-27, U-28, U-29):
   the shortcut turned off (below, Search); the box's text then has its room too.
 - On a tree page, that tree's link is marked (`aria-current="page"`, bold, with an underline in the accent color),
   and the narrow screens' menu button names it ("Browse: Classes"), so the page is clear when scrolled.
-- The ontology name is its title, else its IRI, capped in length; it's read once per generation (`PageFrame`). The bar
+- The ontology name is its title, else its IRI, capped in length, with a tooltip for where it's cut to fit; it's read
+  once per generation (`PageFrame`). The bar
   has no in-page (`#…`) links, such as a skip link, since on a path hash entities share the hash-IRI script would look
   up their fragments as entities.
 

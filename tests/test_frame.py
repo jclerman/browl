@@ -387,11 +387,14 @@ def test_hash_iri_home(app: FastAPI, root: str) -> None:
 
 
 def test_long_name_cut(app: FastAPI) -> None:
-    """Check that a long ontology name is cut short."""
+    """Check that a long ontology name is cut short, in the bar, its tooltip, which gives no more, and the title."""
+    cut = f"{'x' * (MAX_NAME_CHARS - 1)}…"
     with TestClient(app) as client:
         run(client, app, title="x" * (MAX_NAME_CHARS + 1))
-        assert frame(client).nav[0][1] == f"{'x' * (MAX_NAME_CHARS - 1)}…"
-        assert title(client).endswith(f" · \u2068{'x' * (MAX_NAME_CHARS - 1)}…\u2069")
+        assert frame(client).nav[0][1] == cut
+        [name] = Elements(client.get("/example.org/x").text).tagged("span", class_="site-name")
+        assert name.attrs["title"] == f"\u2068{cut}\u2069"
+        assert title(client).endswith(f" · \u2068{cut}\u2069")
 
 
 def test_new_generation_renamed(client: TestClient, app: FastAPI) -> None:

@@ -38,64 +38,65 @@
     <nav class="site-nav" aria-label="Site">
       {# All but the bar's end, so that on wide screens it's the links that wrap (the stylesheet). #}
       <div class="site-main">
-      {% if frame.name is not none %}
-      <span class="site-name">
-        {%- if frame.home is not none %}<a href="{{ frame.home }}">{% endif -%}
-        <bdi>{{ frame.name }}</bdi>
-        {%- if frame.home is not none %}</a>{% endif -%}
-      </span>
-      {% endif %}
-      {# The search box (U-10, U-17; DESIGN.md §2.9, Search; `static/search.js`). #}
-      {# On the search page, the page's filters belong to this form, and the box holds the page's query. `data-load`
-         is the served ontology's load, which filters saved for the box are tied to (`static/search.js`). #}
-      <form id="site-search" class="site-search" action="{{ frame.search }}" method="get" role="search"
-            {%- if frame.load is not none %} data-load="{{ frame.load }}"{% endif %}>
-        <label for="site-search-box" class="visually-hidden">Search the ontology</label>
-        {# The magnifier and the `/` shortcut's hint are decorative: the label names the box, and `aria-keyshortcuts`
-           gives the shortcut. The hint follows the box, so the stylesheet hides it on focus or with text. #}
-        <span class="search-box">
-          <span class="search-icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14" fill="none"
-            stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path
-            d="M10.5 10.5 14 14"/></svg></span>
-          <input id="site-search-box" type="search" name="q" placeholder="Search" maxlength="{{ frame.max_query_chars }}"
-                 value="{{ search_text | default('') }}" hx-include="[form='site-search']" aria-keyshortcuts="/"
-                 autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false"
-                 aria-controls="site-search-list" hx-get="{{ frame.suggest }}"
-                 hx-trigger="input changed delay:150ms" hx-target="#site-search-list"
-                 hx-swap="innerHTML" hx-sync="this:replace">
-          <kbd class="search-key" aria-hidden="true">/</kbd>
+        {% if frame.name is not none %}
+        <span class="site-name" title="{{ frame.name | isolate }}">
+          {%- if frame.home is not none %}<a href="{{ frame.home }}">{% endif -%}
+          <bdi>{{ frame.name }}</bdi>
+          {%- if frame.home is not none %}</a>{% endif -%}
         </span>
-        {# The filters of a search from here, which saved ones replace (`static/search.js`). The search page has its own. #}
-        {% block search_defaults %}{% for name, value in frame.search_defaults %}
-        <input type="hidden" class="bar-filter" name="{{ name }}" value="{{ value }}" form="site-search">
-        {% endfor %}{% endblock %}
-        <ul id="site-search-list" class="option-list" role="listbox" aria-label="Suggestions" hidden></ul>
-        <span id="site-search-status" class="visually-hidden" role="status"></span>
-        {# While the box searches with filters saved on the search page (P-43; `static/search.js`), which adds them to
-           the form as hidden fields; it opens the search page with them checked, where they can be cleared. Not on the
-           search page, whose own filters the box uses. Its name starts with its visible text (WCAG 2.5.3). #}
-        <a id="site-search-filtered" class="search-filtered" href="{{ frame.search }}" hidden
-           aria-label="Filtered: show the saved filters"><svg viewBox="0 0 16 16" width="14" height="14" fill="none"
-          stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path
-          d="M2 4h12M2 8h12M2 12h12"/><circle cx="5" cy="4" r="1.8"/><circle cx="11" cy="8" r="1.8"/><circle
-          cx="7" cy="12" r="1.8"/></svg>Filtered</a>
-        {# The full results page, with its filters, without having to search first; with JS, with the saved filters
-           checked. #}
-        <a class="search-page-link" href="{{ frame.advanced_search }}">Advanced search</a>
-      </form>
-      {# A menu on narrow screens; on wide ones the stylesheet shows its links in the bar, and hides its button. #}
-      <details class="site-menu">
-        {# On narrow screens the button names the page shown, as its link is hidden in the closed menu. #}
-        <summary>Browse{% if frame.current_browse %}<span class="current-browse">: {{ frame.current_browse }}</span>{% endif %}</summary>
-        <ul>
-          {% for link, label, current in frame.browse %}
-          <li><a href="{{ link }}"{% if current %} aria-current="page"{% endif %}>{{ label }}</a></li>
-          {% endfor %}
-          {% for link, label, current in frame.own_links %}
-          <li class="own-link"><a href="{{ link }}"{% if current %} aria-current="page"{% endif %}>{{ label }}</a></li>
-          {% endfor %}
-        </ul>
-      </details>
+        {% endif %}
+        {# The search box (U-10, U-17; DESIGN.md §2.9, Search; `static/search.js`). #}
+        {# On the search page, the page's filters belong to this form, and the box holds the page's query. `data-load`
+           is the served ontology's load, which filters saved for the box are tied to (`static/search.js`). #}
+        <form id="site-search" class="site-search" action="{{ frame.search }}" method="get" role="search"
+              {%- if frame.load is not none %} data-load="{{ frame.load }}"{% endif %}>
+          <label for="site-search-box" class="visually-hidden">Search the ontology</label>
+          {# The magnifier and the `/` shortcut's hint are decorative: the label names the box, and `aria-keyshortcuts`
+             gives the shortcut. The hint follows the box, so the stylesheet hides it on focus or with text. #}
+          <span class="search-box">
+            <span class="search-icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14" fill="none"
+              stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path
+              d="M10.5 10.5 14 14"/></svg></span>
+            <input id="site-search-box" type="search" name="q" placeholder="Search"
+                   maxlength="{{ frame.max_query_chars }}" value="{{ search_text | default('') }}" hx-include="[form='site-search']" aria-keyshortcuts="/"
+                   autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false"
+                   aria-controls="site-search-list" hx-get="{{ frame.suggest }}"
+                   hx-trigger="input changed delay:150ms" hx-target="#site-search-list"
+                   hx-swap="innerHTML" hx-sync="this:replace">
+            <kbd class="search-key" aria-hidden="true">/</kbd>
+          </span>
+          {# The filters of a search from here, which saved ones replace (`static/search.js`). The search page has its
+             own. #}
+          {% block search_defaults %}{% for name, value in frame.search_defaults %}
+          <input type="hidden" class="bar-filter" name="{{ name }}" value="{{ value }}" form="site-search">
+          {% endfor %}{% endblock %}
+          <ul id="site-search-list" class="option-list" role="listbox" aria-label="Suggestions" hidden></ul>
+          <span id="site-search-status" class="visually-hidden" role="status"></span>
+          {# While the box searches with filters saved on the search page (P-43; `static/search.js`), which adds them to
+             the form as hidden fields; it opens the search page with them checked, where they can be cleared. Not on the
+             search page, whose own filters the box uses. Its name starts with its visible text (WCAG 2.5.3). #}
+          <a id="site-search-filtered" class="search-filtered" href="{{ frame.search }}" hidden
+             aria-label="Filtered: show the saved filters"><svg viewBox="0 0 16 16" width="14" height="14" fill="none"
+            stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path
+            d="M2 4h12M2 8h12M2 12h12"/><circle cx="5" cy="4" r="1.8"/><circle cx="11" cy="8" r="1.8"/><circle
+            cx="7" cy="12" r="1.8"/></svg>Filtered</a>
+          {# The full results page, with its filters, without having to search first; with JS, with the saved filters
+             checked. #}
+          <a class="search-page-link" href="{{ frame.advanced_search }}">Advanced search</a>
+        </form>
+        {# A menu on narrow screens; on wide ones the stylesheet shows its links in the bar, and hides its button. #}
+        <details class="site-menu">
+          {# On narrow screens the button names the page shown, as its link is hidden in the closed menu. #}
+          <summary>Browse{% if frame.current_browse %}<span class="current-browse">: {{ frame.current_browse }}</span>{% endif %}</summary>
+          <ul>
+            {% for link, label, current in frame.browse %}
+            <li><a href="{{ link }}"{% if current %} aria-current="page"{% endif %}>{{ label }}</a></li>
+            {% endfor %}
+            {% for link, label, current in frame.own_links %}
+            <li class="own-link"><a href="{{ link }}"{% if current %} aria-current="page"{% endif %}>{{ label }}</a></li>
+            {% endfor %}
+          </ul>
+        </details>
       </div>
       {# In the bar, not a footer, so it stays in view on an entity page, which fills the window (DESIGN.md §2.9). #}
       {# Under it, browl's credit, quieter than the ontology's name. #}

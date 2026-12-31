@@ -180,6 +180,9 @@ instructions specific to coding agents. Requirements and architecture are in [`D
     reason on the page.
   - Text that comes and goes, such as a notice, mustn't move the rest of the page.
   - A control whose reason is plain from what's around it, such as a pager's arrow on the last page, needs none of this.
+- **Text cut to fit its space** (`text-overflow` or a line clamp) has a `title` with the text as served. Text cut at a
+  character limit (`cut_name`, `cut_text`) doesn't get its full value in one, as the limits keep huge values out of
+  pages. Don't rely on a tooltip alone for text that matters: touch screens and keyboards don't reach it.
 
 ## Versions
 
