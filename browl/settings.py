@@ -4,7 +4,7 @@ import logging
 import re
 from pathlib import Path
 
-from pydantic import AliasGenerator, Field, HttpUrl, SecretStr, TypeAdapter, ValidationInfo, field_validator
+from pydantic import AliasGenerator, Field, HttpUrl, SecretStr, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from browl.emails import canonical_email, parse_email
@@ -30,7 +30,6 @@ replaced after every render."""
 
 _RESERVED_PREFIX = re.compile(r"_[A-Za-z0-9._~-]+")  # one path segment of URL-safe characters
 _SIZE = re.compile(r"[1-9][0-9]*[kKmMgG]")  # -Xmx syntax, with a unit: a bare number would be bytes
-_HTTP_URL = TypeAdapter(HttpUrl)
 _SIZE_UNITS = {"k": 2**10, "m": 2**20, "g": 2**30}
 
 
@@ -145,7 +144,10 @@ class Settings(BaseSettings):
 
     # Match environment variables by their uppercase names only, so `base_url` can't also be set as `Base_Url`.
     model_config = SettingsConfigDict(
-        frozen=True, case_sensitive=True, alias_generator=AliasGenerator(validation_alias=str.upper)
+        frozen=True,
+        case_sensitive=True,
+        alias_generator=AliasGenerator(validation_alias=str.upper),
+        hide_input_in_errors=True,  # it may hold a secret, and startup prints the errors
     )
 
     base_url: HttpUrl
@@ -294,12 +296,14 @@ class Settings(BaseSettings):
         text = value.strip()
         if not text:
             return None
+        # The errors don't repeat the value, as it may hold a password.
         try:
-            return _HTTP_URL.validate_python(text) if IRI_SCHEME.match(text) else parse_email(text)
+            contact = HttpUrl(text) if IRI_SCHEME.match(text) else parse_email(text)
         except ValueError:  # pydantic's `ValidationError` is one
-            raise ValueError(
-                f"must be an email address, or a URL that starts with http:// or https://, not {text!r}"
-            ) from None
+            raise ValueError("must be an email address, or a URL that starts with http:// or https://") from None
+        if isinstance(contact, HttpUrl) and (contact.username or contact.password):
+            raise ValueError("must be a URL without a username or password, as everyone can see it")
+        return contact
 
     # After the validators above: pydantic runs a field's validators in the order they're defined, so this sees the
     # normalized values, and e.g. "EN" and "en" count as duplicates.

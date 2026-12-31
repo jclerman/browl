@@ -4018,7 +4018,7 @@ validated at startup (`browl/settings.py`). Lists and mappings are given as JSON
 | `MAX_UPLOAD_BYTES` | `20000000000` (20 GB) | the largest upload accepted, decompressed; a gzipped one may be a fifth of it as sent (P-29a); A-2 |
 | `SANDBOX_SOCKET` | none; the Compose deployment sets it | the tool sandbox's Unix socket (`browl.sandbox`), where ROBOT and the OFN lister run (P-30); unset, they run in the app container, and startup logs a warning |
 | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `SEED_ADMINS` | none | required unless `AUTH_DISABLED`; O-6 |
-| `ACCESS_CONTACT` | none | whom to ask for API access, on the public API access page ([2.11](#211-authentication-and-admins)): an email address, or an `http` or `https` URL; empty is unset; O-14 (P-75) |
+| `ACCESS_CONTACT` | none | whom to ask for API access, on the public API access page ([2.11](#211-authentication-and-admins)): an email address, or an `http` or `https` URL without a username or password; empty is unset; O-14 (P-75) |
 | `AUTH_DISABLED` | `false` | O-7 |
 
 **The Compose deployment**: three services, `app`, `fuseki` and `sandbox` (2.4), and a one-shot `jobs-init`, which

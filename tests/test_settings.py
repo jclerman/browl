@@ -20,6 +20,7 @@ INVALID_TAG = "language tags browl doesn't support, or whose language isn't regi
 DUPLICATES = "duplicate entries"
 HEAP_SIZE = "must be a size in -Xmx syntax"
 PREFIX_RULE = "must start with '_' and be one path segment"
+CONTACT_PUBLIC = "must be a URL without a username or password, as everyone can see it$"
 CONTACT_RULE = "must be an email address, or a URL that starts with http:// or https://"
 NOT_EMAIL = "not email addresses"
 
@@ -325,13 +326,14 @@ def test_only_uppercase_env_names_are_read(
         ("SEED_ADMINS", '["a@b.org", "A@b.org"]', f"{DUPLICATES}: a@b.org$"),
         ("SEED_ADMINS", '["jdoe@gmail.com", "j.doe@gmail.com"]', f"{DUPLICATES}: jdoe@gmail.com$"),
         ("SEED_ADMINS", '["a@localhost"]', f"{NOT_EMAIL}: a@localhost$"),
-        ("ACCESS_CONTACT", "the admins", f"{CONTACT_RULE}, not 'the admins'$"),
+        ("ACCESS_CONTACT", "the admins", f"{CONTACT_RULE}$"),
         ("ACCESS_CONTACT", "example.org/ask", CONTACT_RULE),
         ("ACCESS_CONTACT", "a@b.org, c@d.org", CONTACT_RULE),
         ("ACCESS_CONTACT", "mailto:a@b.org", CONTACT_RULE),
         ("ACCESS_CONTACT", "ftp://a@b.org", CONTACT_RULE),
         ("ACCESS_CONTACT", "javascript:alert('a@b.org')", CONTACT_RULE),
         ("ACCESS_CONTACT", "https://", CONTACT_RULE),
+        ("ACCESS_CONTACT", "https://me@example.org/ask", CONTACT_PUBLIC),
     ],
 )
 def test_invalid_setting_is_rejected(settings_env: pytest.MonkeyPatch, name: str, value: str, message: str) -> None:
@@ -357,6 +359,22 @@ def test_every_invalid_setting_is_reported(settings_env: pytest.MonkeyPatch) -> 
 def test_secret_is_not_shown(settings_env: pytest.MonkeyPatch) -> None:
     """Check that the OIDC client secret doesn't appear in the settings' repr."""
     assert "client-secret" not in repr(load_settings())
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("ACCESS_CONTACT", "https://me:hunter2@example.org/ask"),
+        ("ACCESS_CONTACT", "https://:hunter2@example.org/ask"),
+        ("ACCESS_CONTACT", "ftp://me:hunter2@example.org"),
+        ("BASE_URL", "hunter2"),
+    ],
+)
+def test_invalid_value_is_not_shown(settings_env: pytest.MonkeyPatch, name: str, value: str) -> None:
+    """Check that an invalid setting's error, which startup prints, doesn't repeat its value, which may be secret."""
+    with pytest.raises(ValidationError) as error:
+        settings_with(settings_env, **{name: value})
+    assert name in str(error.value) and "hunter2" not in str(error.value)
 
 
 def test_settings_are_immutable(settings_env: pytest.MonkeyPatch) -> None:
