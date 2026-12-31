@@ -17,7 +17,8 @@
 | browl/auth.py                   |      264 |        2 |     99.24% |   116-117 |
 | browl/axioms.py                 |      328 |        2 |     99.39% |  639, 688 |
 | browl/caches.py                 |       86 |        0 |    100.00% |           |
-| browl/cli.py                    |      547 |        5 |     99.09% |239, 511, 559, 646, 894 |
+| browl/cli.py                    |      595 |        7 |     98.82% |250, 531, 595, 691, 795-796, 989 |
+| browl/compose\_models.py        |       82 |        0 |    100.00% |           |
 | browl/compressed.py             |       86 |        0 |    100.00% |           |
 | browl/database\_file.py         |       17 |        0 |    100.00% |           |
 | browl/derived.py                |      219 |        0 |    100.00% |           |
@@ -109,7 +110,7 @@
 | browl/usage\_tables.py          |      332 |        2 |     99.40% |   175-176 |
 | browl/usages.py                 |      275 |        2 |     99.27% |  294, 394 |
 | browl/users\_page.py            |      137 |        0 |    100.00% |           |
-| **TOTAL**                       | **16325** |   **89** | **99.45%** |           |
+| **TOTAL**                       | **16455** |   **91** | **99.45%** |           |
 
 
 ## Setup coverage badge
