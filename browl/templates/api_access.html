@@ -21,6 +21,10 @@ the site's administrator
 <h2>Getting a token</h2>
 {% if role is not none %}
 <p>Your account has access. Create and revoke your tokens on the <a href="{{ tokens }}">API tokens</a> page.</p>
+{% if frame.is_admin and contact is none %}
+<p class="note">Only admins see this: visitors aren't told how to contact you for access. To tell them, set
+  <code>ACCESS_CONTACT</code> to an email address or a URL.</p>
+{% endif %}
 {% elif user is not none %}
 <p>You're signed in as {{ user }}, which has no access yet. Ask {{ administrator() }} to add this account. You can then
   create your own tokens.</p>

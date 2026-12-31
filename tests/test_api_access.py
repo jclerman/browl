@@ -86,9 +86,22 @@ def test_with_role(client: TestClient, data_dir: Path, email: str) -> None:
     assert links == {"The API's docs": DOCS, "API tokens": TOKENS}
 
 
-def test_auth_disabled(data_dir: Path) -> None:
+@pytest.mark.parametrize("email", [None, VISITOR, USER, ADMIN])
+@pytest.mark.parametrize("contact", ["", "help@example.org"])
+def test_contact_reminder(data_dir: Path, email: str | None, contact: str) -> None:
+    """Check that only an admin is told that visitors have no one to contact, and only if `ACCESS_CONTACT` is unset."""
+    with serving({"ACCESS_CONTACT": contact}) as client:
+        if email is not None:
+            sign_in(client, data_dir, email)
+        text, _ = main(client)
+    assert ("visitors aren't told how to contact you" in text) == (email == ADMIN and not contact)
+    assert ("ACCESS_CONTACT" in text) == (email == ADMIN and not contact)
+
+
+@pytest.mark.parametrize("contact", ["", "help@example.org"])
+def test_auth_disabled(data_dir: Path, contact: str) -> None:
     """Check that with `AUTH_DISABLED` the page says that no token is needed, and nothing about getting one."""
-    with serving({"ACCESS_CONTACT": "help@example.org"}, auth=False) as client:
+    with serving({"ACCESS_CONTACT": contact}, auth=False) as client:
         text, links = main(client)
         assert client.get(PAGE).headers["Cache-Control"] == "no-store"
     assert "Sign-in is off on this site, so the API needs no token." in text

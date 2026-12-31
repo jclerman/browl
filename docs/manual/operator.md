@@ -336,6 +336,9 @@ ACCESS_CONTACT=ontology-help@example.org
 ACCESS_CONTACT=https://example.org/request-api-access
 ```
 
+Until you set it, visitors aren't told how to contact you. The page reminds admins of that, and the app logs a warning
+when it starts.
+
 browl doesn't take requests itself. An admin can answer one by hand, on the [Users](admin.md#managing-users) page. To
 handle them with a form or a script of your own, have it call the API's admin routes with an admin's read/write token.
 

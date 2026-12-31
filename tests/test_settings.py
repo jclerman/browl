@@ -214,14 +214,27 @@ def test_load_settings_warns_when_auth_disabled(
         s = settings_with(settings_env, AUTH_DISABLED="true")
     assert s.auth_disabled is True
     assert "authentication is OFF" in caplog.text
+    assert "ACCESS_CONTACT" not in caplog.text  # no one needs access
 
 
 def test_load_settings_no_warning_with_auth(settings_env: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """Check that nothing is logged when authentication is on and there's a sandbox."""
+    """Check that nothing is logged when authentication is on, with a sandbox and a contact."""
     with caplog.at_level(logging.WARNING):
-        s = settings_with(settings_env, SANDBOX_SOCKET="/run/sandbox/socket")
+        s = settings_with(settings_env, SANDBOX_SOCKET="/run/sandbox/socket", ACCESS_CONTACT="help@example.org")
     assert s.sandbox_socket == Path("/run/sandbox/socket")
     assert caplog.text == ""
+
+
+@pytest.mark.parametrize("contact", [None, ""])
+def test_load_settings_warns_without_contact(
+    settings_env: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, contact: str | None
+) -> None:
+    """Check that a warning is logged when ACCESS_CONTACT is unset or empty, as visitors have no one to ask (P-75)."""
+    if contact is not None:
+        settings_env.setenv("ACCESS_CONTACT", contact)
+    with caplog.at_level(logging.WARNING):
+        assert load_settings().access_contact is None
+    assert "ACCESS_CONTACT is unset: the API access page doesn't tell visitors how to contact an admin" in caplog.text
 
 
 @pytest.mark.parametrize("socket", [None, ""])

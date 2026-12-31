@@ -339,7 +339,7 @@ class Settings(BaseSettings):
 
 
 def load_settings() -> Settings:
-    """Read and validate the settings at startup, warning if authentication is off or there's no tool sandbox.
+    """Read and validate the settings at startup, warning of those a deployment shouldn't be left with.
 
     Raises:
         pydantic.ValidationError: A setting is missing or invalid.
@@ -347,6 +347,11 @@ def load_settings() -> Settings:
     settings = Settings()
     if settings.auth_disabled:
         logger.warning("AUTH_DISABLED is true: authentication is OFF. Never use this setting in production.")
+    elif settings.access_contact is None:
+        logger.warning(
+            "ACCESS_CONTACT is unset: the API access page doesn't tell visitors how to contact an admin for access. "
+            "Set it to an email address or a URL, which everyone can see."
+        )
     if settings.sandbox_socket is None:
         logger.warning(
             "SANDBOX_SOCKET is unset: ROBOT and the OFN lister run without a sandbox. Don't run like this in "
