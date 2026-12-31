@@ -100,7 +100,7 @@
       document.querySelector(".site-name")?.remove();
       const name = fresh.querySelector(".site-name");
       if (name) {
-        document.querySelector(".site-nav").prepend(name);
+        document.querySelector(".site-main").prepend(name);
       }
       const load = fresh.getElementById("site-search").dataset.load;
       if (load !== undefined) {

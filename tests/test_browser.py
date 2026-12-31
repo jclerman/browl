@@ -874,6 +874,7 @@ def test_next_upload_prepared_during_load(page: Page, status_server: OwnServer) 
     expect(button).to_be_enabled()
     expect(page.locator(".notice")).to_have_count(0)
     expect(page.get_by_role("navigation", name="Site").get_by_role("link", name="New ontology")).to_be_visible()
+    expect(page.locator(".site-main > .site-name:first-child")).to_have_text("New ontology")  # where a new page has it
     expect(page).to_have_title(re.compile("New ontology"))
     expect(page.locator("#job-status .pill")).to_have_text("Ready")
     assert_polls_stopped(page)
