@@ -10,7 +10,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from contextlib import nullcontext
 
 import anyio
-from fastapi import HTTPException, Request, status
+from fastapi import Request, status
 from pydantic_core import to_json
 
 from browl import enums
@@ -27,7 +27,9 @@ from browl.api_models import (
     TextUnits,
     api_value,
 )
+from browl.api_reads import ReadError
 from browl.derived import Entity, entities_where, placeholders, ready_generation
+from browl.enums import ReadFailure
 from browl.links import read_entity_links
 from browl.mentions import Mention, MentionFinder, MentionIndex, MentionLookup, names_under
 from browl.pages import cut_name, cut_text, links_root, read_derived
@@ -52,17 +54,47 @@ LOOKUP_WAIT_S = 10
 MAX_WAITING = 10
 """How many such texts wait at once. Any more get 503 without waiting, as each holds its text and options in memory."""
 
+MAX_ESCAPED_CHAR_BYTES = 12
+"""The most bytes a character takes in JSON: escaped as two UTF-16 code units, as in `\\ud83d\\ude00`."""
+
+MENTIONS_OPTIONS_BYTES = 64 * 1024
+"""The most bytes a request for a text's mentions may take besides the text, such as the properties' IRIs."""
+
 READ_AHEAD = 100
 """How many entities are read at a time, as reading each match's alone takes two queries for each."""
 
 
-async def read_mentions(request: Request, query: MentionsRequest) -> bytes:
-    """Return the mentions in a text, as `Mentions` in JSON.
+def max_body_bytes(max_chars: int) -> int:
+    """Return the largest body of a request for a text's mentions, given the longest text accepted.
+
+    Every such text fits, however it's escaped.
+    """
+    return max_chars * MAX_ESCAPED_CHAR_BYTES + MENTIONS_OPTIONS_BYTES
+
+
+async def read_mentions[T](
+    request: Request, query: MentionsRequest, answer: Callable[[Mentions], T], most: int | None = None
+) -> T:
+    """Return the mentions in a text, in the form `answer` gives them.
+
+    Args:
+        request: The request.
+        query: The text, and which mentions to find.
+        answer: Makes the caller's answer, in the thread pool, as there can be many.
+        most: The most mentions to give; None for as many as fit in `MAX_RESPONSE_BYTES`.
 
     Raises:
-        HTTPException: 400, a property has no names to find; 503, other long texts are being looked up.
+        ReadError: 400, a property has no names to find; 413, the text is longer than `MENTIONS_MAX_CHARS`; 503, other
+            long texts are being looked up.
         NotCurrentError: No generation is ready, or its derived database isn't current.
     """
+    max_chars: int = request.app.state.settings.mentions_max_chars
+    if len(query.text) > max_chars:
+        raise ReadError(
+            status.HTTP_413_CONTENT_TOO_LARGE,
+            f"The text has {len(query.text):,} characters; the most this site accepts is {max_chars:,}.",
+            ReadFailure.TEXT_TOO_LONG,
+        )
     finder: MentionFinder = request.app.state.mentions
     prefix, root = links_root(request)
     long = len(query.text) > UNQUEUED_CHARS
@@ -73,31 +105,39 @@ async def read_mentions(request: Request, query: MentionsRequest) -> bytes:
             state = await request.app.state.jobs.current()
             generation = ready_generation(state)
 
-            def read(connection: sqlite3.Connection) -> bytes:
-                return find(connection, finder.index(generation, connection), query, prefix, root)
+            def read(connection: sqlite3.Connection) -> T:
+                return answer(find(connection, finder.index(generation, connection), query, prefix, root, most))
 
             return await read_derived(request, read, state)
     except BusyError as error:
         logger.warning("Refused a text of %d characters: others are being looked up", len(query.text))
-        raise HTTPException(
+        raise ReadError(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "The server is busy with other long texts. Try again shortly.",
             headers={"Retry-After": str(LOOKUP_WAIT_S)},
         ) from error
 
 
-def find(connection: sqlite3.Connection, index: MentionIndex, query: MentionsRequest, prefix: str, root: str) -> bytes:
-    """Return the mentions in a text, as `Mentions` in JSON.
+def find(
+    connection: sqlite3.Connection,
+    index: MentionIndex,
+    query: MentionsRequest,
+    prefix: str,
+    root: str,
+    most: int | None = None,
+) -> Mentions:
+    """Return the mentions in a text.
 
     Args:
         connection: The derived database.
         index: What every lookup of the database reads alike.
         query: The text, and which mentions to find.
         prefix: The reserved prefix.
-        root: The app's root path, for links (`browl.pages.link_root`).
+        root: What links start with (`browl.pages.link_base`).
+        most: The most mentions to give; None for as many as fit in `MAX_RESPONSE_BYTES`.
 
     Raises:
-        HTTPException: 400, a property listed has no names to find.
+        ReadError: 400, a property listed has no names to find.
     """
     types = [api_value(enums.EntityType, each) for each in query.type]
     lookup = MentionLookup(
@@ -109,14 +149,14 @@ def find(connection: sqlite3.Connection, index: MentionIndex, query: MentionsReq
         stop_words=query.stop_words,
     )
     found = lookup.find(query.text, query.language)
-    return _response(connection, query.text, found, query.units, prefix, root)
+    return _response(connection, query.text, found, query.units, prefix, root, most)
 
 
 def _name_properties(connection: sqlite3.Connection, index: MentionIndex, query: MentionsRequest) -> Collection[str]:
     """Return the IRIs of the properties whose names count: by default, those by which pages link names.
 
     Raises:
-        HTTPException: 400, a property listed has no names to find.
+        ReadError: 400, a property listed has no names to find.
     """
     if not query.names:
         return ()
@@ -124,7 +164,7 @@ def _name_properties(connection: sqlite3.Connection, index: MentionIndex, query:
         return index.linked | (index.low_confidence - index.blocked) if query.low_confidence else index.linked
     under = {iri: names_under(connection, index.properties, [iri]) for iri in query.property}
     if nameless := [iri for iri, iris in under.items() if not iris]:
-        raise HTTPException(
+        raise ReadError(
             status.HTTP_400_BAD_REQUEST,
             f"This ontology has no names to find by: {', '.join(map(cut_name, nameless))}.",
         )
@@ -144,9 +184,15 @@ def _size(value: object) -> int:
 
 
 def _response(
-    connection: sqlite3.Connection, text: str, found: Sequence[Mention], units: TextUnits, prefix: str, root: str
-) -> bytes:
-    """Return a text's mentions as `Mentions` in JSON, up to the first that would exceed `MAX_RESPONSE_BYTES`.
+    connection: sqlite3.Connection,
+    text: str,
+    found: Sequence[Mention],
+    units: TextUnits,
+    prefix: str,
+    root: str,
+    most: int | None,
+) -> Mentions:
+    """Return a text's mentions, up to the first that would exceed `MAX_RESPONSE_BYTES` in JSON, or `most`.
 
     What a mention matches, and an entity, counts once, with the first mention that has it.
     """
@@ -166,6 +212,9 @@ def _response(
     next_offset = None
     for mention in found:
         offset += length(text[end : mention.start])
+        if len(mentions) == most:
+            next_offset = offset
+            break
         key = mention.by, id(mention.entities), id(mention.names)
         match, added = None, {}
         if key not in numbers:
@@ -186,9 +235,7 @@ def _response(
             matches.append(match)
             entities |= added
         offset, end = offset + placed.length, mention.end
-    return to_json(
-        Mentions(mentions=mentions, matches=matches, entities=entities, units=units, next_offset=next_offset)
-    )
+    return Mentions(mentions=mentions, matches=matches, entities=entities, units=units, next_offset=next_offset)
 
 
 def _match(mention: Mention) -> MentionMatch:
@@ -221,7 +268,7 @@ class _EntityReader:
         connection: The derived database.
         found: The mentions, in the order in which their entities are asked for.
         prefix: The reserved prefix.
-        root: The app's root path, for links.
+        root: What links start with (`browl.pages.link_base`).
     """
 
     def __init__(self, connection: sqlite3.Connection, found: Sequence[Mention], prefix: str, root: str) -> None:

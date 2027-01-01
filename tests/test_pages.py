@@ -72,6 +72,7 @@ EXEMPT = [
     "/_browl/admin/docs",
     "/_browl/load-progress",
     "/_browl/api-access",
+    "/_browl/mcp-tools",
     "/_browl/api/v1/docs",
 ]
 

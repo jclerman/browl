@@ -28,6 +28,8 @@ ADMIN = "other.admin@example.org"
 VISITOR = "visitor@example.org"
 """Someone with a Google account but no role."""
 ASK = "Ask the site's administrator"
+ALWAYS = {"The API's docs": DOCS, "Its tools": "/_browl/mcp-tools"}
+"""The page's links for every viewer, whatever else it links."""
 SAME_SITE = {"Sec-Fetch-Site": "same-origin"}
 ENTITY = f"{API}/entity?iri=http://example.org/onto"
 
@@ -65,7 +67,7 @@ def test_anonymous(client: TestClient) -> None:
     assert f"{ASK} for access." in text
     assert "Add your Google account, so you can sign in and create your own tokens." in text
     assert "Create a token and send it to you." in text
-    assert links == {"The API's docs": DOCS, "sign in": SIGN_IN}
+    assert links == ALWAYS | {"sign in": SIGN_IN}
 
 
 def test_no_role(client: TestClient, data_dir: Path) -> None:
@@ -73,7 +75,7 @@ def test_no_role(client: TestClient, data_dir: Path) -> None:
     sign_in(client, data_dir, VISITOR)
     text, links = main(client)
     assert f"You're signed in as {VISITOR}, which has no access yet. {ASK} to add this account." in text
-    assert links == {"The API's docs": DOCS, "sign in with that one": f"{SIGN_IN}?switch=1"}
+    assert links == ALWAYS | {"sign in with that one": f"{SIGN_IN}?switch=1"}
 
 
 @pytest.mark.parametrize("email", [USER, ADMIN, SEED_ADMIN])
@@ -83,7 +85,7 @@ def test_with_role(client: TestClient, data_dir: Path, email: str) -> None:
     text, links = main(client)
     assert "Your account has access. Create and revoke your tokens on the API tokens page." in text
     assert ASK not in text
-    assert links == {"The API's docs": DOCS, "API tokens": TOKENS}
+    assert links == ALWAYS | {"API tokens": TOKENS}
 
 
 @pytest.mark.parametrize("email", [None, VISITOR, USER, ADMIN])
@@ -106,7 +108,7 @@ def test_auth_disabled(data_dir: Path, contact: str) -> None:
         assert client.get(PAGE).headers["Cache-Control"] == "no-store"
     assert "Sign-in is off on this site, so the API needs no token." in text
     assert "Authorization" not in text and "Ask" not in text
-    assert links == {"The API's docs": DOCS}
+    assert links == ALWAYS
 
 
 @pytest.mark.parametrize("email", [None, VISITOR, USER, SEED_ADMIN])
@@ -224,7 +226,11 @@ def test_under_root_path(data_dir: Path) -> None:
     app = make_app(settings=AUTH_ON | settings)
     with TestClient(app, root_path="/root") as client:
         text, links = main(client, "/root/_site/api-access")
-        assert links == {"The API's docs": "/root/_site/api/v1/docs", "sign in": "/root/_site/admin/sign-in"}
+        assert links == {
+            "The API's docs": "/root/_site/api/v1/docs",
+            "Its tools": "/root/_site/mcp-tools",
+            "sign in": "/root/_site/admin/sign-in",
+        }
         assert "at https://example.org/root/_site/api/v1." in text
         assert client.get("/root/_site/api/v1/users").json()["detail"].endswith(url)
         schema = client.get("/root/_site/api/v1/openapi.json").json()

@@ -16,9 +16,8 @@ import pytest
 
 import browl.api_mentions
 from browl.accounts import AccountStore
-from browl.api import MAX_ESCAPED_CHAR_BYTES, MENTIONS_OPTIONS_BYTES
-from browl.api_mentions import MAX_VALUE_CHARS
-from browl.api_models import MAX_BAD_PARAMETERS
+from browl.api_mentions import MAX_ESCAPED_CHAR_BYTES, MAX_VALUE_CHARS, MENTIONS_OPTIONS_BYTES
+from browl.api_models import MAX_BAD_PARAMETERS, Mentions
 from browl.api_tokens import TokenStore
 from browl.enums import EntityType, JobStage, TokenType
 from browl.jobs import STATE_DB
@@ -541,7 +540,7 @@ def test_others_served(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> N
     started, finish = threading.Event(), threading.Event()
     real = browl.api_mentions.find
 
-    def slow(*args: Any) -> bytes:
+    def slow(*args: Any) -> Mentions:
         started.set()
         assert finish.wait(30)
         return real(*args)

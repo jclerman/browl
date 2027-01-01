@@ -22,7 +22,7 @@ import jinja2
 import regex
 from fastapi import APIRouter, HTTPException, status
 from starlette.applications import Starlette
-from starlette.datastructures import MutableHeaders
+from starlette.datastructures import Headers, MutableHeaders
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.templating import Jinja2Templates
@@ -159,6 +159,12 @@ SEARCH_PATH = "search"
 API_ACCESS_PATH = "api-access"
 """The path under the reserved prefix of the page that says how to get API access (`browl.api_access`), which the
 navigation bar links, and the API's refusals name."""
+
+MCP_PATH = "mcp"
+"""The MCP endpoint's path under the reserved prefix (`browl.mcp_endpoint`), which AI assistants connect to."""
+
+MCP_TOOLS_PATH = "mcp-tools"
+"""The path under the reserved prefix of the page that documents the MCP endpoint's tools (`browl.mcp_page`)."""
 
 SUGGEST_PARAM = "suggest"
 """The query parameter that asks for the autocomplete fragment, as `suggest=1`, rather than the search page."""
@@ -324,17 +330,17 @@ def isolate(text: str) -> str:
 
 
 def join_link(root: str, path: str, fragment: str | None = None) -> str:
-    """Return a root-relative link to a path from the app's root (`link_root`), with a fragment if given."""
+    """Return a link to a path from the app's root, given what links start with (`link_base`), and a fragment if any."""
     return f"{root}{path}" if fragment is None else f"{root}{path}#{fragment}"
 
 
 def href(request: Request, path: str, fragment: str | None = None) -> str:
-    """Return a root-relative link to a path from the app's root, with a fragment if given."""
-    return join_link(link_root(request.scope), path, fragment)
+    """Return a link to a path from the app's root (`link_base`), with a fragment if given."""
+    return join_link(link_base(request), path, fragment)
 
 
 def route_href(request: Request, name: str, query: Mapping[str, str] | None = None) -> str:
-    """Return a root-relative link to a named route, with query parameters if given."""
+    """Return a link (`href`) to a named route, with query parameters if given."""
     link = href(request, request.app.url_path_for(name))
     return f"{link}?{urllib.parse.urlencode(query)}" if query else link
 
@@ -351,6 +357,11 @@ def absolute_url(app: Starlette, path: str) -> str:
 def api_access_url(app: Starlette) -> str:
     """Return the absolute URL of the page that says how to get API access (`browl.api_access`)."""
     return absolute_url(app, app.url_path_for("api_access_page"))
+
+
+def mcp_url(app: Starlette) -> str:
+    """Return the absolute URL of the MCP endpoint, as a client's settings take it (`browl.mcp_endpoint`)."""
+    return absolute_url(app, app.url_path_for("mcp_endpoint"))
 
 
 def is_htmx(request: Request) -> bool:
@@ -443,11 +454,11 @@ def frame_role(request: Request) -> FrameRole:
 def _own_links(request: Request, role: Role | None) -> list[tuple[str, str, bool]]:
     """Return the links of browl's own pages, each its URL, its label, and whether the page shown is one of its pages.
 
-    "API", for everyone, is for the API access page, and for a user, their API tokens page too. For an admin, that's one
-    of the admin pages, which "Admin" is for.
+    "API", for everyone, is for the API access page and the MCP tools page, and for a user, their API tokens page too.
+    For an admin, that's one of the admin pages, which "Admin" is for.
     """
     path = app_path(request.scope)
-    api_pages = [str(request.app.url_path_for("api_access_page"))]
+    api_pages = [str(request.app.url_path_for(name)) for name in ("api_access_page", "mcp_tools_page")]
     if role is Role.USER:
         api_pages.append(str(request.app.url_path_for("tokens_page")))
     links = [(route_href(request, "api_access_page"), "API", is_under_any(path, api_pages))]
@@ -589,15 +600,17 @@ def is_api(scope: Scope) -> bool:
     return is_under(app_path(scope), f"/{scope['app'].state.settings.reserved_prefix}/{API_PATH}")
 
 
+def unavailable_detail(site: SiteState) -> str:
+    """Return why no ontology can be served, for the JSON API and the MCP endpoint."""
+    return "The ontology is loading. Try again shortly." if site == SiteState.LOADING else "No ontology is available."
+
+
 def unavailable_json(site: SiteState) -> Response:
     """Return the JSON API's answer while none can be served: 503, with `Retry-After` while a load runs."""
     headers = {"Cache-Control": "no-store"}
     if site == SiteState.LOADING:
         headers["Retry-After"] = str(RETRY_AFTER_S)
-        detail = "The ontology is loading. Try again shortly."
-    else:
-        detail = "No ontology is available."
-    return JSONResponse({"detail": detail}, status_code=503, headers=headers)
+    return JSONResponse({"detail": unavailable_detail(site)}, status_code=503, headers=headers)
 
 
 async def read_derived[T](
@@ -652,9 +665,23 @@ def link_root(scope: Scope) -> str:
     return root.rstrip("/")
 
 
+def link_base(request: Request) -> str:
+    """Return what links in a request's response start with: the app's root path, unless they're to be absolute.
+
+    Then it's the app's root URL (`make_links_absolute`).
+    """
+    base: str | None = getattr(request.state, "link_base", None)
+    return link_root(request.scope) if base is None else base
+
+
+def make_links_absolute(request: Request) -> None:
+    """Have the links in a request's response be absolute (`absolute_url`), for a client that isn't a browser."""
+    request.state.link_base = absolute_url(request.app, "")
+
+
 def links_root(request: Request) -> tuple[str, str]:
-    """Return the reserved prefix and the app's root path (`link_root`), which links are built from."""
-    return request.app.state.settings.reserved_prefix, link_root(request.scope)
+    """Return the reserved prefix and what links start with (`link_base`), which links are built from."""
+    return request.app.state.settings.reserved_prefix, link_base(request)
 
 
 def app_path(scope: Scope) -> str:
@@ -681,6 +708,35 @@ def is_entity_url(scope: Scope) -> bool:
 def is_under(path: str, prefix: str) -> bool:
     """Return whether a path is a prefix, such as `/_browl`, or under it: whole path segments only."""
     return path == prefix or path.startswith(f"{prefix}/")
+
+
+class SiteScheme:
+    """Give each request to `BASE_URL`'s host `BASE_URL`'s scheme.
+
+    A proxy that serves the site over HTTPS calls the app over HTTP. FastAPI builds its own redirects, of a path with a
+    slash too many or too few at its end (`redirect_slashes`), from the request. By the request's own scheme, they would
+    have a client send the request again, with its API token, unencrypted.
+
+    A request to another host keeps its own scheme. It came straight to the app, by HTTP, or from a proxy that doesn't
+    pass on `Host`: nginx then corrects the redirect itself, but only if it has the scheme that nginx calls the app by.
+
+    Args:
+        app: The application it wraps.
+        scheme: `BASE_URL`'s scheme.
+        host: `BASE_URL`'s host, without a port.
+    """
+
+    def __init__(self, app: ASGIApp, scheme: str, host: str) -> None:
+        """Wrap the app."""
+        self.app = app
+        self.scheme = scheme
+        self.host = host
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Serve the request, by the site's scheme if it's to the site's host, on any port."""
+        if scope["type"] == "http" and f"{Headers(scope=scope).get('host', '').lower()}:".startswith(f"{self.host}:"):
+            scope["scheme"] = self.scheme
+        await self.app(scope, receive, send)
 
 
 class SiteGate:

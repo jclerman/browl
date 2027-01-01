@@ -155,7 +155,7 @@ def read_member_page(
         class_id: The class's `entity.id`, or `ALL_INDIVIDUALS`.
         page: The page's number, from 1.
         prefix: The reserved prefix, for links.
-        root: The app's root path, for links (`browl.pages.link_root`).
+        root: What links start with (`browl.pages.link_base`).
         count: How many members there are (`member_count`), if known.
         page_size: How many members a page holds; `PAGE_MEMBERS` if not given.
 

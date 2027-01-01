@@ -28,7 +28,7 @@ from browl.overview import (
     annotations_panel,
     read_annotations,
 )
-from browl.pages import LIST_FOLD, link_root, read_derived
+from browl.pages import LIST_FOLD, links_root, read_derived
 from browl.rdf import DC, DCTERMS, FOAF, IRI, OWL, RDFS
 from browl.settings import Settings
 from browl.usages import ready_store
@@ -138,7 +138,7 @@ async def read_home(request: Request, state: JobState, meta: Meta) -> Home:
     mentioned = annotation_iris(annotations.pairs)
     uris = value_uris(annotations.pairs)
     settings: Settings = request.app.state.settings
-    prefix, root = settings.reserved_prefix, link_root(request.scope)
+    prefix, root = links_root(request)
 
     def read(
         connection: sqlite3.Connection,

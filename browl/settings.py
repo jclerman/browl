@@ -98,7 +98,8 @@ class Settings(BaseSettings):
         link_stop_words: Whether those links include names made only of stop words (`browl.mentions.MatchedName`).
         link_entity_types: The types of entity that prose links to. By default, `MENTIONED_TYPES`.
         link_deprecated: Whether prose links to a deprecated entity, if a mention names no current one.
-        mentions_max_chars: The longest text, in characters, whose mentions the JSON API finds (`browl.api_mentions`).
+        mentions_max_chars: The longest text, in characters, whose mentions the JSON API and the MCP endpoint find
+            (`browl.api_mentions`).
         language_ranking: Language tags, best first, lowercased; `UNTAGGED` is appended when not listed (O-5).
         extra_prefixes: CURIE prefix → namespace, overriding the ontology's own and the built-in ones (O-11).
         page_cache_size: Rendered pages kept in memory; 0 turns the cache off (O-10).

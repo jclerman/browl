@@ -59,6 +59,11 @@ from starlette.requests import Request
 from starlette.responses import PlainTextResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+import browl.home
+import browl.overview
+import browl.precache.stage
+import browl.usage_tables
+import browl.usages
 from browl import auth, derived, outbox, render_worker, search
 from browl.annotations import AnnotationValue, LiteralValue
 from browl.api_tokens import ApiToken, TokenStore
@@ -1275,6 +1280,37 @@ async def no_value_annotations(*args: object) -> dict[object, object]:
 def literals(property_: str, texts: Iterable[str]) -> list[tuple[IRI, AnnotationValue]]:
     """Return a property's (property, value) pairs, as `fetch_annotations` would: a plain literal for each text."""
     return [(IRI(property_), LiteralValue(lexical=text, datatype=IRI(XSD_STRING))) for text in texts]
+
+
+@contextlib.contextmanager
+def serving_dataset(
+    fuseki_url: str, ntriples: bytes, data_dir: Path, settings: Mapping[str, object] = {}
+) -> Iterator[TestClient]:
+    """Yield a test client for an app serving N-Triples from Fuseki, with its derived database pre-cached.
+
+    Its Fuseki dataset has a name of its own, whichever generations other tests' apps load.
+    """
+    generations: list[int] = []  # the app's, whose dataset is the test's; other stores keep theirs
+
+    def name_of(generation: int) -> str:
+        return name if generation in generations else dataset_name(generation)
+
+    with pytest.MonkeyPatch.context() as patch, fuseki_dataset(fuseki_url, {None: ntriples}) as name:
+        patch.setenv("DATA_DIR", str(data_dir))
+        for module in (browl.home, browl.overview, browl.precache.stage, browl.usages, browl.usage_tables):
+            patch.setattr(module, "dataset_name", name_of)
+        app = make_app(settings={"FUSEKI_URL": fuseki_url} | dict(settings))
+
+        async def stage(context: JobContext) -> None:
+            generations.append(context.generation)
+            async with httpx2.AsyncClient(base_url=fuseki_url, timeout=60) as http:
+                await pre_cache(context, http)
+
+        with TestClient(app) as client:
+            app.state.jobs.register(JobStage.PRE_CACHING, stage)
+            client.call(app.state.jobs.start)
+            client.call(app.state.jobs.wait)
+            yield client
 
 
 def ontology_ntriples() -> bytes:

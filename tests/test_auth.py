@@ -535,6 +535,7 @@ OPEN_ROUTES = {
     ("GET", "/_browl/individuals"),
     ("GET", "/_browl/load-progress"),
     ("GET", API_ACCESS),
+    ("GET", "/_browl/mcp-tools"),
     ("GET", "/{_}"),
 }
 """The routes anyone may use, by method and path; a HEAD is its GET's. The static files, a mount, aren't routes."""

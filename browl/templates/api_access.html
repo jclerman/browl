@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{# How to use the JSON API, and what this viewer does next to get access (U-60, `browl.api_access`). #}
+{# How to use the JSON API and the MCP endpoint, and what this viewer does next to get access (U-60, `browl.api_access`). #}
 {# Whom to ask: `ACCESS_CONTACT`, if it's set. Never an admin's address from the settings or the Users page. #}
 {% macro administrator() -%}
 the site's administrator
@@ -37,6 +37,25 @@ the site's administrator
 </ul>
 <p>If your account has been added already, <a href="{{ sign_in }}">sign in</a>.</p>
 {% endif %}
+{% endif %}
+<h2>Using an AI assistant</h2>
+<p>AI assistants, such as chat apps and coding agents, can search and read the ontology through MCP, the Model Context
+  Protocol. This site's MCP server is at <code dir="ltr">{{ mcp_url }}</code>. <a href="{{ mcp_tools }}">Its tools</a>
+  are read-only.</p>
+<p>For example, this adds it to Claude Code, for use in any folder:</p>
+<p><code dir="ltr">claude mcp add --scope user --transport http ontology "{{ mcp_url }}"
+  {%- if not auth_disabled %} --header "Authorization: Bearer browl_…"{% endif %}</code></p>
+{% if not auth_disabled %}
+<p>In another assistant, add a remote or custom MCP server with that address, and in its settings, the header
+  <code>Authorization</code> with the value <code>Bearer browl_…</code>. Use a read-only token, as the tools need no
+  more. Put it only in the assistant's settings, never in a chat. Without one, an assistant can connect and describe
+  the ontology, but not search it.</p>
+<ul>
+  <li><b>Can send a token,</b> by their own docs: Claude Code, Claude's web, desktop and mobile apps, Codex, Gemini CLI,
+    VS Code, and Grok Build (formerly Cursor). On Claude's Team and Enterprise plans, an owner enters one token for
+    everyone.</li>
+  <li><b>Can't:</b> ChatGPT on the web, which needs a kind of sign-in that this site doesn't offer yet.</li>
+</ul>
 {% endif %}
 </div>
 {% endblock %}

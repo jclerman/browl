@@ -5,15 +5,20 @@
 [![PyPI][pypi-badge]][pypi] [![Python versions][python-badge]][pypi] [![CI][ci-badge]][ci]
 [![Coverage][coverage-badge]][coverage] [![License][license-badge]][LICENSE]
 
-OWL-Browse (`browl`) gives an OWL ontology a home on the web. Every entity gets a page for people and RDF for programs,
-at its own IRI if browl is hosted at the ontology's domain, or otherwise at a URL implied by its IRI. browl loads
-ontologies of millions of entities in minutes, and serves their pages in milliseconds.
+OWL-Browse (`browl`) gives an OWL ontology a home on the web, for people, programs and AI assistants. Every entity gets
+a page for people and RDF for programs, at its own IRI if browl is hosted at the ontology's domain, or otherwise at a URL
+implied by its IRI. AI assistants, such as chat apps and coding agents, can search and read the ontology through a
+built-in MCP server. browl loads ontologies of millions of entities in minutes, and serves their pages in milliseconds.
 
 ## Key features
 
 - **IRIs that resolve**: If you host browl at your ontology's own domain, its IRIs lead to its pages, so the site can be
   the primary way you share the ontology. Programs that ask the same URLs for RDF get Turtle, RDF/XML, N-Triples or
   JSON-LD, and the ontology's IRI gives them the whole ontology, as `owl:imports` expects.
+- **Your ontology in AI assistants, through MCP**: Connect a chat app or coding agent that supports
+  [MCP](https://modelcontextprotocol.io/) (Model Context Protocol), and ask in your own words, such as "what are the
+  parts of the heart?" or "which terms does this report mention?" The assistant looks up the answer in the ontology
+  itself, and can link each entity to its page ([Using an AI assistant][docs/manual/user.md#using-an-ai-assistant]).
 - **Very large ontologies, loaded fast**: Without a reasoner, small ontologies load in seconds, and NCBITaxon (3 million
   classes, 24 million triples) in about 10 minutes. Its entity pages then take about 20 ms at the median, and serving
   it takes about 4 GiB of memory ([Performance and footprint](#performance-and-footprint)).
@@ -21,7 +26,8 @@ ontologies of millions of entities in minutes, and serves their pages in millise
   structure, with every entity in them linked. Other entities' axioms that refer to it are listed on a Usage tab.
 - **Autocomplete search**: By name, synonym, CURIE or IRI, or in any other annotation property, with configurable
   filters.
-- **One ontology, several ways in**: Web pages, RDF, downloads of the whole ontology, and a documented JSON API.
+- **One ontology, several ways in**: Web pages, RDF, downloads of the whole ontology, a documented JSON API, and an MCP
+  server.
 - **Easy to run yourself**: Try it on your own ontology with one command; deploy it via Docker Compose or Kubernetes.
 - **Optional reasoning**: An ontology can be served exactly as is, or browl can run the ELK or HermiT reasoner while
   loading it, and serve the inferred axioms and hierarchy too.
@@ -39,6 +45,9 @@ browl demo
 FILE` loads your own ontology instead, and `browl demo --down` removes the demo. [Trying
 browl][docs/manual/operator.md#trying-browl] has more, and the rest of the operator's guide covers deploying browl with
 `browl up`.
+
+The demo includes the MCP server, at `http://127.0.0.1:8765/_browl/mcp`, and needs no API token. To try it, add that
+address as an HTTP MCP server in a coding agent or another AI assistant that runs on your computer.
 
 ## Standing on the shoulders of giants
 
@@ -94,7 +103,11 @@ For admins and programs:
 - **A JSON API** serving what the pages show, with interactive docs. It also lists all entities, or those of one type,
   to the end. API tokens are read-only or, for admins, read/write. Users create and revoke their own, and admins also
   create them for users and services.
-- **Sign-in with Google** for admins, who manage the users and their roles in the UI, and for users of the API.
+- **An MCP server** for AI assistants, with read-only tools to search the ontology, read an entity's annotations and
+  axioms, browse the hierarchies, find where an entity is used, list individuals, and find the entities that a text
+  mentions. It takes the same API tokens as the JSON API, and every site has a page that documents its tools.
+- **Sign-in with Google** for admins, who manage the users and their roles in the UI, and for users of the API and the
+  MCP server.
 - **Backup and restore** of a whole deployment, with `browl backup` and `browl restore`.
 
 ## Screenshots
@@ -183,6 +196,7 @@ repository" button formats them.
 [docs/DESIGN.md]: https://github.com/jclerman/browl/blob/main/docs/DESIGN.md
 [docs/screenshots/autocomplete-radlex.png]: https://raw.githubusercontent.com/jclerman/browl/main/docs/screenshots/autocomplete-radlex.png
 [docs/manual/user.md]: https://github.com/jclerman/browl/blob/main/docs/manual/user.md
+[docs/manual/user.md#using-an-ai-assistant]: https://github.com/jclerman/browl/blob/main/docs/manual/user.md#using-an-ai-assistant
 [docs/manual/admin.md]: https://github.com/jclerman/browl/blob/main/docs/manual/admin.md
 [docs/manual/screenshots/entity-overview.png]: https://raw.githubusercontent.com/jclerman/browl/main/docs/manual/screenshots/entity-overview.png
 [docs/manual/screenshots/tree.png]: https://raw.githubusercontent.com/jclerman/browl/main/docs/manual/screenshots/tree.png

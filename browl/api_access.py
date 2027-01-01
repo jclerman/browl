@@ -1,4 +1,6 @@
-"""The API access page: how to use the JSON API, and how to get access to it (U-60, O-14; DESIGN.md §2.11).
+"""The API access page: how to use the JSON API and the MCP endpoint, and how to get access to them.
+
+It's U-60, U-61 and O-14; DESIGN.md §2.11 describes it.
 
 It's public, and served even while no ontology is ready. The API's 401s, and its 403s for an account with no role, give
 its URL (`browl.api_tokens.refused`, `browl.api_tokens.forbidden`), and someone with no role lands on it once signed in.
@@ -13,7 +15,7 @@ from pydantic import HttpUrl
 
 from browl.api import VERSION_PATH
 from browl.auth import sign_in_again_href
-from browl.pages import API_ACCESS_PATH, absolute_url, route_href, templates
+from browl.pages import API_ACCESS_PATH, absolute_url, mcp_url, route_href, templates
 from browl.settings import Settings
 
 router = APIRouter()
@@ -45,7 +47,7 @@ def contact(settings: Settings) -> Contact | None:
 
 @router.api_route(f"/{API_ACCESS_PATH}", methods=["GET", "HEAD"], response_class=HTMLResponse, include_in_schema=False)
 async def api_access_page(request: Request) -> HTMLResponse:
-    """Say where the API is, how to send a token, and what the viewer does next to get one.
+    """Say where the API and the MCP endpoint are, how to send a token, and what the viewer does next to get one.
 
     That depends on whether they're signed in, and with what role, so the page isn't cached.
     """
@@ -56,6 +58,8 @@ async def api_access_page(request: Request) -> HTMLResponse:
         {
             "api_url": absolute_url(request.app, f"/{settings.reserved_prefix}/{VERSION_PATH}"),
             "api_docs": route_href(request, "api_swagger_ui"),
+            "mcp_url": mcp_url(request.app),
+            "mcp_tools": route_href(request, "mcp_tools_page"),
             "tokens": route_href(request, "tokens_page"),
             "sign_in": sign_in_again_href(request),
             "auth_disabled": settings.auth_disabled,

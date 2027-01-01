@@ -537,6 +537,21 @@ def acting_account(request: Request) -> str | None:
     return user
 
 
+async def token_access(request: Request, credentials: HTTPAuthorizationCredentials | None) -> Role | None:
+    """Return the role a request may read the API in, by its API token alone; None if it gave none.
+
+    The one check of a token for reading, for the JSON API and the MCP endpoint. With `AUTH_DISABLED`, everyone is an
+    admin, and no token is looked at.
+
+    Raises:
+        HTTPException: As `checked_token` does, for a token that isn't valid.
+    """
+    settings: Settings = request.app.state.settings
+    if settings.auth_disabled:
+        return Role.ADMIN
+    return None if credentials is None else await checked_token(request, credentials.credentials)
+
+
 async def require_api_access(
     request: Request, credentials: Annotated[HTTPAuthorizationCredentials | None, Security(bearer)]
 ) -> None:
@@ -548,12 +563,7 @@ async def require_api_access(
         HTTPException: 401, with neither, or with a token that isn't valid; 403, an account with no role signed in; 500,
             the database couldn't be read.
     """
-    settings: Settings = request.app.state.settings
-    if settings.auth_disabled:
-        return
-    if credentials is not None:
-        await checked_token(request, credentials.credentials)
-    elif request.state.role is None:
+    if await token_access(request, credentials) is None and request.state.role is None:
         if request.state.user is not None:
             raise forbidden(request, "The account signed in has no access to the API.", None)
         raise refused(

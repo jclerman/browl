@@ -29,7 +29,7 @@ class EntityLink(Documented):
 
     iri: IRI
     name: str
-    href: str | None
+    href: str | None  # absolute in the MCP endpoint's results (`browl.pages.link_base`), which the API's docs leave out
     deprecated: bool = False
 
 
@@ -61,7 +61,7 @@ def read_entity_links(
         connection: The derived database.
         iris: The IRIs; repeats are fine.
         prefix: The reserved prefix.
-        root: The app's root path, for links (`browl.pages.link_root`).
+        root: What links start with (`browl.pages.link_base`).
     """
     wanted = list(dict.fromkeys(iris))
     links: dict[IRI, EntityLink] = {}

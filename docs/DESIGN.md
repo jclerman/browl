@@ -100,6 +100,7 @@ User's. Each one is marked **v1** or **Later**.
 | **U-42** · The main content of the pages is also available as JSON from a read-only API: an entity's header, annotations, logical axioms, direct parents and children, and Usage, plus search and the ontology's metadata. It returns the same data the pages show, from the same functions (see [2.13](#213-url-space-for-the-services-own-pages)). It also lists every entity, or those of one or more types, by name, to the end, optionally only those whose name has a word that starts with some text, or by deprecation, with the exact number in the list; the Advanced search page shows these lists too, without datatypes. _(P-60)_ It lists the properties search covers too. _(P-82)_ Where Usage gives only some of a subject's usages, it says so, and one subject's can be paged through to the end. _(P-79)_ | v1 |
 | **U-59** · An API user can call every read-only route of the API (U-42), but no admin route. They sign in with Google, and create and revoke their own API tokens, which are read-only. _(P-72)_ | v1 |
 | **U-60** · Anyone, or any program, refused by the API can find out how to get access: a public page gives the API's address and docs, how to send a token, and the viewer's own next step. Every page's navigation bar, the API's docs and its refusals lead there. _(P-75)_ | v1 |
+| **U-61** · AI assistants can search and read the ontology through MCP, the Model Context Protocol, with read-only tools and the same access as the API (U-42, U-59). Without a token, an assistant can connect and learn how to get one. A public page documents the tools. _(P-76)_ | v1 |
 | **U-56** · The hierarchy trees and the hierarchy column can hide deprecated entities (U-46), at a visitor's choice. _(P-39 left it Later)_ | Later |
 | **U-57** · Search can be filtered by deprecation (U-46): only current entities, or only deprecated ones, on the Advanced search page, in the search box's suggestions and in the API. With a filter by type or deprecation, the page also lists entities without a search term. _(P-39's review, P-84)_ | v1 |
 | **U-43** · Ontology diff: show how two versions of an ontology differ, with each change in its local graph context. A new area of work, with its own requirements and open questions in [ONTOLOGY-DIFF.md](ONTOLOGY-DIFF.md). | Later |
@@ -353,6 +354,7 @@ its base, running as the tests' user. Run outside Compose, the app writes to `/d
 | Templates | Jinja2 | |
 | Front-end behavior | htmx, served from the app's static files (no CDN) | No SPA framework and no front-end build step. _(Q20)_ |
 | API docs | Swagger UI (`swagger-ui-dist`), from a CDN at an exact pinned version, checked by Subresource Integrity | The one exception to the no-CDN rule, for `admin/docs` and `api/v1/docs` only ([2.13](#213-url-space-for-the-services-own-pages)). browl's own template (`browl.swagger_ui`) loads the two files with `integrity` hashes kept by version, so a changed CDN file doesn't run on a page an admin may be signed in to. The pages stay exempt from the pages' Content-Security-Policy, for their inline init script: the hashes cover the CDN, `X-Frame-Options` covers framing, and the pages render only browl's own schema. Revisit if they ever render user or ontology data, or if Swagger UI is vendored into `static/`. _(P-5, P-33; #147)_ |
+| MCP endpoint | The official `mcp` SDK, 2.x; MIT | Speaks the protocol, its current version and the older ones, and makes the tools' schemas from their Python signatures (2.13, MCP endpoint). Its own auth isn't used, as it covers the whole endpoint, and browl leaves connecting and one tool open. _(P-76)_ |
 | Data models | Pydantic | Entities, settings, job state. |
 | Configuration | pydantic-settings | Defaults in code; environment variables override. _(Q13)_ |
 | Ontology store | Apache Jena Fuseki with TDB2, in its own container | Queried with SPARQL over HTTP. Jena 6 needs Java 21. _(S-4)_ |
@@ -3976,6 +3978,8 @@ access:
   signed in asks an admin, who can add their Google account or send them a token; an account with no role, which the page
   names, asks an admin to add it, or signs in with another; a user or an admin goes to the API tokens page. With
   `AUTH_DISABLED`, it says instead that the API needs no token.
+- **For AI assistants** _(P-76)_, it gives the MCP endpoint's address, a command that adds it to Claude Code, a link to
+  its tools' page, and which assistants can send a token.
 - **Whom to ask** is "the site's administrator", with `ACCESS_CONTACT` if it's set (2.12): an email address, as a
   `mailto:` link, or a URL. Admins' addresses are never shown. If it isn't set, the page reminds admins, and only them,
   to set it, and startup logs a warning.
@@ -4005,7 +4009,7 @@ validated at startup (`browl/settings.py`). Lists and mappings are given as JSON
 | `LINK_STOP_WORDS` | `true` (P-89) | whether those links include names made only of stop words, such as RadLex's "with" |
 | `LINK_ENTITY_TYPES` | every type but `ontology` (P-89) | the types of entity that prose links to, of `ontology`, `class`, `object_property`, `data_property`, `annotation_property` and `named_individual`; the others are as if the ontology didn't have them |
 | `LINK_DEPRECATED` | `false` (P-89) | whether prose links to a deprecated entity, if a mention names no current one |
-| `MENTIONS_MAX_CHARS` | `100000` (P-90) | the longest text, in characters, whose mentions the JSON API finds ([3](#later), Entity mentions in prose, The route); a longer one gets 413. The request's largest body follows from it |
+| `MENTIONS_MAX_CHARS` | `100000` (P-90) | the longest text, in characters, whose mentions the JSON API's `mentions` route ([3](#later), Entity mentions in prose, The route) and the MCP tool `find_mentions` (2.13) find; a longer one gets 413 from the route, and an error from the tool. The largest body of a request to either follows from it |
 | `LANGUAGE_RANKING` | `[en]` | Untagged is the reserved entry `none`, added at the end if not listed; O-5; proposed: a default an admin can override per ontology (O-13, P-44) |
 | `EXTRA_PREFIXES` | `{}` | O-11 |
 | `PAGE_CACHE_SIZE` | `2000` | `0` turns the cache off; about 50 KiB of memory a page; O-10 |
@@ -4093,6 +4097,8 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 | `iri?iri=…` | Fallback entity URLs (Q1b) |
 | `hash?path=…&fragment=…` | The page for a hash URL's path and fragment, for the hash-IRI script ([2.3](#23-iri--url-mapping), Lookup); marked `noindex`, as its pages are at their hash URLs |
 | `api-access` | _(P-75)_ How to use the JSON API and get access to it, by who's viewing ([2.11](#211-authentication-and-admins)); public |
+| `mcp` | _(P-76)_ The MCP endpoint, for AI assistants (below); an API token for all but one of its tools; not in the API's docs |
+| `mcp-tools` | _(P-76)_ The MCP endpoint's tools, each with its description, arguments, result and an example (below); public |
 | `load-progress` | The "loading" page's progress, an HTML fragment its htmx polls (below); marked `noindex`. Public, so it shows only what the page shows; a poll that finds the site would no longer serve "loading" gets `HX-Refresh`, which reloads the page (P-55) |
 | `download/{version}`, `download/{version}.gz` | _(P-61)_ A version of the ontology to download (U-37): `served`, `uploaded`, `uploaded-turtle` (an OFN upload in Turtle) or `reasoned`; plain, or gzipped; with `format=`, in an RDF format, converted on request (P-65). Sent with `Content-Security-Policy: default-src 'none'; sandbox`, so a browser that shows one, such as RDF/XML, runs nothing in it (P-65). Public, with no token, like the home page, and in the API's docs; 404 with JSON `{"detail": …}` for a version the load doesn't have, or whose file is gone. Streamed from the jobs volume, with an `ETag` from the file's SHA-256, `Last-Modified` from the load time, 304 Not Modified for a matching `If-None-Match` or `If-Modified-Since`, `HEAD`, and ranges where the file is on disk. See [2.4](#24-load-pipeline), Downloads |
 | `rdf?iri=…&format=…` | _(P-65)_ An entity's RDF to download (U-23), `format` one of `ttl` (the default), `rdfxml`, `nt` and `jsonld`, which alone chooses it (`Accept` is ignored); gzipped for a client that accepts gzip; public, and in the API's docs, like the downloads, with their `Content-Security-Policy`. See [2.8](#28-entity-pages), An entity's RDF |
@@ -4171,7 +4177,11 @@ file, the imports, the IRI a stage is on or a failure's reason, or none if it ca
 page says why the site is unavailable; the failure reason is shown only on the admin status (P-5).
 
 Pages link to the service's own routes by root-relative paths, never by URLs built from the request's scheme and
-`Host`, which a proxy may change and a client may forge (P-5).
+`Host`, which a proxy may change and a client may forge (P-5). Its redirects are root-relative too, but for sign-in's to
+Google, and FastAPI's own of a path with a slash too many or too few at its end, whose URL FastAPI builds from the
+request. The app gets plain HTTP from its proxy, so a middleware (`browl.pages.SiteScheme`) gives each request to
+`BASE_URL`'s host its scheme; else that redirect would have a client send its API token unencrypted. Its host is still
+the request's, so the proxy should pass on `Host` _(P-76)_.
 
 **JSON API** (U-42, P-33). Read-only routes under `api/v1/` that return, as JSON, the same data the HTML pages show,
 from the same functions ([2.8](#28-entity-pages), "Panel data apart from its HTML"), and the entity lists (P-60, below),
@@ -4451,6 +4461,42 @@ Settled in P-33:
 
 ---
 
+**MCP endpoint** (U-61, P-76; `browl.mcp_endpoint`, `browl.mcp_tools`, `browl.mcp_page`). `mcp` serves AI assistants
+over MCP's Streamable HTTP transport, with JSON responses and no sessions, to clients of the 2026-07-28 protocol and of
+the older ones that open with a handshake.
+
+- **Tools.** `ontology_info`, `search`, `get_entity`, `browse_hierarchy`, `find_usages`, `list_individuals` and
+  `find_mentions`, all read-only, and marked so. They and the API's routes call the same functions
+  (`browl.api_reads`, `browl.api_mentions`), and neither calls the other.
+  - A result is made for a model to read: small pages, axioms in Manchester syntax alone, every entity it mentions with
+    its name and its page's absolute URL, and `omissions_and_tips` that say what was left out or cut short, and
+    how to get it.
+  - `get_entity` reads the header, annotations and axioms from one generation, and pages the last two together. If one of
+    those couldn't be read, it gives the other, and says that the page is incomplete and to ask for it again.
+  - Links are absolute because the request says so (`browl.pages.make_links_absolute`), where every link is made.
+  - An error says what to try next, and nothing of the server's internals: an unexpected one is only logged. An argument
+    that a tool doesn't have is refused, as the API refuses an unknown parameter.
+- **Access.** It takes API tokens of any type, by the API's own check (`browl.api_tokens.token_access`).
+  - Without one, an assistant can connect, list the tools and call `ontology_info`. The other tools return an error that
+    gives the API access page's URL, and says to put the token in the assistant's settings, not the chat. So do the
+    server's instructions. browl never asks for a token through MCP, which forbids it.
+  - A token that isn't valid, or an `Authorization` header without one, gets 401 on every request, before the SDK sees
+    it, so a mistake is noticed.
+  - Session cookies are ignored, so another site's page can't use a signed-in browser. With `AUTH_DISABLED` no token is
+    needed.
+- **A route, not a mounted app** (`Endpoint`). A mounted app would have an `app` and a root path of its own, on which
+  the shared functions and the links depend. The app's lifespan makes the server and runs its session manager.
+- **While no ontology is served,** the site gate lets the endpoint through, so that assistants can connect, and each
+  tool says why it can't answer, before anything else but access is checked (`ToolServer.call_tool`).
+- **Limits.** `find_mentions` has the length limit and the queue of the API's route. A request's body is limited to what
+  the longest such text needs, escaped, before it's parsed.
+- **Hosts and origins.** It answers only to `BASE_URL`'s host and the local ones (`browl.app.allowed_hosts`), else 421;
+  so a proxy on another machine must pass on the `Host` header. A browser's request from another site's page gets 403,
+  as MCP requires, and there are no CORS headers, unlike the API's. Assistants outside a browser send no `Origin`.
+- **The tools' page** is made from the server's own `tools/list`, so the two can't disagree. The examples are kept with
+  the tools (`TOOLS`), and a test checks them against the schemas.
+- **Not done.** Signing in from an assistant (OAuth), which ChatGPT needs (#416), and making tokens optional (#360).
+
 ## 3. Implementation Plan
 
 Work items are sized to be one issue or PR each, roughly. **Delivers** lists the requirement IDs. **Status** is To do,
@@ -4590,6 +4636,7 @@ go into this document.
 | P-72 | API users: a role with read-only access to the JSON API, and one page where admins manage every user and their role; users' own tokens; service tokens; each token read-only or read/write, which only an admin's can be (2.11) | U-59, A-14, A-15 | P-22, P-23, P-33 | Done | [#346](https://github.com/jclerman/browl/issues/346) |
 | P-73 | Tokens that admins create for API users, on the admin pages and by script: admins see everyone's tokens and can revoke any user's, and admin-only API routes manage API users and their tokens (2.11, 2.13) | A-16 | P-72 | Done | [#349](https://github.com/jclerman/browl/issues/349) |
 | P-75 | A public page that says how to get API access, by who's viewing, with a contact the operator can set; linked from every page's navigation bar, the API's docs and its refusals; where an account with no role lands on signing in (2.9, 2.11, 2.12, 2.13) | U-60, O-14 | P-72, P-73 | Done | [#358](https://github.com/jclerman/browl/issues/358) |
+| P-76 | An MCP endpoint for the read-only API: seven tools for AI assistants, with access by API token, and a public page that documents them (2.2, 2.11, 2.13) | U-61 | P-75, P-90 | Done | [#359](https://github.com/jclerman/browl/issues/359) |
 
 ### Phase 6: Hardening
 

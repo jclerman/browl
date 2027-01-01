@@ -1,7 +1,7 @@
 # Using browl
 
 For anyone browsing an ontology on a browl site. No account or sign-in is needed, except to use most of the
-[JSON API](#using-the-json-api).
+[JSON API](#using-the-json-api), or to use the ontology from [an AI assistant](#using-an-ai-assistant).
 
 **Contents:**
 
@@ -14,6 +14,7 @@ For anyone browsing an ontology on a browl site. No account or sign-in is needed
 - [Search](#search)
 - [URLs](#urls)
 - [Using the JSON API](#using-the-json-api)
+- [Using an AI assistant](#using-an-ai-assistant)
 - [When the site is loading or unavailable](#when-the-site-is-loading-or-unavailable)
 
 ## The home page
@@ -383,6 +384,36 @@ type and when it was created and last used, in your browser's time zone. **Revok
 have leaked; it stops working at once. Your tokens also stop working if an admin removes you.
 
 While you're signed in, the docs' **Try it out** works without a token.
+
+## Using an AI assistant
+
+AI assistants, such as chat apps and coding agents, can search and read the ontology for you through MCP, the Model
+Context Protocol. You can then ask questions in your own words, such as "what are the parts of the heart?" or "which
+terms does this report mention?" The assistant can only read, and links the entities it names to their pages.
+
+The **API access** page gives the address of the site's MCP server, `https://your.site/_browl/mcp`. The assistant needs
+an API token to do more than describe the ontology: get one as for [the JSON API](#using-the-json-api), a read-only one.
+Put it in the assistant's settings, never in a chat. The assistant reads the ontology's text as it is, whoever wrote it,
+so if it has other tools too, have it ask you before it acts with them.
+
+- **Claude Code:** run this, with your site's address and your token. Without `--scope user`, it would work only in the
+  folder where you ran it:
+
+  ```sh
+  claude mcp add --scope user --transport http ontology "https://your.site/_browl/mcp" --header "Authorization: Bearer browl_…"
+  ```
+
+- **Claude's web, desktop and mobile apps:** add a custom connector with the address, and set its `Authorization` header
+  to `Bearer browl_…`. On Team and Enterprise plans, an owner does this for everyone, with one token, for which a
+  [service token](admin.md#the-json-api-and-its-tokens) suits.
+- **Codex, Gemini CLI, VS Code and Grok Build** (formerly Cursor) can send a token too, by their own docs: see what
+  those say about remote MCP servers. We've tried only Claude Code. Any other assistant needs a setting for the server's
+  headers, or for a bearer token.
+- **ChatGPT on the web** can't send a token, so it can't be used yet.
+
+If the assistant says that a token is needed, its settings have none. If it can't connect at all, check the token: a
+wrong or revoked one is refused. The page `/_browl/mcp-tools` describes what the assistant can do, tool by tool, and is
+open to anyone.
 
 ## When the site is loading or unavailable
 

@@ -107,6 +107,7 @@ click = "^8.5.1"
 regex = "^2026.12.19"
 python-mimeparse = "^2.0.0"
 marisa-trie = "^1.4.2"
+mcp = "^2.4.1"
 
 [tool.poetry.group.dev.dependencies]
 mypy = "^2.4.1"
@@ -128,6 +129,8 @@ types-tinycss2 = "^1.5.1.20261216"
 pyyaml = "^6.0.5"
 types-pyyaml = "^6.0.12.20261217"
 types-regex = "^2026.12.10.20261216"
+jsonschema = "^4.26.0"
+types-jsonschema = "^4.26.0.20261224"
 
 [tool.pytest]
 # An xfail test that unexpectedly passes is a failure, not a silent pass.

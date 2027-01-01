@@ -23,6 +23,7 @@ from pydantic import BaseModel, ValidationError
 
 import browl
 import browl.api
+import browl.api_reads
 import browl.api_tokens
 import browl.app
 import browl.axioms
@@ -35,7 +36,6 @@ import browl.overview
 from browl import enums, owl
 from browl.accounts import AccountStore
 from browl.annotations import IRIValue, LiteralValue
-from browl.api import LIST_PAGE, MAX_LIST_PAGE, MAX_PAGE
 from browl.api_models import (
     BAD_PARAMETER,
     NAMED_UNIONS,
@@ -55,6 +55,7 @@ from browl.api_models import EntityType as ApiEntityType
 from browl.api_models import MatchedBy as ApiMatchedBy
 from browl.api_models import MentionMatchedBy as ApiMentionMatchedBy
 from browl.api_models import NameConfidence as ApiNameConfidence
+from browl.api_reads import LIST_PAGE, MAX_LIST_PAGE, MAX_PAGE
 from browl.api_tokens import LAST_USED_STEP, MAX_TOKENS, TOKEN_PREFIX, TokenStore, digest, is_token, new_token
 from browl.database_file import DatabaseFile
 from browl.entity_lists import EntityList, match_count
@@ -976,7 +977,7 @@ def test_server_error(overrides: dict[str, object], cors: str | None, monkeypatc
     def broken(*args: object) -> None:
         raise sqlite3.OperationalError("secret detail")
 
-    monkeypatch.setattr(browl.api, "read_home", broken)
+    monkeypatch.setattr(browl.api_reads, "read_home", broken)
     monkeypatch.setattr(browl.app, "ping", broken)
     app = make_app(settings=overrides)
     with TestClient(app, raise_server_exceptions=False) as client:
@@ -1325,7 +1326,7 @@ def test_parents(client: TestClient) -> None:
 
 def test_parents_capped(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that parents past `MAX_ANCESTORS` are left out, and `more` says so."""
-    monkeypatch.setattr(browl.api, "MAX_ANCESTORS", 1)
+    monkeypatch.setattr(browl.api_reads, "MAX_ANCESTORS", 1)
     parents = get(client, "entity/parents", iri=ex("Bottom"))
     assert (len(parents["parents"]), parents["more"]) == (1, True)
 
@@ -1342,10 +1343,10 @@ def test_group_members_capped(client: TestClient, monkeypatch: pytest.MonkeyPatc
     """Check that a node lists at most `MAX_NODE_EQUIVALENTS` other members of its group, and counts them all."""
     [node] = get(client, "entity/parents", iri=ex("Sub"))["parents"]
     assert (node["equivalent_count"], node["more_equivalents"]) == (2, False)
-    monkeypatch.setattr(browl.api, "_GROUP_NAMES", 2)  # the representative, and one other member
+    monkeypatch.setattr(browl.api_reads, "_GROUP_NAMES", 2)  # the representative, and one other member
     [node] = get(client, "entity/parents", iri=ex("Sub"))["parents"]
     assert (names(node["equivalents"]), node["equivalent_count"], node["more_equivalents"]) == (["Alias2"], 2, True)
-    assert browl.api.MAX_NODE_EQUIVALENTS == 100
+    assert browl.api_reads.MAX_NODE_EQUIVALENTS == 100
 
 
 def test_children(client: TestClient) -> None:
@@ -1402,7 +1403,7 @@ def test_property_hierarchies(client: TestClient) -> None:
 
 def test_no_node(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that an entity of a hierarchy's type with no node in it is 400 on its parents and children."""
-    monkeypatch.setattr(browl.api, "node_ids", lambda *args: {})
+    monkeypatch.setattr(browl.api_reads, "node_ids", lambda *args: {})
     for route in ("entity/parents", "entity/children"):
         assert error(client, route, 400, iri=HASH) == "The entity isn't in the classes hierarchy."
 
@@ -1468,7 +1469,7 @@ def usage(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
         links: dict[IRI, browl.links.EntityLink] = {ex("Top"): browl.links.EntityLink(ex("Top"), "Heart", "/Top")}
         return UsageTab(count=61, page=page, pages=1, groups=[group], subjects=2, links=links)
 
-    monkeypatch.setattr(browl.api, "read_usage_tab", read)
+    monkeypatch.setattr(browl.api_reads, "read_usage_tab", read)
     return calls
 
 
@@ -1499,7 +1500,7 @@ def test_usage_more(client: TestClient, monkeypatch: pytest.MonkeyPatch, usages:
         group = UsageGroup(subject=ex("Top"), axioms=[], usages=usages)
         return UsageTab(count=usages, page=1, pages=1, groups=[group], subjects=1)
 
-    monkeypatch.setattr(browl.api, "read_usage_tab", read)
+    monkeypatch.setattr(browl.api_reads, "read_usage_tab", read)
     [group] = get(client, "entity/usage", iri=HASH)["items"]
     assert (group["usages"], group["more"]) == (usages, more)
 
@@ -1518,7 +1519,7 @@ def test_subject_usage(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> N
             count=61, page=2, pages=60, groups=[group], listed=60, links=links, annotations_left_out=too_many
         )
 
-    monkeypatch.setattr(browl.api, "read_usage_tab", read)
+    monkeypatch.setattr(browl.api_reads, "read_usage_tab", read)
     page = get(client, "entity/usage/subject", iri=HASH, subject=ex("Top"), page=2, page_size=1)
     assert calls == [(HASH, 2, 1, None, OneSubject(ex("Top")))]
     assert (page["page"], page["page_size"], page["total"], page["total_exact"]) == (2, 1, 60, True)
@@ -1552,7 +1553,7 @@ def test_usage_unshown(
     async def read(*args: object, **kwargs: object) -> UsageTab:
         return tab
 
-    monkeypatch.setattr(browl.api, "read_usage_tab", read)
+    monkeypatch.setattr(browl.api_reads, "read_usage_tab", read)
     response = client.get(f"{API}/{route}", params={"iri": HASH})
     assert response.status_code == status
     assert ("Retry-After" in response.headers) == (status == 503)
@@ -2242,21 +2243,21 @@ def test_search_past_last(client: TestClient, monkeypatch: pytest.MonkeyPatch) -
     """Check that a page past the last result is 404, unless the total isn't exact, and page 1 always exists."""
     assert error(client, "search", 404, q="heart", page=2) == "Page 2 is past the last."
     assert get(client, "search", q="nothing")["items"] == []
-    monkeypatch.setattr(browl.api, "MAX_COUNT", 1)
+    monkeypatch.setattr(browl.api_reads, "MAX_COUNT", 1)
     page = get(client, "search", q="heart", match="all", page=3, page_size=1)
     assert (page["total"], page["total_exact"], page["items"]) == (1, False, [])
 
 
 def test_search_total_inexact(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that a count that reaches `MAX_COUNT` isn't exact."""
-    monkeypatch.setattr(browl.api, "MAX_COUNT", 1)
+    monkeypatch.setattr(browl.api_reads, "MAX_COUNT", 1)
     page = get(client, "search", q="heart", match="all", page_size=1)
     assert (page["total"], page["total_exact"]) == (1, False)
 
 
 def test_search_properties_capped(client: TestClient) -> None:
     """Check that a search with more than `MAX_SEARCH_PROPERTIES` `property=` values is 400."""
-    properties = [LABEL] * (browl.api.MAX_SEARCH_PROPERTIES + 1)
+    properties = [LABEL] * (browl.api_reads.MAX_SEARCH_PROPERTIES + 1)
     assert error(client, "search", 400, q="heart", property=properties)[0]["loc"] == ["query", "property"]
     assert get(client, "search", q="heart", property=properties[1:])["total"] == 1
 
