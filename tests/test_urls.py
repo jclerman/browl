@@ -44,6 +44,7 @@ def fallback(iri: str, prefix: str = PREFIX, reserved: bool = False) -> EntityUR
         ("http://example.com/a\nb#c\nd", ("/a%0Ab", "c%0Ad")),  # a newline, in the path and the fragment
         ("http://example.com/a#b#c", ("/a", "b#c")),  # a `#` in the fragment, which a browser leaves as it is
         ("http://example.com/_browlish", ("/_browlish", None)),  # not the reserved segment
+        ("http://example.com/x/.well-known/y", ("/x/.well-known/y", None)),
         ("http://example.com/x/_browl", ("/x/_browl", None)),
     ],
 )
@@ -259,3 +260,9 @@ def test_uri_fragment(raw: str, expected: str) -> None:
 def test_base_url_path_escaped() -> None:
     """A native IRI under a `BASE_URL` whose path has `|`, which Pydantic keeps raw, is compared in URI form (#229)."""
     assert url("http://example.com/a|b/x", HttpUrl("http://example.com/a|b/")) == EntityURL("/x", None)
+
+
+@pytest.mark.parametrize("iri", ["http://example.com/.well-known/x", "http://example.com/%2Ewell-known/x"])
+def test_well_known(iri: str) -> None:
+    """Check that an IRI whose path is where the web keeps a site's metadata gets the fallback URL."""
+    assert url(iri) == fallback(iri)

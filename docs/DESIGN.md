@@ -101,6 +101,7 @@ User's. Each one is marked **v1** or **Later**.
 | **U-59** · An API user can call every read-only route of the API (U-42), but no admin route. They sign in with Google, and create and revoke their own API tokens, which are read-only. _(P-72)_ | v1 |
 | **U-60** · Anyone, or any program, refused by the API can find out how to get access: a public page gives the API's address and docs, how to send a token, and the viewer's own next step. Every page's navigation bar, the API's docs and its refusals lead there. _(P-75)_ | v1 |
 | **U-61** · AI assistants can search and read the ontology through MCP, the Model Context Protocol, with read-only tools and the same access as the API (U-42, U-59). Without a token, an assistant can connect and learn how to get one. A public page documents the tools. _(P-76)_ | v1 |
+| **U-63** · A user can connect an AI assistant to the MCP endpoint (U-61) by signing in to browl and approving it, without handling a token: before using a tool, or when a tool first needs it. Users see their connected assistants, and can disconnect them. _(P-92)_ | v1 |
 | **U-56** · The hierarchy trees and the hierarchy column can hide deprecated entities (U-46), at a visitor's choice. _(P-39 left it Later)_ | Later |
 | **U-57** · Search can be filtered by deprecation (U-46): only current entities, or only deprecated ones, on the Advanced search page, in the search box's suggestions and in the API. With a filter by type or deprecation, the page also lists entities without a search term. _(P-39's review, P-84)_ | v1 |
 | **U-43** · Ontology diff: show how two versions of an ontology differ, with each change in its local graph context. A new area of work, with its own requirements and open questions in [ONTOLOGY-DIFF.md](ONTOLOGY-DIFF.md). | Later |
@@ -3898,7 +3899,7 @@ The **users page** (P-23, P-72; `browl.users_page`, `admin/users`) delivers A-7 
   | An admin's | Its owner, and every admin | Only its owner |
   | A service's | Every admin | Any admin |
 
-  - One function decides it, `browl.api_tokens.controls`, from the roles the account asking and the owner have now. The
+  - One function decides it, `browl.owned_access.controls`, from the roles the account asking and the owner have now. The
     store calls it in the transaction of every write, for the page and the API, and for each row the page lists, to
     offer Revoke or not. So a user made an admin meanwhile alone controls their tokens, and an admin made a user no
     longer does.
@@ -3918,9 +3919,9 @@ The **users page** (P-23, P-72; `browl.users_page`, `admin/users`) delivers A-7 
   - `TokenStore.create` checks the owner's role in the transaction that inserts the token, and raises an error unless
     it's an admin's. So a token can't slip in while its owner loses the role.
   - Every change to an account's role, or its removal, brings its tokens in line in the same transaction
-    (`AccountStore._settle_tokens`): with no role left they're deleted, and a user's become read-only. Making them an
+    (`AccountStore._settle`): with no role left they're deleted, and a user's become read-only. Making them an
     admin again doesn't make them read/write again.
-  - Startup does the same for every owner, before requests are served (`AccountStore.settle_tokens`). That covers a seed
+  - Startup does the same for every owner, before requests are served (`AccountStore.settle`). That covers a seed
     admin dropped from `SEED_ADMINS`, and tokens the migration made read/write whose owner is no longer an admin. A
     failure is logged, and doesn't stop the app. With `AUTH_DISABLED` it's left to the next start with sign-in on:
     `SEED_ADMINS` may be unset then, which would delete the seed admins' tokens.
@@ -3979,7 +3980,8 @@ access:
   names, asks an admin to add it, or signs in with another; a user or an admin goes to the API tokens page. With
   `AUTH_DISABLED`, it says instead that the API needs no token.
 - **For AI assistants** _(P-76)_, it gives the MCP endpoint's address, a command that adds it to Claude Code, a link to
-  its tools' page, and which assistants can send a token.
+  its tools' page, and, as a separate step, the two ways to give it access, signing in _(P-92)_ or a token, with which
+  suits each assistant.
 - **Whom to ask** is "the site's administrator", with `ACCESS_CONTACT` if it's set (2.12): an email address, as a
   `mailto:` link, or a URL. Admins' addresses are never shown. If it isn't set, the page reminds admins, and only them,
   to set it, and startup logs a warning.
@@ -3989,6 +3991,73 @@ access:
   refusals (above, Refusals), by its absolute URL; the pages' refusal of an account with no role; and signing in with
   such an account.
 - Asking for access through browl itself isn't included.
+
+**Connecting an AI assistant by signing in** (U-63, P-92; `browl.oauth`, `browl.oauth_clients`, `browl.connections`).
+browl is an OAuth authorization server for its own MCP endpoint, by
+[MCP's authorization standard](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization). That's
+apart from signing in to browl with Google: the assistant learns nothing of it.
+
+- **Flow.** The assistant reads browl's metadata (2.13), opens `oauth/authorize` in the user's browser, gets a code back
+  once the user approves, and exchanges it at `oauth/token`. Nothing needs a tool call first, so a user can sign in
+  from the assistant's settings; a tool called without a token starts the same flow, by a 401.
+- **Independent of the identity provider.** The code knows only who is signed in and their role (`request.state`), and
+  browl's sign-in route. It treats the account as an opaque key (`AccountStore.key`), not as an email address. A test
+  fails if it uses anything of a provider's.
+- **Library.** Authlib applies OAuth's rules: requests, codes, PKCE, refresh tokens, `iss`. It isn't async, so it runs in
+  a thread, and the assistant's document is fetched before it's called. Its hooks for saving, and for using up, a code
+  or a refresh token are separate; browl does both in one transaction, in the first.
+- **The approval page** always asks. It names the assistant by the host of its `client_id`, not by the name it gives
+  itself, and shows where it returns to, the account, and that access is read-only. Its form is protected as the admin
+  pages' are, and names the account, so switching accounts in another tab has it ask again. Only a `POST` from that form
+  decides; a `GET` only asks. It's the one page without `form-action` in its policy, which browsers would apply to the
+  redirect to the assistant, and to any after it.
+  - Cancel returns `access_denied`. An invalid request gets a page with a link back to the assistant, not a redirect, as
+    anyone can publish a document and so make browl redirect to their site.
+  - An account with no role is told how to get access, before anything is fetched.
+  - If the session ended before the user decided, browl has them sign in, then asks again.
+- **Who an assistant is:** only [Client ID Metadata
+  Documents](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/); no registration. The
+  `client_id` is the URL of a document that lists where the browser may return to: an `https` address, matched exactly,
+  or one on the user's computer, on any port, `localhost` included, which Claude Code needs. URLs must be in the
+  normalized form, so that browl and browsers agree on the host.
+  - **Fetching it** could be abused to reach private servers, so browl connects only to public addresses, by the guard
+    that imports use (`browl.public_network`, [2.4](#24-load-pipeline)): it looks the name up once, and connects to an
+    address that it checked, so a name that changes meanwhile gains nothing. It takes only `https` on port 443, follows
+    no redirects, uses no outgoing proxy, and limits the size (10 KB) and the time (5 seconds, and 1 for each address,
+    so one that never answers, as where IPv6 doesn't work, leaves time for others). Only a signed-in account with a role
+    gets as far. An account may cause 5 fetches a minute, and all together 30. Names are looked up in a few threads of
+    their own: a lookup can't be stopped, so slow name servers could otherwise use up the threads that the whole site
+    shares. A document is kept for 5 minutes.
+- **Codes and tokens** are opaque random values of 256 bits each, from Python's `secrets`; OAuth asks that guessing one
+  succeed with a probability of at most 2^-128 (RFC 6749 §10.10), and a random UUID, as in API tokens, has 122 random
+  bits. The prefixes `browl_mcp_code_`, `browl_mcp_access_` and `browl_mcp_refresh_` make a leaked one recognizable, and
+  have the JSON API refuse it without a lookup.
+  - Only their SHA-256 digests are stored. For values this random, a plain, fast hash is enough: no salt or password
+    hash is needed.
+  - There are no JWTs, and no signing or encryption keys, so there's nothing to rotate, and ending a connection takes
+    effect at once.
+  - PKCE is required, with S256 only: `plain`, or no challenge, is refused.
+- **Lifetimes.** A code lasts a minute and works once. An access token lasts an hour. A connection ends after 30 days
+  without use, and an account's least recently used one when it has more than 100.
+- **Refresh tokens are replaced at each use,** and the access token with them. Using a replaced one, or a code, again
+  ends the connection, as it may have been stolen. The exception is an assistant that never got browl's answer: until a
+  request uses the new access token, the refresh token before it still works, and gets another new pair in place of the
+  lost one. So there's never more than one working pair, and if a thief and the assistant both use theirs, the
+  connection ends. No time limit is needed. All of a connection's refresh tokens share a random part, by which an old
+  one is recognized without keeping them all.
+  - If browl can't record the use of an access token, e.g. as the database is locked, the request goes on. The refresh
+    token before it then works until a later request's use is recorded.
+  - If an assistant refreshes twice at once with one refresh token, the second answer's pair replaces the first's. If
+    the assistant kept the first, its next refresh counts as reuse, so the connection ends, and the user signs in again.
+    That's the price of never having two working pairs.
+- **What a token gives:** reading through the MCP endpoint at the URL it was given for (RFC 8707), whatever the
+  account's role. The JSON API and the admin pages refuse it. The role is read on each request, and losing it deletes
+  the account's connections in the same transaction as its API tokens. There's one scope, `ontology:read`, which a
+  connection gets whatever scopes the assistant names.
+- **Disconnecting.** The API tokens page lists connected assistants. `browl.owned_access.controls` decides who may
+  disconnect one, as for tokens.
+- **Where it's offered** (`browl.oauth.offers_sign_in`): not where no token is needed, nor on a site without `https`,
+  unless it's on `localhost`.
 
 ### 2.12 Configuration
 
@@ -4098,6 +4167,7 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 | `hash?path=…&fragment=…` | The page for a hash URL's path and fragment, for the hash-IRI script ([2.3](#23-iri--url-mapping), Lookup); marked `noindex`, as its pages are at their hash URLs |
 | `api-access` | _(P-75)_ How to use the JSON API and get access to it, by who's viewing ([2.11](#211-authentication-and-admins)); public |
 | `mcp` | _(P-76)_ The MCP endpoint, for AI assistants (below); an API token for all but one of its tools; not in the API's docs |
+| `oauth/authorize`, `oauth/token` | _(P-92)_ Connecting an AI assistant by signing in (2.11): the page where a user approves it, for accounts with a role, and the route that gives it tokens |
 | `mcp-tools` | _(P-76)_ The MCP endpoint's tools, each with its description, arguments, result and an example (below); public |
 | `load-progress` | The "loading" page's progress, an HTML fragment its htmx polls (below); marked `noindex`. Public, so it shows only what the page shows; a poll that finds the site would no longer serve "loading" gets `HX-Refresh`, which reloads the page (P-55) |
 | `download/{version}`, `download/{version}.gz` | _(P-61)_ A version of the ontology to download (U-37): `served`, `uploaded`, `uploaded-turtle` (an OFN upload in Turtle) or `reasoned`; plain, or gzipped; with `format=`, in an RDF format, converted on request (P-65). Sent with `Content-Security-Policy: default-src 'none'; sandbox`, so a browser that shows one, such as RDF/XML, runs nothing in it (P-65). Public, with no token, like the home page, and in the API's docs; 404 with JSON `{"detail": …}` for a version the load doesn't have, or whose file is gone. Streamed from the jobs volume, with an `ETag` from the file's SHA-256, `Last-Modified` from the load time, 304 Not Modified for a matching `If-None-Match` or `If-Modified-Since`, `HEAD`, and ranges where the file is on disk. See [2.4](#24-load-pipeline), Downloads |
@@ -4476,14 +4546,24 @@ the older ones that open with a handshake.
   - Links are absolute because the request says so (`browl.pages.make_links_absolute`), where every link is made.
   - An error says what to try next, and nothing of the server's internals: an unexpected one is only logged. An argument
     that a tool doesn't have is refused, as the API refuses an unknown parameter.
-- **Access.** It takes API tokens of any type, by the API's own check (`browl.api_tokens.token_access`).
-  - Without one, an assistant can connect, list the tools and call `ontology_info`. The other tools return an error that
-    gives the API access page's URL, and says to put the token in the assistant's settings, not the chat. So do the
-    server's instructions. browl never asks for a token through MCP, which forbids it.
+- **Access.** It takes API tokens of any type, by the API's own check (`browl.api_tokens.token_access`), and the access
+  tokens of assistants connected by signing in (2.11) _(P-92)_. `browl.api_tokens.tokens_needed` decides whether any is
+  needed.
+  - Without one, an assistant can connect, list the tools and call `ontology_info`. A call of another tool gets 401 from
+    `Endpoint`, before the SDK, which would answer 200. The header points to the metadata below, which has Claude start
+    sign-in. The body is also a tool's error, with the same header in `_meta["mcp/www_authenticate"]`, and each tool has
+    `_meta.securitySchemes`: [OpenAI's docs](https://developers.openai.com/apps-sdk/build/auth) ask for those, for
+    ChatGPT, which hasn't been tried.
+  - The error, like the server's instructions, gives both ways to get access and the API access page's URL, and says to
+    put a token in the assistant's settings, not the chat. browl never asks for a token through MCP, which forbids it.
   - A token that isn't valid, or an `Authorization` header without one, gets 401 on every request, before the SDK sees
     it, so a mistake is noticed.
   - Session cookies are ignored, so another site's page can't use a signed-in browser. With `AUTH_DISABLED` no token is
     needed.
+- **OAuth metadata** _(P-92)_ is outside the reserved prefix, where OAuth fixes it, at the root of the host, before
+  `BASE_URL`'s path: `/.well-known/oauth-protected-resource`, alone and followed by the endpoint's path, and
+  `/.well-known/oauth-authorization-server`, followed by `BASE_URL`'s path if it has one. An entity whose URL would be
+  under `/.well-known/` gets the fallback URL (2.3).
 - **A route, not a mounted app** (`Endpoint`). A mounted app would have an `app` and a root path of its own, on which
   the shared functions and the links depend. The app's lifespan makes the server and runs its session manager.
 - **While no ontology is served,** the site gate lets the endpoint through, so that assistants can connect, and each
@@ -4495,7 +4575,7 @@ the older ones that open with a handshake.
   as MCP requires, and there are no CORS headers, unlike the API's. Assistants outside a browser send no `Origin`.
 - **The tools' page** is made from the server's own `tools/list`, so the two can't disagree. The examples are kept with
   the tools (`TOOLS`), and a test checks them against the schemas.
-- **Not done.** Signing in from an assistant (OAuth), which ChatGPT needs (#416), and making tokens optional (#360).
+- **Not done.** Making tokens optional (#360).
 
 ## 3. Implementation Plan
 
@@ -4637,6 +4717,7 @@ go into this document.
 | P-73 | Tokens that admins create for API users, on the admin pages and by script: admins see everyone's tokens and can revoke any user's, and admin-only API routes manage API users and their tokens (2.11, 2.13) | A-16 | P-72 | Done | [#349](https://github.com/jclerman/browl/issues/349) |
 | P-75 | A public page that says how to get API access, by who's viewing, with a contact the operator can set; linked from every page's navigation bar, the API's docs and its refusals; where an account with no role lands on signing in (2.9, 2.11, 2.12, 2.13) | U-60, O-14 | P-72, P-73 | Done | [#358](https://github.com/jclerman/browl/issues/358) |
 | P-76 | An MCP endpoint for the read-only API: seven tools for AI assistants, with access by API token, and a public page that documents them (2.2, 2.11, 2.13) | U-61 | P-75, P-90 | Done | [#359](https://github.com/jclerman/browl/issues/359) |
+| P-92 | Connecting AI assistants to the MCP endpoint by signing in, with OAuth; the connected assistants on the API tokens page (2.11, 2.13) | U-63 | P-76 | Done | [#416](https://github.com/jclerman/browl/issues/416) |
 
 ### Phase 6: Hardening
 

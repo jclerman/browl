@@ -8,9 +8,9 @@ desc: >
 
 
   browl keeps this SQLite file, `DATA_DIR/state.sqlite3`, for the load job's state (stage, generation numbers,
-  errors), shared by all the app's workers, the users added in the UI and their roles, when accounts signed out, and
-  the JSON API's tokens. It's authoritative and persistent, and migrates forward from its recorded version when browl
-  starts ([DESIGN.md 2.4](../../DESIGN.md#24-load-pipeline)).
+  errors), shared by all the app's workers, the users added in the UI and their roles, when accounts signed out, the
+  API tokens, and the AI assistants connected by signing in. It's authoritative and persistent, and
+  migrates forward from its recorded version when browl starts ([DESIGN.md 2.4](../../DESIGN.md#24-load-pipeline)).
 dsn: sqlite://.cache/schema-dbs/state.sqlite3
 docPath: docs/schema/state
 er:
@@ -136,7 +136,7 @@ comments:
       token's digest is kept, never the token.
     columnComments:
       id: The token's number, by which it's revoked, and which is never used again (AUTOINCREMENT).
-      digest: The token's SHA-256 digest, in hex (browl.api_tokens.digest), which a request's token is looked up by.
+      digest: The token's SHA-256 digest, in hex (browl.owned_access.digest), which a request's token is looked up by.
       owner: >-
         The email address of the user whose token it is, in its canonical form (browl.emails.canonical_email); NULL for
         a service token.
@@ -150,3 +150,39 @@ comments:
       created_at: When it was created, ISO 8601 with a time zone.
       last_used_at: >-
         When a request last used it, ISO 8601 with a time zone, to within LAST_USED_STEP (a minute); NULL if none has.
+  - table: oauth_code
+    tableComment: >-
+      The authorization codes of AI assistants that a user approved (DESIGN.md 2.11, P-92), until each is exchanged for
+      tokens, within a minute (browl.connections.ConnectionStore). Only each code's digest is kept, never the code.
+    columnComments:
+      digest: The code's SHA-256 digest, in hex (browl.owned_access.digest).
+      owner: The account that approved the assistant, by its key (browl.accounts.AccountStore.key).
+      client_id: The URL that identifies the assistant, where it publishes its metadata document.
+      redirect_uri: Where the code was sent.
+      code_challenge: The PKCE challenge, the SHA-256 hash of a secret that the assistant must show with the code.
+      resource: The URL of the MCP endpoint that the tokens will be for.
+      expires_at: When the code stops working, ISO 8601 with a time zone.
+  - table: oauth_connection
+    tableComment: >-
+      The AI assistants connected by signing in (DESIGN.md 2.11, P-92), listed on the API tokens page. A connection's
+      tokens are valid while its row is here, it's used at least every 30 days, and its account has a role. Only the
+      tokens' digests are kept, never the tokens.
+    columnComments:
+      id: The connection's number, by which it's disconnected, and which is never used again (AUTOINCREMENT).
+      owner: The account that the assistant acts for, by its key (browl.accounts.AccountStore.key).
+      client_id: The URL that identifies the assistant, where it publishes its metadata document.
+      resource: The URL of the MCP endpoint that the tokens are for; they don't work at another.
+      created_at: When the assistant was connected, ISO 8601 with a time zone.
+      last_used_at: >-
+        When it last made a request, to within LAST_USED_STEP (a minute), or refreshed its tokens, ISO 8601 with a time
+        zone.
+      code_digest: The digest of the code it was made with, so that using the code again is noticed, and ends it.
+      access_digest: The current access token's SHA-256 digest, in hex, which a request's token is looked up by.
+      access_expires_at: When the access token stops working, ISO 8601 with a time zone.
+      family_digest: >-
+        The digest of the part that all the connection's refresh tokens share, so that using a replaced one is noticed,
+        and ends the connection.
+      refresh_digest: The current refresh token's digest.
+      retry_digest: >-
+        The digest of the refresh token before the current one, while no request has used the current access token: an
+        assistant that never got its new tokens may use it again. NULL after that.

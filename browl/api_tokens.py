@@ -1,23 +1,25 @@
-"""The JSON API's tokens (DESIGN.md §2.11, API tokens): their store, who may use the API, and the page to manage them.
+"""The API tokens (DESIGN.md §2.11): their store, who may use the JSON API, and the page to manage them.
 
 On the API tokens page, under `/{RESERVED_PREFIX}/admin`, a user creates and revokes their own tokens, and an admin also
 those of users who aren't admins, and the service tokens, which have no owner (`controls`); `browl.api` has routes for
 the users' tokens. A token is shown once, when it's created; the persistent database's `api_token` table keeps only its
-SHA-256 digest, with its owner's and its issuer's canonical emails (`browl.emails.canonical_email`), its type, a label,
-and when it was created and last used. A request with a token has the lesser of what the token's type allows and its
+SHA-256 digest, with the keys of its owner and its issuer (`browl.accounts.AccountStore.key`), its type, a label, and
+when it was created and last used. A request with a token has the lesser of what the token's type allows and its
 owner's current role (`token_role`), checked on each request.
 
-Only an admin ever has a read/write token (`browl.accounts.AccountStore._settle_tokens`).
+Only an admin ever has a read/write token (`browl.accounts.AccountStore.settle`).
+
+The page also lists the AI assistants that users connected by signing in (`browl.connections`), to disconnect them. The
+MCP endpoint takes those assistants' own tokens, and API tokens too.
 """
 
 import asyncio
-import hashlib
 import logging
 import sqlite3
 import uuid
 from collections import Counter
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Annotated
 
@@ -26,24 +28,21 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic.dataclasses import dataclass as validated_dataclass
 
-from browl.accounts import AccountStore, NotAllowedError, NotAUserError, OwnerIsAdminError, StateStore
+from browl.accounts import AccountStore, NotAllowedError, NotAUserError, OwnerIsAdminError
 from browl.auth import RoleNeededError, require_role, sign_in_required
-from browl.emails import canonical_email, parse_email
+from browl.connections import CONNECTION_IDLE_LIFETIME, Connection, ConnectionStore, ListedConnection
+from browl.emails import parse_email
 from browl.enums import Role, TokenType
+from browl.oauth_clients import host_of
+from browl.owned_access import LAST_USED_STEP, TOKEN_PREFIX, OwnedStore, controls, digest
 from browl.pages import FORM_LIMITS, api_access_url, route_href, same_origin, templates
 from browl.settings import Settings
 from browl.token_labels import MAX_LABEL_CHARS, parse_label
 
 logger = logging.getLogger(__name__)
 
-TOKEN_PREFIX = "browl_"
-"""What every token starts with, so one found in a log or a repository can be recognized as browl's."""
-
 MAX_TOKENS = 100
 """The most tokens an account may hold at once, and the most service tokens there may be, so the table stays small."""
-
-LAST_USED_STEP = timedelta(minutes=1)
-"""How stale a token's last use may be before a request records a new one: one write a minute at most, per token."""
 
 MAX_TOKEN_ID = 2**63 - 1
 """The largest token number the revoke form takes: SQLite's largest integer, past which a lookup would fail."""
@@ -122,30 +121,6 @@ class ApiToken:
         return f"API token {self.id} ({self.label!r}) {whose}"
 
 
-def controls(actor: str, actor_role: Role | None, owner: str | None, owner_role: Role | None) -> bool:
-    """Return whether an account may create and revoke the tokens of an owner: its own, a user's, or a service's.
-
-    The one place that decides it, for the pages and the API, from the roles both have at the time. An admin controls
-    everyone's tokens but the other admins'; anyone else with a role, only their own.
-
-    Args:
-        actor: The email address of the account asking, in any form.
-        actor_role: Its role.
-        owner: The owner's email address, likewise; None for service tokens.
-        owner_role: The owner's role; None for service tokens too.
-
-    Examples:
-        >>> user, admin = Role.USER, Role.ADMIN
-        >>> controls("a@x.org", user, "a@x.org", user), controls("a@x.org", user, "b@x.org", user)
-        (True, False)
-        >>> controls("a@x.org", admin, "b@x.org", user), controls("a@x.org", admin, "b@x.org", admin)
-        (True, False)
-    """
-    if owner is not None and canonical_email(owner) == canonical_email(actor):
-        return actor_role is not None
-    return actor_role is Role.ADMIN and owner_role is not Role.ADMIN
-
-
 @dataclass(frozen=True)
 class ListedToken:
     """A token as the API tokens page lists it for a viewer.
@@ -173,16 +148,6 @@ def token_role(token: ApiToken, owner_role: Role | None) -> Role | None:
     if owner_role is None:
         return None
     return Role.ADMIN if token.type is TokenType.READ_WRITE and owner_role is Role.ADMIN else Role.USER
-
-
-def digest(token: str) -> str:
-    """Return a token's SHA-256 digest, in hex, as the table stores it.
-
-    Examples:
-        >>> digest("browl_0b6c8f3e-6f1a-4c5d-9e2b-7a4d1c3e5f60")[:16]
-        '03407a864da6c612'
-    """
-    return hashlib.sha256(token.encode()).hexdigest()
 
 
 def new_token() -> str:
@@ -222,17 +187,8 @@ class DuplicateLabelError(Exception):
     """The owner has a token with that label already, or for a service token, another service token has it."""
 
 
-class TokenStore(StateStore):
-    """The persistent database's `api_token` table.
-
-    Args:
-        accounts: Who has which role, in the same database.
-    """
-
-    def __init__(self, accounts: AccountStore) -> None:
-        """Use the accounts' database; nothing is opened until a call."""
-        super().__init__(accounts.path)
-        self.accounts = accounts
+class TokenStore(OwnedStore):
+    """The persistent database's `api_token` table."""
 
     def create(self, owner: str, label: str, token_type: TokenType, at: datetime) -> tuple[str, ApiToken]:
         """Create a token for the account asking for it, returning it, which isn't stored, and its row.
@@ -300,35 +256,13 @@ class TokenStore(StateStore):
             self._check_control(connection, issuer, None)
             return self._insert(connection, None, issuer, TokenType.READ_ONLY, label, at)
 
-    def _check_control(self, connection: sqlite3.Connection, actor: str, owner: str | None) -> Role | None:
-        """Return an owner's role, once `controls` allows an account to create or revoke their tokens.
-
-        Every write calls it in its own transaction, so the roles it goes by are still so when the write is done.
-
-        Args:
-            connection: The transaction's connection.
-            actor: The email address of the account asking, in any form.
-            owner: The owner's, likewise; None for service tokens.
-
-        Raises:
-            OwnerIsAdminError: The account is an admin's, but the owner is another admin.
-            NotAllowedError: The account isn't an admin's, and the owner is someone else, or it has no role.
-        """
-        actor_role = self.accounts.role_in(connection, actor)
-        owner_role = None if owner is None else self.accounts.role_in(connection, owner)
-        if controls(actor, actor_role, owner, owner_role):
-            return owner_role
-        if owner is not None and actor_role is Role.ADMIN:
-            raise OwnerIsAdminError(owner)
-        raise NotAllowedError(actor_role)
-
     @staticmethod
     def _insert(
         connection: sqlite3.Connection, owner: str | None, issuer: str, token_type: TokenType, label: str, at: datetime
     ) -> tuple[str, ApiToken]:
         """Insert a new token, which the caller has checked may be created, in the caller's transaction."""
         token = new_token()
-        owner_key, issuer_key = None if owner is None else canonical_email(owner), canonical_email(issuer)
+        owner_key, issuer_key = None if owner is None else AccountStore.key(owner), AccountStore.key(issuer)
         labels = {each for (each,) in connection.execute("SELECT label FROM api_token WHERE owner IS ?", (owner_key,))}
         if len(labels) >= MAX_TOKENS:
             raise TooManyTokensError(f"{owner or 'services'}: {len(labels)} tokens")
@@ -349,7 +283,7 @@ class TokenStore(StateStore):
         """
         with self._connect("ro") as connection:
             role = self.accounts.role_in(connection, viewer)
-            rows = self._tokens(connection, "? OR owner = ?", role is Role.ADMIN, canonical_email(viewer))
+            rows = self._tokens(connection, "? OR owner = ?", role is Role.ADMIN, AccountStore.key(viewer))
             owner_roles = {
                 owner: self.accounts.role_in(connection, owner)
                 for owner in {row.owner for row in rows}
@@ -369,7 +303,7 @@ class TokenStore(StateStore):
         with self._connect("ro") as connection:
             if self.accounts.role_in(connection, user) is not Role.USER:
                 raise NotAUserError(user)
-            return self._tokens(connection, "owner = ?", canonical_email(user))
+            return self._tokens(connection, "owner = ?", AccountStore.key(user))
 
     @staticmethod
     def _tokens(connection: sqlite3.Connection, condition: str, *values: object) -> list[ApiToken]:
@@ -463,6 +397,14 @@ class TokenStore(StateStore):
             return
         with self._connect("rw") as connection:
             connection.execute("UPDATE api_token SET last_used_at = ? WHERE id = ?", (at.isoformat(), token.id))
+
+
+def tokens_needed(settings: Settings) -> bool:
+    """Return whether the MCP endpoint's tools need a token, other than those open to all.
+
+    The one place that decides it, for the endpoint, its sign-in (`browl.oauth.offers_sign_in`) and what the pages say.
+    """
+    return not settings.auth_disabled
 
 
 def refused(request: Request, detail: str) -> HTTPException:
@@ -646,7 +588,7 @@ async def _tokens_page(
     entered: _Form = _Form(),
     status_code: int = status.HTTP_200_OK,
 ) -> HTMLResponse:
-    """Return the API tokens page: the user's own tokens, or for an admin, everyone's, newest first.
+    """Return the API tokens page: the user's own tokens and assistants, or for an admin, everyone's, newest first.
 
     The page is for the role the user has as the tokens are read, which may have changed since the request arrived.
     With `AUTH_DISABLED`, it says that the API needs no token, and lists none.
@@ -658,11 +600,13 @@ async def _tokens_page(
     store: TokenStore = request.app.state.api_tokens
     user: str | None = None if settings.auth_disabled else request.state.user
     rows: list[ListedToken] = []
+    connections: list[ListedConnection] = []
     addresses: dict[str, str] = {}
     users: list[str] = []
     if user is not None:
         try:
             request.state.role, rows = await asyncio.to_thread(store.visible_to, user)
+            connections = await asyncio.to_thread(request.app.state.connections.visible_to, user, datetime.now(UTC))
             listed = await asyncio.to_thread(store.accounts.listed)
             addresses = store.accounts.addresses(listed)
             if request.state.role is Role.ADMIN:
@@ -678,7 +622,10 @@ async def _tokens_page(
         "admin/tokens.html",
         {
             "tokens": rows,
-            "viewer": None if user is None else canonical_email(user),
+            "connections": connections,
+            "host_of": host_of,
+            "idle_days": CONNECTION_IDLE_LIFETIME.days,
+            "viewer": None if user is None else AccountStore.key(user),
             "addresses": addresses,
             "users": users,
             "is_admin": request.state.role is Role.ADMIN,
@@ -808,4 +755,32 @@ async def revoke_token(request: Request, token_id: Annotated[int, Form(alias="id
         message = "You have no such token. It may have been revoked already."
         return await _tokens_page(request, message, status_code=status.HTTP_404_NOT_FOUND)
     logger.info("%s revoked by %s", revoked, user)
+    return RedirectResponse(route_href(request, "tokens_page"), status.HTTP_303_SEE_OTHER)
+
+
+@router.post("/tokens/disconnect", response_class=HTMLResponse, dependencies=[Depends(same_origin)])
+async def disconnect(
+    request: Request, connection_id: Annotated[int, Form(alias="id", ge=1, le=MAX_TOKEN_ID)]
+) -> Response:
+    """End the connection of an AI assistant that the user controls (`controls`), then show the list.
+
+    Refusals are as for `revoke_token`.
+    """
+    user: str | None = request.state.user
+    store: ConnectionStore = request.app.state.connections
+    ended: Connection | None = None
+    if not request.app.state.settings.auth_disabled and user is not None:
+        try:
+            ended = await asyncio.to_thread(store.disconnect, user, connection_id)
+        except OwnerIsAdminError as error:
+            message = f"That assistant is {error.email}'s, who is an admin, so only they can disconnect it."
+            return await _tokens_page(request, message, status_code=status.HTTP_403_FORBIDDEN)
+        except sqlite3.Error:
+            logger.exception("Couldn't disconnect an AI assistant in %s", store.path)
+            message = "Couldn't disconnect the assistant: the database couldn't be written."
+            return await _tokens_page(request, message, status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    if ended is None:
+        message = "You have no such assistant connected. It may have been disconnected already."
+        return await _tokens_page(request, message, status_code=status.HTTP_404_NOT_FOUND)
+    logger.info("Disconnected by %s: %s", user, ended)
     return RedirectResponse(route_href(request, "tokens_page"), status.HTTP_303_SEE_OTHER)

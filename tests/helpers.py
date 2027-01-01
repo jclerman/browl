@@ -14,6 +14,7 @@ import os
 import re
 import signal
 import sqlite3
+import ssl
 import subprocess
 import threading
 import time
@@ -317,13 +318,16 @@ def state_at_version(data_dir: Path, version: int, script: str = "") -> Path:
 class StaticServer:
     """A local HTTP server with fixed responses, recording the paths requested.
 
+    Args:
+        tls: What to encrypt connections with, for an HTTPS server; None for plain HTTP.
+
     Attributes:
         url: Its base URL.
         pages: Each path's status, headers and body.
         requested: The paths requested, in order.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, tls: ssl.SSLContext | None = None) -> None:
         """Start serving on a free port."""
         self.pages: dict[str, tuple[int, dict[str, str], bytes]] = {}
         self.requested: list[str] = []
@@ -344,7 +348,9 @@ class StaticServer:
                 pass
 
         self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self._server.server_port}"
+        if tls is not None:
+            self._server.socket = tls.wrap_socket(self._server.socket, server_side=True)
+        self.url = f"{'http' if tls is None else 'https'}://127.0.0.1:{self._server.server_port}"
         # A short poll interval: `shutdown()` waits up to one, 0.5 s by default, in each test's teardown.
         threading.Thread(target=self._server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
 

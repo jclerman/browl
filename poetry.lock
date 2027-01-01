@@ -163,7 +163,7 @@ version = "2.1.1"
 description = "Foreign Function Interface for Python calling C code."
 optional = false
 python-versions = ">=3.10"
-groups = ["main", "dev"]
+groups = ["main"]
 markers = "platform_python_implementation != \"PyPy\""
 files = [
     {file = "cffi-2.1.1-cp310-cp310-macosx_10_15_x86_64.whl", hash = "sha256:baed1e86cc735622097354b9d1281406caf42ff42a886d29faa8e8d1630333be"},
@@ -443,7 +443,7 @@ version = "51.0.1"
 description = "cryptography is a package which provides cryptographic recipes and primitives to Python developers."
 optional = false
 python-versions = "!=3.9.0,!=3.9.1,>=3.9"
-groups = ["main", "dev"]
+groups = ["main"]
 files = [
     {file = "cryptography-51.0.1-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:bd30acaa76c9f3a0037cb2a9250558bf207b98b9fc97dc1322654986f8a789c2"},
     {file = "cryptography-51.0.1-cp311-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:51cc4746ce08b4c6eb6d923e2951e020f4caf4f42a9859a9e24a6fa9ca448536"},
@@ -1761,7 +1761,7 @@ version = "3.12"
 description = "C parser in Python"
 optional = false
 python-versions = ">=3.11"
-groups = ["main", "dev"]
+groups = ["main"]
 markers = "platform_python_implementation != \"PyPy\" and implementation_name != \"PyPy\""
 files = [
     {file = "pycparser-3.12-py3-none-any.whl", hash = "sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e"},
@@ -3050,31 +3050,6 @@ files = [
 ]
 
 [[package]]
-name = "types-authlib"
-version = "1.9.12.20261226"
-description = "Typing stubs for Authlib"
-optional = false
-python-versions = ">=3.10"
-groups = ["dev"]
-files = [
-    {file = "types_authlib-1.9.12.20261226-py3-none-any.whl", hash = "sha256:bc40b457c7111b3ab4eae98ef95cdc6335882f737f6f35d94807d30c7c6d23d3"},
-    {file = "types_authlib-1.9.12.20261226.tar.gz", hash = "sha256:fd5a58d30d947a1e685fb71b6fa3a13245e94643edce3af5b98ff56aa38730e2"},
-]
-
-[package.dependencies]
-cryptography = "*"
-
-[package.extras]
-all = ["Flask (>=2.0.0)", "django-stubs", "httpx2", "joserfc", "requests", "starlette", "types-oauthlib"]
-django = ["django-stubs"]
-flask = ["Flask (>=2.0.0)"]
-httpx2 = ["httpx2"]
-joserfc = ["joserfc"]
-oauthlib = ["types-oauthlib"]
-requests = ["requests"]
-starlette = ["starlette"]
-
-[[package]]
 name = "types-jsonschema"
 version = "4.26.0.20261224"
 description = "Typing stubs for jsonschema"
@@ -3224,4 +3199,4 @@ test = ["pytest", "ruff"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12"
-content-hash = "0a7a1ef494c4defb1125db7588a7cbc66d672de4ae81d19801a5da481c30f7ce"
+content-hash = "595da2470f574eb3110ff846f97d3ab6df443b9b8df398266aa9d9de2564af83"

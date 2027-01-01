@@ -56,7 +56,7 @@ from browl.api_models import MatchedBy as ApiMatchedBy
 from browl.api_models import MentionMatchedBy as ApiMentionMatchedBy
 from browl.api_models import NameConfidence as ApiNameConfidence
 from browl.api_reads import LIST_PAGE, MAX_LIST_PAGE, MAX_PAGE
-from browl.api_tokens import LAST_USED_STEP, MAX_TOKENS, TOKEN_PREFIX, TokenStore, digest, is_token, new_token
+from browl.api_tokens import MAX_TOKENS, TokenStore, is_token, new_token
 from browl.database_file import DatabaseFile
 from browl.entity_lists import EntityList, match_count
 from browl.enums import (
@@ -75,6 +75,7 @@ from browl.jobs import STATE_DB, JobState, StageFunction
 from browl.language_tags import LANGUAGE_TAG_EXAMPLES
 from browl.links import LOOKUP_BATCH
 from browl.overview import ReadAxioms
+from browl.owned_access import LAST_USED_STEP, TOKEN_PREFIX, digest
 from browl.page_cache import MAX_CACHED_PAGE_BYTES
 from browl.pager import PageNotFoundError
 from browl.pages import CONTENT_SECURITY_POLICY, MAX_NAME_CHARS, RETRY_AFTER_S, TREES, cut_name
@@ -782,7 +783,7 @@ def test_former_seed_admin_tokens(data_dir: Path, caplog: pytest.LogCaptureFixtu
         {TokenType.READ_ONLY},
     ]
     assert len(tokens_of(before, "user@example.org")) == 2
-    assert "Deleted or made read-only 3 API tokens" in caplog.text
+    assert "Deleted or limited 3 tokens and connections" in caplog.text
     found = token_store(data_dir).find(service)
     assert found is not None and found[1] is Role.USER
 
@@ -815,7 +816,7 @@ def test_former_admin_tokens_unreadable(data_dir: Path, monkeypatch: pytest.Monk
     def broken(*args: object) -> int:
         raise sqlite3.OperationalError("disk I/O error")
 
-    monkeypatch.setattr(AccountStore, "settle_tokens", broken)
+    monkeypatch.setattr(AccountStore, "settle", broken)
     with TestClient(make_app(settings=AUTH_ON)) as client:
         assert client.get(f"{API}/info").status_code == 200
         assert len(tokens_of(former, "former@example.org")) == 1

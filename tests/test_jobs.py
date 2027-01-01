@@ -83,7 +83,7 @@ def schema_version(path: Path) -> int:
 def test_store_migrates_new_database(data_dir: Path) -> None:
     """Check that a new database is created at the latest schema version, with no job."""
     store = JobStore(data_dir / "sub" / STATE_DB)
-    assert schema_version(store.path) == len(browl.jobs.MIGRATIONS) == 15
+    assert schema_version(store.path) == len(browl.jobs.MIGRATIONS) == 16
     assert store.read() == JobState()
 
 
@@ -2305,3 +2305,20 @@ async def test_restart_hash_failure(data_dir: Path, caplog: pytest.LogCaptureFix
     assert runner.state == store.read()
     assert served_hashes(runner.state) == {}
     assert caplog.messages == [f"Couldn't record the SHA-256 of load job {READY.generation}'s files"]
+
+
+def test_store_migrates_to_connections(tmp_path: Path) -> None:
+    """Check that version 16 adds the tables of connected AI assistants, and leaves accounts and tokens as they are."""
+    account = ("a@x.org", "a@x.org", "user", "2026-01-01T00:00:00+00:00", "b@x.org")
+    token = (7, "d1", "a@x.org", "b@x.org", "read-only", "laptop", "2026-01-02T00:00:00+00:00", None)
+    path = state_at_version(tmp_path, 15, "")
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        connection.execute("INSERT INTO account VALUES (?, ?, ?, ?, ?)", account)
+        connection.execute("INSERT INTO api_token VALUES (?, ?, ?, ?, ?, ?, ?, ?)", token)
+    JobStore(path)
+    assert schema_version(path) == len(browl.jobs.MIGRATIONS)
+    with closing(sqlite3.connect(path)) as connection:
+        assert connection.execute("SELECT * FROM account").fetchall() == [account]
+        assert connection.execute("SELECT * FROM api_token").fetchall() == [token]
+        for table in ("oauth_code", "oauth_connection"):
+            assert connection.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)

@@ -14,7 +14,9 @@ from fastapi.responses import HTMLResponse
 from pydantic import HttpUrl
 
 from browl.api import VERSION_PATH
+from browl.api_tokens import tokens_needed
 from browl.auth import sign_in_again_href
+from browl.oauth import offers_sign_in
 from browl.pages import API_ACCESS_PATH, absolute_url, mcp_url, route_href, templates
 from browl.settings import Settings
 
@@ -63,6 +65,8 @@ async def api_access_page(request: Request) -> HTMLResponse:
             "tokens": route_href(request, "tokens_page"),
             "sign_in": sign_in_again_href(request),
             "auth_disabled": settings.auth_disabled,
+            "access_needed": tokens_needed(settings),
+            "offers_sign_in": offers_sign_in(settings),
             "user": request.state.user,
             "role": request.state.role,
             "contact": contact(settings),

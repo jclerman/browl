@@ -105,7 +105,8 @@ For admins and programs:
   create them for users and services.
 - **An MCP server** for AI assistants, with read-only tools to search the ontology, read an entity's annotations and
   axioms, browse the hierarchies, find where an entity is used, list individuals, and find the entities that a text
-  mentions. It takes the same API tokens as the JSON API, and every site has a page that documents its tools.
+  mentions. Users connect an assistant by signing in, or with an API token, and every site has a page that documents its
+  tools.
 - **Sign-in with Google** for admins, who manage the users and their roles in the UI, and for users of the API and the
   MCP server.
 - **Backup and restore** of a whole deployment, with `browl backup` and `browl restore`.

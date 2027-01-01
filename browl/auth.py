@@ -11,8 +11,6 @@ import logging
 import os
 import secrets
 import sqlite3
-import time
-from collections import deque
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -42,6 +40,7 @@ from browl.pages import (
     same_origin,
     templates,
 )
+from browl.rate_limit import RateLimit
 from browl.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -62,7 +61,9 @@ SESSION_KEY_CHARS = 43
 """The length of the session key `session_key` makes, `secrets.token_urlsafe(32)`; a shorter stored key is refused."""
 
 TOKEN_EXCHANGES_PER_MINUTE = 30
-"""How many token exchanges with Google the sign-in callback may make in any minute, app-wide (`ExchangeLimit`)."""
+"""How many token exchanges with Google the sign-in callback may make in any minute, app-wide.
+
+Anonymous requests reach the callback, so without a cap they could make browl call Google often (C11)."""
 
 _SESSION_EMAIL = "email"
 """The session's key for the signed-in user's email address."""
@@ -84,7 +85,17 @@ _SESSION_SWITCHING = "switching"
 
 
 class SignInRequiredError(Exception):
-    """A route that needs sign-in was requested by someone not signed in."""
+    """A route that needs sign-in was requested by someone not signed in.
+
+    Args:
+        reopen: Whether the URL, given by a POST, is also that of the page with the form, so that it can be opened
+            again once they signed in.
+    """
+
+    def __init__(self, reopen: bool = False) -> None:
+        """Say whether the URL can be opened again."""
+        super().__init__()
+        self.reopen = reopen
 
 
 class RoleNeededError(Exception):
@@ -154,32 +165,6 @@ def oidc_client(settings: Settings, transport: httpx2.AsyncBaseTransport | None 
     return client
 
 
-class ExchangeLimit:
-    """An app-wide cap on the callback's token exchanges with Google, so anonymous requests can't make many (C11).
-
-    A sliding window, kept in memory: the app runs one worker. There's no per-client tracking, so a flood also holds
-    back real sign-ins, for a minute at most.
-
-    Args:
-        per_minute: How many exchanges any 60 seconds may have.
-    """
-
-    def __init__(self, per_minute: int = TOKEN_EXCHANGES_PER_MINUTE) -> None:
-        """Start with no exchanges."""
-        self.per_minute = per_minute
-        self._times: deque[float] = deque()
-
-    def allow(self) -> bool:
-        """Return whether an exchange may go ahead now, counting it if so."""
-        now = time.monotonic()
-        while self._times and now - self._times[0] >= 60:
-            self._times.popleft()
-        if len(self._times) >= self.per_minute:
-            return False
-        self._times.append(now)
-        return True
-
-
 def callback_url(app: Starlette) -> str:
     """Return the sign-in callback's absolute URL."""
     return absolute_url(app, app.url_path_for("oidc_callback"))
@@ -203,9 +188,19 @@ def sign_in_href(request: Request, next_path: str | None = None) -> str:
     return route_href(request, "sign_in", {"next": next_path} if next_path else None)
 
 
-def sign_in_again_href(request: Request) -> str:
-    """Return the link to sign in, or for someone signed in, to sign in with another account."""
-    return route_href(request, "sign_in", {"switch": "1"} if request.state.user is not None else None)
+def sign_in_again_href(request: Request, next_path: str | None = None) -> str:
+    """Return the link to sign in, or for someone signed in, to sign in with another account.
+
+    It then returns to a path relative to the app's root, if given.
+    """
+    query = {"switch": "1"} if request.state.user is not None else {}
+    return route_href(request, "sign_in", query | ({"next": next_path} if next_path else {}))
+
+
+def requested_path(request: Request) -> str:
+    """Return a request's path, relative to the app's root, and its query string, to return to after signing in."""
+    path = quote(app_path(request.scope))
+    return f"{path}?{request.url.query}" if request.url.query else path
 
 
 def _page_before(request: Request) -> str | None:
@@ -346,17 +341,17 @@ async def require_role(request: Request) -> None:
 async def sign_in_required(request: Request, error: Exception) -> Response:
     """Send someone not signed in to sign in, then back to the page they asked for.
 
-    A GET is redirected to sign in; an htmx request, such as the status poll after the session expired, gets
-    `HX-Refresh`, so the page reloads and its GET is redirected; any other request gets 401 and a link to sign in.
+    A GET, or a POST to a page's own URL (`SignInRequiredError`), is redirected to sign in; an htmx request, such as the
+    status poll after the session expired, gets `HX-Refresh`, so the page reloads and its GET is redirected; any other
+    request gets 401 and a link to sign in.
     """
     headers = {"Cache-Control": "no-store"}
     if is_htmx(request):
         return Response(status_code=status.HTTP_401_UNAUTHORIZED, headers=headers | {"HX-Refresh": "true"})
-    if request.method == "GET":
-        path = quote(app_path(request.scope))
-        if request.url.query:
-            path = f"{path}?{request.url.query}"
-        return RedirectResponse(sign_in_href(request, path), status.HTTP_303_SEE_OTHER, headers=headers)
+    if request.method == "GET" or (isinstance(error, SignInRequiredError) and error.reopen):
+        return RedirectResponse(
+            sign_in_href(request, requested_path(request)), status.HTTP_303_SEE_OTHER, headers=headers
+        )
     return auth_page(request, "Sign in required", "Sign in to use this page.", status.HTTP_401_UNAUTHORIZED)
 
 
@@ -461,7 +456,7 @@ async def oidc_callback(request: Request) -> Response:
     if settings.auth_disabled or (request.state.role is not None and not switching):
         return _signed_in_redirect(request, request.state.role, *_pop_destination(request))
     # Only a callback with a code makes Authlib call Google; one with `error`, or without a code, is refused first.
-    limit: ExchangeLimit = request.app.state.exchange_limit
+    limit: RateLimit = request.app.state.exchange_limit
     if "code" in request.query_params and "error" not in request.query_params and not limit.allow():
         logger.warning("Refused a sign-in: over %d a minute", limit.per_minute)
         message = "More people are signing in than browl allows right now. Try again in a minute."

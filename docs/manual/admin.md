@@ -15,6 +15,7 @@ menu).
 - [When a load fails](#when-a-load-fails)
 - [Managing users](#managing-users)
 - [The JSON API and its tokens](#the-json-api-and-its-tokens)
+- [Connected AI assistants](#connected-ai-assistants)
 - [Creating a token for a user](#creating-a-token-for-a-user)
 - [Managing users with a script](#managing-users-with-a-script)
 - [The API docs](#the-api-docs)
@@ -345,7 +346,7 @@ After upgrading from a version without types, the tokens there were are read/wri
 working. If a script only reads, replace its token with a read-only one. Where you had given several tokens one label, all
 but one now have a number after it.
 
-![The API tokens page listing four tokens, each with its owner and type, created today, never used, with a Revoke button: indexer, a service token issued by admin@example.org, read-only; laptop, user@example.org's, issued by admin@example.org, read-only; ci, yours, read/write; and notebook, yours, read-only. Below, the form to create a token, with its four choices and the label](screenshots/admin-tokens.png)
+![The API tokens page listing four tokens, each with its owner and type, created today, never used, with a Revoke button: indexer, a service token issued by admin@example.org, read-only; laptop, user@example.org's, issued by admin@example.org, read-only; ci, yours, read/write; and notebook, yours, read-only. Below, the form to create a token, with its four choices and the label, and the list of connected AI assistants, of which there are none](screenshots/admin-tokens.png)
 
 While there's no ontology to serve, the API answers 503, but for `info`, the docs and the routes that manage users. If a
 load is running then, as during the first one, the response has `Retry-After`. A load that keeps the current ontology up
@@ -392,6 +393,15 @@ A text can have up to 100,000 characters, unless the site's operator changed tha
 refused with a 413. If there's too much to give for a text, `next_offset` isn't null: send the text again from that
 offset on for the rest, and add it to the offsets you get. If the site is busy with other long texts, you get a 503,
 at once if many are waiting already; try again after the seconds in its `Retry-After`.
+
+## Connected AI assistants
+
+Users can [connect an AI assistant by signing in](user.md#give-it-access-by-signing-in), instead of using a token. The
+API tokens page lists the connected assistants below the tokens: you see everyone's, and can disconnect your own and
+those of users who aren't admins. Each is named by the site it's from, such as `claude.ai`.
+
+An assistant can only read the ontology, through the MCP server, whatever its user's role. Removing a user disconnects
+their assistants at once.
 
 ## Creating a token for a user
 

@@ -1,6 +1,6 @@
 {
   "name": "Database schema: `state`",
-  "desc": "The schema of the SQLite database browl calls `state`, which holds the app's own persistent state. These pages are generated from the code by [tbls](https://github.com/k1LoW/tbls) (`make schema-docs`; overview in [docs/SCHEMA.md](../../SCHEMA.md)): edit `.tbls/state.yml`, not them.\n\nbrowl keeps this SQLite file, `DATA_DIR/state.sqlite3`, for the load job's state (stage, generation numbers, errors), shared by all the app's workers, the users added in the UI and their roles, when accounts signed out, and the JSON API's tokens. It's authoritative and persistent, and migrates forward from its recorded version when browl starts ([DESIGN.md 2.4](../../DESIGN.md#24-load-pipeline)).\n",
+  "desc": "The schema of the SQLite database browl calls `state`, which holds the app's own persistent state. These pages are generated from the code by [tbls](https://github.com/k1LoW/tbls) (`make schema-docs`; overview in [docs/SCHEMA.md](../../SCHEMA.md)): edit `.tbls/state.yml`, not them.\n\nbrowl keeps this SQLite file, `DATA_DIR/state.sqlite3`, for the load job's state (stage, generation numbers, errors), shared by all the app's workers, the users added in the UI and their roles, when accounts signed out, the API tokens, and the AI assistants connected by signing in. It's authoritative and persistent, and migrates forward from its recorded version when browl starts ([DESIGN.md 2.4](../../DESIGN.md#24-load-pipeline)).\n",
   "tables": [
     {
       "name": "job",
@@ -358,7 +358,7 @@
           "name": "digest",
           "type": "TEXT",
           "nullable": false,
-          "comment": "The token's SHA-256 digest, in hex (browl.api_tokens.digest), which a request's token is looked up by."
+          "comment": "The token's SHA-256 digest, in hex (browl.owned_access.digest), which a request's token is looked up by."
         },
         {
           "name": "owner",
@@ -622,6 +622,238 @@
         }
       ],
       "def": "CREATE TABLE served (\n        id INTEGER PRIMARY KEY CHECK (id = 1),\n        generation INTEGER NOT NULL,\n        started_at TEXT NOT NULL,\n        ready_at TEXT NOT NULL,\n        usable INTEGER NOT NULL,\n        reasoner TEXT NOT NULL,\n        upload_name TEXT,\n        upload_syntax TEXT,\n        upload_bytes INTEGER,\n        imports TEXT NOT NULL,\n        triples INTEGER,\n        prefixes TEXT NOT NULL,\n        stage_seconds TEXT NOT NULL,\n        declared_annotation_properties TEXT,\n        sha256 TEXT NOT NULL,\n        single_gzip_member INTEGER NOT NULL\n    , unregistered_tags TEXT NOT NULL DEFAULT '[]')"
+    },
+    {
+      "name": "oauth_code",
+      "type": "table",
+      "comment": "The authorization codes of AI assistants that a user approved (DESIGN.md 2.11, P-92), until each is exchanged for tokens, within a minute (browl.connections.ConnectionStore). Only each code's digest is kept, never the code.",
+      "columns": [
+        {
+          "name": "digest",
+          "type": "TEXT",
+          "nullable": true,
+          "comment": "The code's SHA-256 digest, in hex (browl.owned_access.digest)."
+        },
+        {
+          "name": "owner",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "The account that approved the assistant, by its key (browl.accounts.AccountStore.key)."
+        },
+        {
+          "name": "client_id",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "The URL that identifies the assistant, where it publishes its metadata document."
+        },
+        {
+          "name": "redirect_uri",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "Where the code was sent."
+        },
+        {
+          "name": "code_challenge",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "The PKCE challenge, the SHA-256 hash of a secret that the assistant must show with the code."
+        },
+        {
+          "name": "resource",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "The URL of the MCP endpoint that the tokens will be for."
+        },
+        {
+          "name": "expires_at",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "When the code stops working, ISO 8601 with a time zone."
+        }
+      ],
+      "indexes": [
+        {
+          "name": "sqlite_autoindex_oauth_code_1",
+          "def": "PRIMARY KEY (digest)",
+          "table": "oauth_code",
+          "columns": [
+            "digest"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "digest",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (digest)",
+          "table": "oauth_code",
+          "columns": [
+            "digest"
+          ]
+        },
+        {
+          "name": "sqlite_autoindex_oauth_code_1",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (digest)",
+          "table": "oauth_code",
+          "columns": [
+            "digest"
+          ]
+        }
+      ],
+      "def": "CREATE TABLE oauth_code (\n        digest TEXT PRIMARY KEY,\n        owner TEXT NOT NULL,\n        client_id TEXT NOT NULL,\n        redirect_uri TEXT NOT NULL,\n        code_challenge TEXT NOT NULL,\n        resource TEXT NOT NULL,\n        expires_at TEXT NOT NULL\n    )"
+    },
+    {
+      "name": "oauth_connection",
+      "type": "table",
+      "comment": "The AI assistants connected by signing in (DESIGN.md 2.11, P-92), listed on the API tokens page. A connection's tokens are valid while its row is here, it's used at least every 30 days, and its account has a role. Only the tokens' digests are kept, never the tokens.",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": true,
+          "comment": "The connection's number, by which it's disconnected, and which is never used again (AUTOINCREMENT)."
+        },
+        {
+          "name": "owner",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "The account that the assistant acts for, by its key (browl.accounts.AccountStore.key)."
+        },
+        {
+          "name": "client_id",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "The URL that identifies the assistant, where it publishes its metadata document."
+        },
+        {
+          "name": "resource",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "The URL of the MCP endpoint that the tokens are for; they don't work at another."
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "When the assistant was connected, ISO 8601 with a time zone."
+        },
+        {
+          "name": "last_used_at",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "When it last made a request, to within LAST_USED_STEP (a minute), or refreshed its tokens, ISO 8601 with a time zone."
+        },
+        {
+          "name": "code_digest",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "The digest of the code it was made with, so that using the code again is noticed, and ends it."
+        },
+        {
+          "name": "access_digest",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "The current access token's SHA-256 digest, in hex, which a request's token is looked up by."
+        },
+        {
+          "name": "access_expires_at",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "When the access token stops working, ISO 8601 with a time zone."
+        },
+        {
+          "name": "family_digest",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "The digest of the part that all the connection's refresh tokens share, so that using a replaced one is noticed, and ends the connection."
+        },
+        {
+          "name": "refresh_digest",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "The current refresh token's digest."
+        },
+        {
+          "name": "retry_digest",
+          "type": "TEXT",
+          "nullable": true,
+          "comment": "The digest of the refresh token before the current one, while no request has used the current access token: an assistant that never got its new tokens may use it again. NULL after that."
+        }
+      ],
+      "indexes": [
+        {
+          "name": "oauth_connection_owner",
+          "def": "CREATE INDEX oauth_connection_owner ON oauth_connection (owner)",
+          "table": "oauth_connection",
+          "columns": [
+            "owner"
+          ]
+        },
+        {
+          "name": "sqlite_autoindex_oauth_connection_3",
+          "def": "UNIQUE (family_digest)",
+          "table": "oauth_connection",
+          "columns": [
+            "family_digest"
+          ]
+        },
+        {
+          "name": "sqlite_autoindex_oauth_connection_2",
+          "def": "UNIQUE (access_digest)",
+          "table": "oauth_connection",
+          "columns": [
+            "access_digest"
+          ]
+        },
+        {
+          "name": "sqlite_autoindex_oauth_connection_1",
+          "def": "UNIQUE (code_digest)",
+          "table": "oauth_connection",
+          "columns": [
+            "code_digest"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "id",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (id)",
+          "table": "oauth_connection",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "sqlite_autoindex_oauth_connection_3",
+          "type": "UNIQUE",
+          "def": "UNIQUE (family_digest)",
+          "table": "oauth_connection",
+          "columns": [
+            "family_digest"
+          ]
+        },
+        {
+          "name": "sqlite_autoindex_oauth_connection_2",
+          "type": "UNIQUE",
+          "def": "UNIQUE (access_digest)",
+          "table": "oauth_connection",
+          "columns": [
+            "access_digest"
+          ]
+        },
+        {
+          "name": "sqlite_autoindex_oauth_connection_1",
+          "type": "UNIQUE",
+          "def": "UNIQUE (code_digest)",
+          "table": "oauth_connection",
+          "columns": [
+            "code_digest"
+          ]
+        }
+      ],
+      "def": "CREATE TABLE oauth_connection (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        owner TEXT NOT NULL,\n        client_id TEXT NOT NULL,\n        resource TEXT NOT NULL,\n        created_at TEXT NOT NULL,\n        last_used_at TEXT NOT NULL,\n        code_digest TEXT NOT NULL UNIQUE,\n        access_digest TEXT NOT NULL UNIQUE,\n        access_expires_at TEXT NOT NULL,\n        family_digest TEXT NOT NULL UNIQUE,\n        refresh_digest TEXT NOT NULL,\n        retry_digest TEXT\n    )"
     }
   ],
   "driver": {

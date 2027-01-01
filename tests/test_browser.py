@@ -49,6 +49,7 @@ import tests.helpers
 from browl import owl
 from browl.annotations import AnnotationValue, IRIValue, LiteralValue
 from browl.auth import SESSION_COOKIE
+from browl.connections import ConnectionStore, Grant, Tokens
 from browl.derived import Meta
 from browl.enums import Cancellable, EntityKind, EntityType, JobStage, Reasoner, Role, SiteState, TokenType
 from browl.hierarchy import CHILD_PAGE
@@ -58,8 +59,10 @@ from browl.job_view import STAGE_LABELS, CancelOffer
 from browl.jobs import AN_ADMIN, JobCancelledError, JobContext, JobState, StageFunction
 from browl.jobtypes import ImportResult, StageError, UnregisteredTags
 from browl.links import EntityLink
+from browl.oauth_clients import Clients
 from browl.overview import ReadAxioms
 from browl.pager import PageNotFoundError
+from browl.pages import mcp_url
 from browl.precache.usage_table import Progress
 from browl.rdf import IRI, RDFS, XSD
 from browl.rdf import RDF as RDF_NS
@@ -75,6 +78,7 @@ from tests.helpers import (
     WAIT_S,
     LiveServer,
     OwnServer,
+    StaticServer,
     derived_stage,
     endless,
     iso,
@@ -13053,6 +13057,53 @@ def test_sort_tokens(page: Page, live_server: Callable[[FastAPI], OwnServer]) ->
     assert violations(page) == []
 
 
+ASSISTANT = "https://a-long-subdomain-for-the.assistant.example"
+"""The site of an AI assistant that asks to connect (`serve_assistant`), with a long name."""
+
+ASSISTANT_ID = f"{ASSISTANT}/oauth/a-long-name-for-its-client-metadata-document.json"
+"""The assistant's `client_id`."""
+
+
+def ask_to_connect(**changes: str) -> str:
+    """Return the path and query string that an AI assistant opens to connect, with parameters changed."""
+    query = {
+        "response_type": "code",
+        "client_id": ASSISTANT_ID,
+        "redirect_uri": f"{ASSISTANT}/back",
+        "code_challenge": "c" * 43,
+        "code_challenge_method": "S256",
+    }
+    return f"/_browl/oauth/authorize?{urllib.parse.urlencode(query | changes)}"
+
+
+NOT_VALID = ask_to_connect(code_challenge_method="plain")
+"""A request of the assistant's that's refused, with a link back to it."""
+
+
+def publish_document(server: OwnServer, redirect_uri: str) -> None:
+    """Have every assistant's document that a server fetches let the browser return to one address."""
+
+    async def fetch(client_id: str) -> bytes:
+        return json.dumps({"client_id": client_id, "redirect_uris": [redirect_uri]}).encode()
+
+    server.app.state.oauth_clients = Clients(fetch)
+
+
+def connect_assistant(server: OwnServer, account: str) -> None:
+    """Connect the assistant to an account, as approving it does."""
+    store: ConnectionStore = server.app.state.connections
+    now = datetime.now(UTC)
+    grant = Grant(account, ASSISTANT_ID, f"{ASSISTANT}/back", "c", mcp_url(server.app))
+    store.connect(store.add_code(grant, now), Tokens.new(), now)
+
+
+def serve_assistant(live_server: Callable[[FastAPI], OwnServer]) -> OwnServer:
+    """Return `serve_routing`'s live server, which the assistant can ask to connect to."""
+    server = serve_routing(live_server)
+    publish_document(server, f"{ASSISTANT}/back")
+    return server
+
+
 PHONE_WIDTHS = [320, 390]
 """Phone screen widths to check pages at: a small phone's, and a common one's."""
 
@@ -13067,6 +13118,8 @@ PHONE_PAGES = [
     "/_browl/admin/status",
     "/_browl/admin/users",
     "/_browl/admin/tokens",
+    pytest.param(ask_to_connect(), id="approval"),
+    pytest.param(NOT_VALID, id="refused"),
 ]
 """Pages of each kind, which `test_fits_phone_width` checks; add new pages here.
 
@@ -13076,8 +13129,8 @@ Paged search results and the Individuals list need fixtures of their own: `test_
 
 
 def serve_long_admin(live_server: Callable[[FastAPI], OwnServer]) -> OwnServer:
-    """Return `serve_routing`'s live server, with an admin, a user and tokens whose addresses or labels are long."""
-    server = serve_routing(live_server)
+    """Return `serve_assistant`'s live server, with an admin, a user, tokens and assistants, all with long names."""
+    server = serve_assistant(live_server)
     long = "a.very.long.local.part.for.an.address"
     admin = f"{long}@a-long-subdomain.example.org"
     server.app.state.accounts.add(admin, Role.ADMIN, SEED_ADMIN, datetime.now(UTC))
@@ -13087,6 +13140,8 @@ def serve_long_admin(live_server: Callable[[FastAPI], OwnServer]) -> OwnServer:
     tokens.issue(admin, "a-long-label-" * 7, datetime.now(UTC))
     tokens.create_for(f"{long}@api.example.org", admin, "a-long-label-" * 7, datetime.now(UTC))
     tokens.create(admin, "a-long-label-" * 7, TokenType.READ_ONLY, datetime.now(UTC))
+    for account in (SEED_ADMIN, admin):
+        connect_assistant(server, account)
     return server
 
 
@@ -14056,13 +14111,18 @@ def open_users_page(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypat
 
 @scans("tokens")
 def open_tokens(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
-    """Open the API tokens page, signed in as an admin, just after creating a service token, with others' listed."""
+    """Open the API tokens page, signed in as an admin, just after creating a service token, with others' listed.
+
+    It lists an AI assistant of theirs, and one of another admin's, which they can't disconnect.
+    """
     server = serve_routing(serve)
     server.app.state.accounts.add("other@example.org", Role.ADMIN, SEED_ADMIN, datetime.now(UTC))
     server.app.state.accounts.add("user@example.org", Role.USER, SEED_ADMIN, datetime.now(UTC))
     tokens = server.app.state.api_tokens
     tokens.create("other@example.org", "theirs", TokenType.READ_ONLY, datetime.now(UTC))
     tokens.create_for("user@example.org", "other@example.org", "ci", datetime.now(UTC))
+    for account in (SEED_ADMIN, "other@example.org"):
+        connect_assistant(server, account)
     sign_in(page, server)
     page.goto(f"{server.url}/_browl/admin/tokens")
     page.get_by_label("Label").fill("laptop")
@@ -14072,6 +14132,7 @@ def open_tokens(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: 
     page.get_by_role("button", name="Create", exact=True).click()
     expect(page.locator(".new-token")).to_be_visible()
     expect(page.locator(".service-badge")).to_have_text("Service token")
+    expect(page.get_by_role("button", name=re.compile("^Disconnect"))).to_have_count(1)
 
 
 @scans("tokens, choosing a user")
@@ -14096,9 +14157,40 @@ def open_user_tokens(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypa
     server = serve_routing(serve)
     server.app.state.accounts.add("user@example.org", Role.USER, SEED_ADMIN, datetime.now(UTC))
     server.app.state.api_tokens.create_for("user@example.org", SEED_ADMIN, "ci", datetime.now(UTC))
+    connect_assistant(server, "user@example.org")
     sign_in(page, server, "user@example.org")
     page.goto(f"{server.url}/_browl/admin/tokens")
     expect(page.locator("main h1")).to_have_text("API tokens")
+    expect(page.get_by_role("button", name=re.compile("^Disconnect"))).to_have_count(1)
+
+
+@scans("AI assistant, approval")
+def open_approval(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the page that asks whether to connect an AI assistant."""
+    server = serve_assistant(serve)
+    sign_in(page, server)
+    page.goto(f"{server.url}{ask_to_connect()}")
+    expect(page.locator("main h1")).to_have_text("Connect an AI assistant?")
+
+
+@scans("AI assistant, refused")
+def open_refused(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the page that says why an AI assistant can't be connected, with a link back to it."""
+    server = serve_assistant(serve)
+    sign_in(page, server)
+    page.goto(f"{server.url}{NOT_VALID}")
+    expect(page.get_by_role("link", name="Go back to the assistant")).to_be_visible()
+
+
+@scans("AI assistant, no access")
+def open_assistant_no_access(
+    page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Open the page that tells someone with no role that they can't connect an AI assistant, and what to do."""
+    server = serve_assistant(serve)
+    sign_in(page, server, "visitor@example.org")
+    page.goto(f"{server.url}{ask_to_connect()}")
+    expect(page.get_by_role("link", name="sign in with that one")).to_be_visible()
 
 
 @scans("API access")
@@ -14333,3 +14425,32 @@ def test_axe_finds_violation(page: Page, server: LiveServer) -> None:
     assert "\nIn the dark theme:\n" in message
     assert message.count("aria-required-attr (critical)") == 2
     assert message.count("  #no-value\n") == 2
+
+
+def test_connect_assistant(live_server: Callable[[FastAPI], OwnServer], page: Page, site: StaticServer) -> None:
+    """Check that approving an AI assistant, or cancelling, takes the browser to the assistant, wherever it goes next.
+
+    A browser applies a page's `form-action` policy to every redirect that follows its form, here to other sites.
+    """
+    origin = site.url.rstrip("/")
+    redirect, ready = f"{origin}/back", f"{origin.replace('127.0.0.1', 'localhost')}/ready"
+    site.page("/ready", "<h1>Ready</h1>", "text/html")
+
+    class Answers(dict[str, Any]):
+        """The server's pages, with `/back` redirecting whatever its query string."""
+
+        def get(self, path: str, default: Any = None) -> Any:
+            return (302, {"Location": ready}, b"") if path.startswith("/back?") else super().get(path, default)
+
+    site.pages = Answers(site.pages)
+
+    server = serve_routing(live_server)
+    publish_document(server, redirect)
+    sign_in(page, server)
+    for button in ("Approve", "Cancel"):
+        page.goto(f"{server.url}{ask_to_connect(redirect_uri=redirect)}")
+        expect(page.get_by_role("main")).to_contain_text("assistant.example")
+        page.get_by_role("button", name=button).click()
+        expect(page.get_by_role("heading", name="Ready")).to_be_visible()
+    back = [path for path in site.requested if path.startswith("/back?")]
+    assert [("code=" in path, "error=access_denied" in path) for path in back] == [(True, False), (False, True)]

@@ -326,11 +326,11 @@ uploads the ontology again. The reasoner settings and `MATERIALIZE_PROPERTIES` t
 
 ## Requests for API access
 
-Most of the JSON API's routes, and of the MCP endpoint's tools for AI assistants, need a token, which only people an
-admin has added can create. Anyone else is sent to the public page `/_browl/api-access`: the navigation bar links it,
-the API's refusals give its address, and an account with no access lands on it after signing in. It says to ask the
-site's administrator, and gives `ACCESS_CONTACT`, if you set it, either to an email address or to the URL of a form of
-your own:
+Most of the JSON API's routes, and of the MCP endpoint's tools for AI assistants, need an API token, or an assistant
+that someone connected by signing in. Only people an admin has added can create a token or connect an assistant. Anyone
+else is sent to the public page `/_browl/api-access`: the navigation bar links it, the API's refusals give its address,
+and an account with no access lands on it after signing in. It says to ask the site's administrator, and gives
+`ACCESS_CONTACT`, if you set it, either to an email address or to the URL of a form of your own:
 
 ```sh
 ACCESS_CONTACT=ontology-help@example.org
@@ -428,8 +428,24 @@ Caddy passes on the `Host` header itself; nginx needs the `proxy_set_header Host
   `localhost` and `127.0.0.1`. An assistant gets `421 Invalid Host header` for any other, and browl's log has a warning
   that names it.
 
-browl has no rate limits of its own. If you need them, e.g. for the JSON API (`/_browl/api/`) and the MCP endpoint
-(`/_browl/mcp`), whose tokens you may give to people outside your team, set them in the reverse proxy.
+For AI assistants to [connect by signing in](user.md#give-it-access-by-signing-in):
+
+- The site needs HTTPS, and a `BASE_URL` that starts with `https`.
+- The proxy must pass on requests under `/.well-known/oauth-protected-resource` and
+  `/.well-known/oauth-authorization-server`, with their paths unchanged. With browl at the root of its host, as above, it
+  does already, unless it handles `/.well-known/` itself, e.g. for certificates. If `BASE_URL` has a path, such as
+  `https://example.org/onto/`, add a rule for them, as they're at the root of the host all the same:
+  `https://example.org/.well-known/oauth-protected-resource/onto/_browl/mcp`.
+- browl must be able to reach the assistants' sites, such as `claude.ai`, directly by HTTPS, to read which assistant is
+  asking. It doesn't use an outgoing proxy for that.
+- A firewall in front of the site must let the assistants' servers through, to those addresses and to `/_browl/mcp` and
+  `/_browl/oauth/token`.
+
+To check, open `https://ontology.example.org/.well-known/oauth-authorization-server`, which should show a line of JSON.
+
+browl doesn't limit how many requests someone may send. If you need such limits, e.g. for the JSON API (`/_browl/api/`)
+and the MCP endpoint (`/_browl/mcp`), whose tokens you may give to people outside your team, set them in the reverse
+proxy.
 
 ## Upgrading
 

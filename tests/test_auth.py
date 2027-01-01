@@ -20,6 +20,7 @@ from joserfc.jwk import RSAKey
 from starlette.routing import Mount
 
 import browl.auth
+import browl.rate_limit
 from browl.accounts import AccountStore
 from browl.api_tokens import TokenStore, new_token
 from browl.auth import (
@@ -27,13 +28,15 @@ from browl.auth import (
     SESSION_COOKIE,
     SESSION_KEY_CHARS,
     SESSION_KEY_FILE,
-    ExchangeLimit,
     callback_url,
     safe_next,
     session_key,
 )
+from browl.connections import ConnectionStore, Grant, Tokens
 from browl.enums import Role, TokenType
 from browl.jobs import STATE_DB
+from browl.pages import mcp_url
+from browl.rate_limit import RateLimit
 from tests.helpers import AUTH_ON, TestClient, load_onto, make_app, session_cookie
 
 ISSUER = "https://accounts.google.com"
@@ -317,7 +320,7 @@ def test_callback_when_signed_in(client: TestClient, google: FakeGoogle) -> None
 
 def test_token_exchanges_limited(client: TestClient, google: FakeGoogle) -> None:
     """Check that past the app-wide limit, the callback answers 429 without calling Google (review C11)."""
-    client.app.state.exchange_limit = ExchangeLimit(per_minute=1)
+    client.app.state.exchange_limit = RateLimit(per_minute=1)
     assert sign_in(client, google, VISITOR).status_code == 303
     response = sign_in(client, google, VISITOR)
     assert response.status_code == 429
@@ -330,8 +333,8 @@ def test_token_exchanges_limited(client: TestClient, google: FakeGoogle) -> None
 def test_exchange_limit_window(monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that the limit counts exchanges in the last 60 seconds only."""
     now = [1000.0]
-    monkeypatch.setattr(browl.auth.time, "monotonic", lambda: now[0])
-    limit = ExchangeLimit(per_minute=2)
+    monkeypatch.setattr(browl.rate_limit.time, "monotonic", lambda: now[0])
+    limit = RateLimit(per_minute=2)
     assert [limit.allow(), limit.allow(), limit.allow()] == [True, True, False]
     now[0] += 59.9
     assert not limit.allow()
@@ -536,6 +539,10 @@ OPEN_ROUTES = {
     ("GET", "/_browl/load-progress"),
     ("GET", API_ACCESS),
     ("GET", "/_browl/mcp-tools"),
+    ("POST", "/_browl/oauth/token"),
+    ("GET", "/.well-known/oauth-protected-resource"),
+    ("GET", "/.well-known/oauth-protected-resource/_browl/mcp"),
+    ("GET", "/.well-known/oauth-authorization-server"),
     ("GET", "/{_}"),
 }
 """The routes anyone may use, by method and path; a HEAD is its GET's. The static files, a mount, aren't routes."""
@@ -564,15 +571,33 @@ API_ROUTES = {
 }
 """The API's routes marked API in DESIGN.md §2.13, for users who aren't admins too, by session or token."""
 
-USER_PAGES = {("GET", TOKENS), ("POST", TOKENS), ("POST", f"{TOKENS}/revoke")}
+USER_PAGES = {
+    ("GET", TOKENS),
+    ("POST", TOKENS),
+    ("POST", f"{TOKENS}/revoke"),
+    ("POST", f"{TOKENS}/disconnect"),
+    ("GET", "/_browl/oauth/authorize"),
+    ("POST", "/_browl/oauth/authorize"),
+}
 """The pages users who aren't admins may use too, signed in; `test_api_users.py` checks what they're refused there."""
 
 
-def test_every_route_access(client: TestClient, google: FakeGoogle, data_dir: Path) -> None:
+@pytest.fixture
+def https_client(data_dir: Path, google: FakeGoogle) -> Iterator[TestClient]:
+    """Yield a client as `client` does, of a site on https, where AI assistants can connect by signing in."""
+    app = auth_app(google, {"BASE_URL": "https://example.org/"})
+    with TestClient(app, base_url="https://example.org", follow_redirects=False) as test_client:
+        load_onto(test_client)
+        yield test_client
+
+
+def test_every_route_access(https_client: TestClient, data_dir: Path) -> None:
     """Check who may use every route of the app: anyone, users, or, unless listed above, only admins (S8, P-72).
 
-    So a new route fails until it's either guarded for admins or listed here as open, and to whom.
+    So a new route fails until it's either guarded for admins or listed here as open, and to whom. An AI assistant's
+    access token opens none that isn't open to anyone: the MCP endpoint, which takes it, has no methods to walk.
     """
+    client = https_client
     add_account(data_dir, "user@example.org", Role.USER)
     store: TokenStore = client.app.state.api_tokens
     now = datetime.now(UTC)
@@ -581,6 +606,11 @@ def test_every_route_access(client: TestClient, google: FakeGoogle, data_dir: Pa
         "admin's, read-only": store.create(SEED, "walk", TokenType.READ_ONLY, now)[0],
         "service's": store.issue(SEED, "walk", now)[0],
     }
+    connections: ConnectionStore = client.app.state.connections
+    assistants = Tokens.new()
+    grant = Grant(SEED, "https://assistant.example/client", "https://assistant.example/", "c", mcp_url(client.app))
+    connections.connect(connections.add_code(grant, now), assistants, now)
+    assert connections.find(assistants.access, mcp_url(client.app), now) is not None
     routes = {
         (method, context.path_format)
         for context in iter_route_contexts(client.app.routes)
@@ -618,7 +648,8 @@ def test_every_route_access(client: TestClient, google: FakeGoogle, data_dir: Pa
         for whose, token in tokens.items():
             by_token = is_open or listed in API_ROUTES  # the pages take no token
             assert refusal(*route, token=token) == (None if by_token else 403), (*route, whose)
-        assert refusal(*route, token=new_token()) == (None if is_open else 401), route
+        for invalid in (new_token(), assistants.access):
+            assert refusal(*route, token=invalid) == (None if is_open else 401), route
 
 
 def test_admin_token_on_pages(client: TestClient) -> None:

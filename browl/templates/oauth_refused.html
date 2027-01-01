@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{# Why an AI assistant can't be connected (`browl.oauth`). #}
+{% block head %}<meta name="robots" content="noindex">{% endblock %}
+{% block title %}Can't connect the AI assistant{% endblock %}
+{% block content %}
+<h1>Can't connect the AI assistant</h1>
+<p>{{ message }}</p>
+{% if api_access is not none %}
+<p>The <a href="{{ api_access }}">API access</a> page says how to get access. If another account of yours has it, <a
+  href="{{ switch }}">sign in with that one</a>.</p>
+{% endif %}
+{% if back is not none %}
+<p><a href="{{ back }}">Go back to the assistant</a>, at <span dir="ltr">{{ back_host }}</span>.</p>
+{% endif %}
+{% endblock %}

@@ -284,18 +284,37 @@ def test_no_token(secured: TestClient, mode: str) -> None:
     assert info.structured_content["access_granted"] is False
     assert GATED == ["search", "get_entity", "browse_hierarchy", "find_usages", "list_individuals", "find_mentions"]
     to_get_access = info.structured_content["to_get_access"]
-    for advice in (to_get_access, *(text_of(refused(secured, each, mode)) for each in GATED)):
+    for advice in (to_get_access, *(refused(secured, each) for each in GATED)):
         assert f"{SITE}/_browl/api-access" in advice
         assert "settings" in advice and "not to paste it in the chat" in advice
         assert "Never ask for the token" in advice
 
 
-def refused(client: TestClient, tool: str, mode: str = "auto", **arguments: object) -> CallToolResult:
-    """Return a tool's refusal of a client without a token, checking that it gives no data."""
-    result = call(client, tool, arguments or ARGUMENTS[tool], mode=mode)
+def refused(client: TestClient, tool: str, **arguments: object) -> str:
+    """Return a tool's refusal of a client without a token, checking that it's a 401, and a tool's error, without data.
+
+    `tests/test_oauth.py` checks it on a site that offers sign-in, which this one, served without encryption, doesn't.
+    """
+    response = post(client, LIST | {"method": "tools/call", "params": {"name": tool, "arguments": arguments}})
+    assert (response.status_code, response.headers["WWW-Authenticate"]) == (401, "Bearer")
+    result = CallToolResult.model_validate(response.json()["result"])
     assert result.is_error and result.structured_content is None
-    assert "Every tool but ontology_info needs an API token, and this connection has none." in text_of(result)
-    return result
+    assert "Every tool but ontology_info needs access to this site, and this connection has none." in text_of(result)
+    return text_of(result)
+
+
+@pytest.mark.parametrize("body", [b"\xff\xfe{\x00", b"[[", b"[" * 100_000])
+def test_no_token_unreadable(secured: TestClient, body: bytes) -> None:
+    """Check that a body that can't be read is left to the SDK, which refuses it."""
+    response = secured.post(MCP, content=body, headers=HEADERS | {"Content-Type": "application/json"})
+    assert response.status_code == 400
+
+
+def test_no_token_checked_again(secured: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a call that the first check missed is refused before the tool runs."""
+    monkeypatch.setattr(browl.mcp_endpoint, "_gated_call", lambda body: None)
+    result = call(secured, "search", {"query": "x"})
+    assert result.is_error and "needs access to this site" in text_of(result)
 
 
 def test_no_token_bad_arguments(secured: TestClient) -> None:
@@ -312,9 +331,9 @@ def test_instructions(client: TestClient, secured: TestClient) -> None:
     for mode in MODES:
         text = connect(secured, use, mode=mode)
         assert api_access_url(secured.app) in text
-        assert "Every tool but ontology_info needs an API token." in text
+        assert "Every tool but ontology_info needs access to this site." in text
         assert "Never ask for the token" in text and "not to paste it in the chat" in text
-    assert "No API token is needed." in connect(client, use)
+    assert "No sign-in or token is needed." in connect(client, use)
 
 
 def post(client: TestClient, body: Any = LIST, **headers: str) -> httpx2.Response:
@@ -373,7 +392,7 @@ def test_session_gives_no_access(secured: TestClient, data_dir: Path) -> None:
     assert secured.get(f"{API}/entity", params={"iri": f"{SITE}/x"}).status_code == 200
     body = LIST | {"method": "tools/call", "params": {"name": "search", "arguments": {"query": "x"}}}
     result = post(secured, body).json()["result"]
-    assert result["isError"] and "needs an API token" in result["content"][0]["text"]
+    assert result["isError"] and "needs access" in result["content"][0]["text"]
 
 
 def test_auth_disabled(client: TestClient) -> None:
@@ -540,11 +559,11 @@ def test_job_state_unreadable(
     async def fail() -> None:
         raise sqlite3.OperationalError("secret")
 
-    async def then_fail(*args: object) -> object:
+    async def then_fail(*args: object) -> bool:
         monkeypatch.setattr(client.app.state.jobs, "current", fail)
-        return object()  # access, whatever it is
+        return True
 
-    monkeypatch.setattr(browl.mcp_endpoint, "token_access", then_fail)  # after the site gate, before the tool
+    monkeypatch.setattr(browl.mcp_endpoint.Endpoint, "_has_access", then_fail)  # after the site gate, before the tool
     body = LIST | {"method": "tools/call", "params": {"name": "search", "arguments": {"query": "x"}}}
     with caplog.at_level(logging.ERROR):
         result = post(client, body).json()["result"]
@@ -1316,10 +1335,10 @@ def test_page_public(secured: TestClient) -> None:
     """Check that the page is open to all, says which tool needs no token, and is linked where the docs say."""
     text, links, _ = content(secured)
     assert f"at {SITE}{MCP}." in text
-    assert text.count("Needs no API token.") == 1
+    assert text.count("Needs no sign-in or token.") == 1
     assert "The examples are from Uberon" in text
     assert links["API access"] == "/_browl/api-access"
-    assert content(secured, "/_browl/api-access")[1]["Its tools"] == PAGE
+    assert content(secured, "/_browl/api-access")[1]["The tools they use"] == PAGE
     schema = secured.get(f"{API}/openapi.json").json()
     assert f"[MCP tools]({SITE}{PAGE})" in schema["info"]["description"]
 
@@ -1339,4 +1358,4 @@ def test_access_page(data_dir: Path, auth: bool) -> None:
     assert (f'{command} --header "Authorization: Bearer browl_…"' in text) == auth
     assert command in text
     assert ("Use a read-only token" in text) == auth
-    assert ("Can't: ChatGPT on the web" in text) == auth
+    assert "Sign in:" not in text  # which a site without encryption doesn't offer
