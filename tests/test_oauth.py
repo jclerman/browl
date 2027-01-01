@@ -5,6 +5,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import re
 import socket
 import sqlite3
 import ssl
@@ -52,6 +53,7 @@ from browl.connections import (
 )
 from browl.enums import Role, TokenType
 from browl.jobs import STATE_DB
+from browl.mcp_endpoint import instructions
 from browl.mcp_tools import TOOLS
 from browl.oauth import MAX_REQUEST_CHARS
 from browl.oauth_clients import (
@@ -276,6 +278,18 @@ def test_metadata_under_path(data_dir: Path, path: str) -> None:
         assert server["issuer"] == f"{SITE}{path}"
         assert server["authorization_endpoint"] == f"{SITE}{path}{AUTHORIZE}"
         assert client.get("/.well-known/oauth-authorization-server/other").status_code != 200
+
+
+def test_advice(site: Site) -> None:
+    """Check that assistants are told that the user can sign in now, in the instructions and when a call is refused.
+
+    What's said suits whatever client the assistant runs in, so it names none, nor a command of one's.
+    """
+    refusal = site.call().json()["result"]["content"][0]["text"]
+    for text in (instructions(site.client.app), refusal):
+        assert "the user can sign in now" in text and "in the client you're running in" in text
+        assert "Mention an API token only if that client can't sign in" in text
+        assert not re.search(r"claude|chatgpt|openai|codex|gemini|cursor|grok|vs code|menu| /\w", text, re.IGNORECASE)
 
 
 @pytest.mark.parametrize("depth", [300, 100_000])

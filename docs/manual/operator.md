@@ -436,15 +436,16 @@ For AI assistants to [connect by signing in](user.md#give-it-access-by-signing-i
   does already, unless it handles `/.well-known/` itself, e.g. for certificates. If `BASE_URL` has a path, such as
   `https://example.org/onto/`, add a rule for them, as they're at the root of the host all the same:
   `https://example.org/.well-known/oauth-protected-resource/onto/_browl/mcp`.
-- browl must be able to reach the assistants' sites, such as `claude.ai`, directly by HTTPS, to read who's asking. It
-  doesn't use an outgoing proxy for that.
+- browl must be able to reach the assistants' sites, such as `claude.ai`, directly by HTTPS, to read which assistant is
+  asking. It doesn't use an outgoing proxy for that.
 - A firewall in front of the site must let the assistants' servers through, to those addresses and to `/_browl/mcp` and
   `/_browl/oauth/token`.
 
 To check, open `https://ontology.example.org/.well-known/oauth-authorization-server`, which should show a line of JSON.
 
-browl has no rate limits of its own for visitors. If you need them, e.g. for the JSON API (`/_browl/api/`) and the MCP endpoint
-(`/_browl/mcp`), whose tokens you may give to people outside your team, set them in the reverse proxy.
+browl doesn't limit how many requests someone may send. If you need such limits, e.g. for the JSON API (`/_browl/api/`)
+and the MCP endpoint (`/_browl/mcp`), whose tokens you may give to people outside your team, set them in the reverse
+proxy.
 
 ## Upgrading
 

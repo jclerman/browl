@@ -397,8 +397,8 @@ it acts with them.
 ### Add the site to your assistant
 
 The **API access** page gives the address of the site's MCP server, `https://your.site/_browl/mcp`. Add it in the
-assistant's settings, as a remote or custom MCP server (in Claude's apps, a custom connector). In Claude Code, run this.
-Without `--scope user`, it would work only in the folder where you ran it:
+assistant's settings, as a remote or custom MCP server (in Claude's apps, a custom connector). In Claude Code, run the
+command below. Without `--scope user`, it would work only in the folder where you ran it:
 
 ```sh
 claude mcp add --scope user --transport http ontology "https://your.site/_browl/mcp"
@@ -420,7 +420,8 @@ returns to. Approve it only if you just asked for this. The assistant can then r
 if you're an admin.
 
 The **API tokens** page lists your connected assistants, each with a **Disconnect** button, which stops its access at
-once. One that goes unused for 30 days is disconnected by itself. If an assistant asks you to sign in again, just do so.
+once. One that goes unused for 30 days is disconnected automatically. If an assistant asks you to sign in
+again, just do so.
 
 ChatGPT should work this way too: browl does what OpenAI's docs describe, but we haven't tried it. An assistant that
 identifies itself in another way than by a web address (a Client ID Metadata Document) can't sign in; give it a token.
@@ -439,9 +440,11 @@ This suits scripts and services, and assistants that can't sign in. Get a read-o
 - **Claude's web, desktop and mobile apps:** add a custom connector with the address, and set its `Authorization` header
   to `Bearer browl_…`. On Team and Enterprise plans, an owner does this for everyone, with one token, for which a
   [service token](admin.md#the-json-api-and-its-tokens) suits.
-- **Codex, Gemini CLI, VS Code and Grok Build** (formerly Cursor) can send a token too, by their own docs: see what
-  those say about remote MCP servers. We've tried only Claude Code. Any other assistant needs a setting for the server's
-  headers, or for a bearer token.
+- **Codex, Gemini CLI and VS Code** can send a token too, by their own docs: see what those say about remote MCP
+  servers. We've tried only Claude Code. Any other assistant needs a setting for the server's headers, or for a bearer
+  token.
+- **Grok Build** (formerly Cursor): sign in instead, if it offers to. It's reported to ignore a token where a site
+  offers sign-in, as browl does over HTTPS. We haven't tried it.
 - **ChatGPT on the web** can't send a token, so sign in instead.
 
 If the assistant says that it needs access, sign in, or check that its settings have the token. If it can't connect at

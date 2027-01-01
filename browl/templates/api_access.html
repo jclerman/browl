@@ -5,6 +5,11 @@
 the site's administrator
 {%- if contact is not none %} (<a href="{{ contact.href }}">{{ contact.text | visible_iri }}</a>){% endif %}
 {%- endmacro %}
+{# How to give an assistant a token. #}
+{% macro token_setting() -%}
+In the settings for this server, add the header <code>Authorization</code> with the value <code>Bearer browl_…</code>.
+  Use a read-only token, as the tools need no more. Put it only in the settings, never in a chat.
+{%- endmacro %}
 {% block title %}API access{% endblock %}
 {% block content %}
 <div class="api-access">
@@ -49,31 +54,29 @@ the site's administrator
 <p>It can then connect, list the tools, and describe the ontology. The other tools need access.</p>
 <h3>2. Give it access</h3>
 {% if offers_sign_in %}
-<p>There are two ways. Either way, your account needs access to this site, as described above.</p>
+<p>There are two ways:</p>
 <ul>
-  <li><b>Sign in:</b> best for an assistant that you use yourself. There's no token to copy. Either sign in right away,
-    if your assistant's settings offer it (in Claude Code, enter <code>/mcp</code> and choose the server), or just ask a
-    question: when the assistant first needs access, it asks you to sign in. This site then shows who is asking, and you
-    approve it. You can disconnect it at any time{% if role is not none %}, on the <a href="{{ tokens }}">API tokens</a>
-    page{% endif %}.</li>
-  <li><b>Use an API token:</b> best for scripts and services, and for assistants that can't sign in. In the settings for
-    this server, add the header <code>Authorization</code> with the value <code>Bearer browl_…</code>. Use a read-only
-    token, as the tools need no more. Put it only in the settings, never in a chat.</li>
+  <li><b>Sign in:</b> best for an assistant that you use yourself. Your account needs access to this site, as described
+    above, but there's no token to copy. Either sign in right away, if your assistant's settings offer it (in Claude
+    Code, enter <code>/mcp</code> and choose the server), or just ask a question: when the assistant first needs access,
+    it asks you to sign in. This site then shows which assistant is asking, and you approve it. You can disconnect it at
+    any time{% if role is not none %}, on the <a href="{{ tokens }}">API tokens</a> page{% endif %}.</li>
+  <li><b>Use an API token:</b> best for scripts and services, and for assistants that can't sign in.
+    {{ token_setting() }}</li>
 </ul>
 <p>Which suits each assistant, by its own docs:</p>
 <ul>
   <li><b>Claude</b> (web, desktop and mobile) <b>and Claude Code:</b> either. On Claude's Team and Enterprise plans, an
     owner adds the server, then each person signs in.</li>
   <li><b>ChatGPT:</b> sign in. It can't send an API token.</li>
-  <li><b>Codex, Gemini CLI, VS Code and Grok Build</b> (formerly Cursor)<b>:</b> an API token works. Signing in works if
-    the assistant identifies itself by a web address (a Client ID Metadata Document), which is the only way that this
-    site supports.</li>
+  <li><b>Grok Build</b> (formerly Cursor)<b>:</b> sign in, if it offers to. It's reported to ignore an API token where a
+    site offers sign-in, as this one does.</li>
+  <li><b>Codex, Gemini CLI and VS Code:</b> an API token works. Signing in works if the assistant identifies itself by a
+    web address (a Client ID Metadata Document), which is the only way that this site supports.</li>
 </ul>
 <p>In Claude Code, this adds the server with a token:</p>
 {% else %}
-<p>In the settings for this server, add the header <code>Authorization</code> with the value <code>Bearer browl_…</code>.
-  Use a read-only token, as the tools need no more. Put it only in the settings, never in a chat. In Claude Code, this
-  adds the server with a token:</p>
+<p>{{ token_setting() }} In Claude Code, this adds the server with a token:</p>
 {% endif %}
 <p><code dir="ltr">claude mcp add --scope user --transport http ontology "{{ mcp_url }}" --header "Authorization: Bearer browl_…"</code></p>
 {% else %}

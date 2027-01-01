@@ -143,6 +143,7 @@ def test_connect_by_signing_in(data_dir: Path) -> None:
         page = client.get(PAGE).text
     parts = ["1. Add this site to your assistant", "2. Give it access", "<b>Sign in:</b>", "<b>Use an API token:</b>"]
     assert sorted(parts, key=page.index) == parts
+    assert page.count("Use a read-only token, as the tools need no more.") == 1
 
 
 @pytest.mark.parametrize(

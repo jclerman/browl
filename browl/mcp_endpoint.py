@@ -54,7 +54,7 @@ _OPEN_TOOLS = frozenset(tool.name for tool in TOOLS if tool.open)
 """The tools that anyone may call."""
 
 _GATED_TOOLS = frozenset(tool.name for tool in TOOLS if not tool.open)
-"""The tools that need a token."""
+"""The tools that need access: by signing in, or with an API token."""
 
 _ADVICE: Mapping[ReadFailure, str] = {
     ReadFailure.UNKNOWN_IRI: "{detail} Find the entity's IRI with search, by its name, CURIE or ID.",
@@ -73,10 +73,10 @@ _UNEXPECTED = (
 
 
 _NEED_ACCESS = f"Every tool but {', '.join(sorted(_OPEN_TOOLS))} needs access to this site"
-"""Which tools need a token, unless none does (`tokens_needed`)."""
+"""Which tools need access, unless none does (`tokens_needed`)."""
 
 
-def _token_advice(app: FastAPI) -> str:
+def _how_to_get_access(app: FastAPI) -> str:
     """Return instructions telling an AI assistant how to help its user get access.
 
     This is the end of a sentence: callers put it after their own explanation that access is needed.
@@ -88,26 +88,26 @@ def _token_advice(app: FastAPI) -> str:
     if not offers_sign_in(app.state.settings):
         return f"the user needs an API token: {token}"
     return (
-        "the user can sign in at any time, before using a tool or when one first needs it. Tell them so, and how to do"
-        " it in the client that you're running in, by the command or setting with which it authenticates to an MCP"
-        f" server. Mention an API token only if the client can't sign in: {token}"
+        "the user can sign in now, without waiting for a tool to ask. Tell them how to do that in the client you're"
+        " running in, with its own command or setting for authenticating to an MCP server. Mention an API token only if"
+        f" that client can't sign in: {token}"
     )
 
 
 def access_advice(app: FastAPI) -> str:
-    """Return the message for an AI assistant that connected without a token, on a site whose tools need one.
+    """Return the message for an AI assistant that connected without access, on a site whose tools need it.
 
-    It says which tools need one, and how the user can get access. Those tools return it as their error, and
-    `ontology_info`, which needs no token, includes it in its result.
+    It says which tools need access, and how the user can get it. Those tools return it as their error, and
+    `ontology_info`, which needs none, includes it in its result.
     """
-    return f"{_NEED_ACCESS}, and this connection has none. To use them, {_token_advice(app)}"
+    return f"{_NEED_ACCESS}, and this connection has none. To use them, {_how_to_get_access(app)}"
 
 
 def instructions(app: FastAPI) -> str:
     """Return the server's instructions, which clients give a model along with the tools."""
     settings: Settings = app.state.settings
     access = (
-        f"{_NEED_ACCESS}. If this connection has none, {_token_advice(app)}"
+        f"{_NEED_ACCESS}. If this connection has none, {_how_to_get_access(app)}"
         if tokens_needed(settings)
         else "No sign-in or token is needed."
     )

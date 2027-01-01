@@ -4,8 +4,8 @@ It follows MCP's authorization standard (protocol version 2026-07-28). The steps
 
 1. The assistant finds out how to sign in, from two metadata documents at addresses that it can work out from the MCP
    endpoint's (`add_routes`). The endpoint's 401 points to them too (`challenge`).
-2. It opens `authorize` in the user's browser. That shows who is asking, and grants nothing until the user approves. A
-   user who isn't signed in goes to browl's own sign-in first, and comes back.
+2. It opens `authorize` in the user's browser. That shows which one is asking, and grants nothing until the user
+   approves. A user who isn't signed in goes to browl's own sign-in first, and comes back.
 3. The browser takes an authorization code back to the assistant, which exchanges it for tokens (`token`).
 4. The assistant sends the access token with each request to the MCP endpoint (`checked_connection`), and now and then
    gets new ones from `token`, with its refresh token.
