@@ -145,7 +145,7 @@ async def _start_usage_table(tables: UsageTables, state: JobState, settings: Set
         await tables.start(generation, graphs)
 
 
-async def _settle_tokens(accounts: AccountStore) -> None:
+async def _settle_access(accounts: AccountStore) -> None:
     """Bring API tokens and connected AI assistants in line with their owners' roles; a failure is only logged."""
     try:
         changed = await asyncio.to_thread(accounts.settle)
@@ -181,16 +181,16 @@ def create_app(
     On startup the app makes its process undumpable on Linux (`browl.prctl.forbid_inspection`), starts its render
     workers (`app.state.renderer`, a `browl.render.RenderPool`; DESIGN.md §2.1), and waits until they're ready; it opens
     its Fuseki client, the load job runner (`app.state.jobs`) and the derived database's reader (`app.state.derived`,
-    read through `browl.pages.read_derived`), and deletes or limits the API tokens of owners who have lost their role
-    (`browl.accounts.AccountStore.settle`), unless `AUTH_DISABLED`. If the ready generation's derived database
-    isn't current (`browl.precache.keys`), e.g. after an upgrade changed the code that builds it, it's rebuilt in the
-    background (`JobRunner.rebuild`, §2.4). Its usage table (`app.state.usage_tables`) is built in the background once
-    it's current, if it isn't already. What tree pages need of the whole hierarchies is worked out at startup, and at
-    each load's end (§2.5, Whole-ontology statistics). On shutdown a running usage table build, load job or rebuild is
-    cancelled, the render workers stopped, and the readers' connections closed. Pages are gated on the job state
-    (`SiteGate`, §2.13). The MCP endpoint's server (`app.state.mcp`, `browl.mcp_endpoint`) runs from startup to
-    shutdown. Admin routes need an admin signed in (§2.11), unless `AUTH_DISABLED`, when the app answers only
-    to the hosts of `allowed_hosts`.
+    read through `browl.pages.read_derived`), and ends or limits the access of API tokens and connected AI assistants
+    whose owners have lost their role (`browl.accounts.AccountStore.settle`), unless `AUTH_DISABLED`. If the ready
+    generation's derived database isn't current (`browl.precache.keys`), e.g. after an upgrade changed the code that
+    builds it, it's rebuilt in the background (`JobRunner.rebuild`, §2.4). Its usage table (`app.state.usage_tables`) is
+    built in the background once it's current, if it isn't already. What tree pages need of the whole hierarchies is
+    worked out at startup, and at each load's end (§2.5, Whole-ontology statistics). On shutdown a running usage table
+    build, load job or rebuild is cancelled, the render workers stopped, and the readers' connections closed. Pages are
+    gated on the job state (`SiteGate`, §2.13). The MCP endpoint's server (`app.state.mcp`, `browl.mcp_endpoint`) runs
+    from startup to shutdown. Admin routes need an admin signed in (§2.11), unless `AUTH_DISABLED`, when the app answers
+    only to the hosts of `allowed_hosts`.
 
     Args:
         settings: The settings; loaded from the environment if not given.
@@ -270,7 +270,7 @@ def create_app(
                 remove_unserved=generations.remove_unserved,
             )
             if not settings.auth_disabled:  # else no token is used, and `SEED_ADMINS` may be unset only for now
-                await _settle_tokens(app.state.accounts)
+                await _settle_access(app.state.accounts)
             app.state.search = search.BACKEND(app.state.derived)
             app.state.mcp = mcp_endpoint.tool_server(app)
             mcp_endpoint.start_transport(app.state.mcp, settings, allowed_hosts(settings))

@@ -3899,7 +3899,7 @@ The **users page** (P-23, P-72; `browl.users_page`, `admin/users`) delivers A-7 
   | An admin's | Its owner, and every admin | Only its owner |
   | A service's | Every admin | Any admin |
 
-  - One function decides it, `browl.api_tokens.controls`, from the roles the account asking and the owner have now. The
+  - One function decides it, `browl.owned_access.controls`, from the roles the account asking and the owner have now. The
     store calls it in the transaction of every write, for the page and the API, and for each row the page lists, to
     offer Revoke or not. So a user made an admin meanwhile alone controls their tokens, and an admin made a user no
     longer does.
@@ -4042,7 +4042,7 @@ apart from signing in to browl with Google: the assistant learns nothing of it.
 - **What a token gives:** reading through the MCP endpoint at the URL it was given for (RFC 8707), whatever the account's
   role. The JSON API and the admin pages refuse it. The role is read on each request, and losing it deletes the
   account's connections in the same transaction as its API tokens.
-- **Disconnecting.** The API tokens page lists connected assistants. `browl.api_tokens.controls` decides who may
+- **Disconnecting.** The API tokens page lists connected assistants. `browl.owned_access.controls` decides who may
   disconnect one, as for tokens.
 - **Where it's offered** (`browl.oauth.offers_sign_in`): not where no token is needed, nor on a site without `https`,
   unless it's on `localhost`.

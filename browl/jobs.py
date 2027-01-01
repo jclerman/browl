@@ -178,7 +178,7 @@ MIGRATIONS: list[str] = [
     """,
     # Version 13 (P-72): users who aren't admins, in one table with those who are, each with a role; and who issued each
     # API token, and its type. Tokens from before stay read/write, and were each made by their owner; startup corrects
-    # those whose owner isn't an admin (`browl.accounts.AccountStore.settle_tokens`). A service token has no owner.
+    # those whose owner isn't an admin (`browl.accounts.AccountStore.settle`). A service token has no owner.
     # Labels are now unique, so repeated ones are numbered (`number_repeated`, which `JobStore` gives SQLite); the
     # service tokens' need an index of their own, as SQLite takes NULL owners as distinct. A revoked token's number is
     # never used again (AUTOINCREMENT), so a page from before can't revoke another token by it.

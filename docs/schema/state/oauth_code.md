@@ -25,7 +25,7 @@ CREATE TABLE oauth_code (
 
 | Name           | Type | Default | Nullable | Children | Parents | Comment                                                                                      |
 | -------------- | ---- | ------- | -------- | -------- | ------- | -------------------------------------------------------------------------------------------- |
-| digest         | TEXT |         | true     |          |         | The code's SHA-256 digest, in hex (browl.api_tokens.digest).                                 |
+| digest         | TEXT |         | true     |          |         | The code's SHA-256 digest, in hex (browl.owned_access.digest).                               |
 | owner          | TEXT |         | false    |          |         | The account that approved the assistant, by its key (browl.accounts.AccountStore.key).       |
 | client_id      | TEXT |         | false    |          |         | The URL that identifies the assistant, where it publishes its metadata document.             |
 | redirect_uri   | TEXT |         | false    |          |         | Where the code was sent.                                                                     |

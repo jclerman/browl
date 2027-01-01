@@ -326,11 +326,11 @@ uploads the ontology again. The reasoner settings and `MATERIALIZE_PROPERTIES` t
 
 ## Requests for API access
 
-Most of the JSON API's routes, and of the MCP endpoint's tools for AI assistants, need a token, which only people an
-admin has added can create. Anyone else is sent to the public page `/_browl/api-access`: the navigation bar links it,
-the API's refusals give its address, and an account with no access lands on it after signing in. It says to ask the
-site's administrator, and gives `ACCESS_CONTACT`, if you set it, either to an email address or to the URL of a form of
-your own:
+Most of the JSON API's routes, and of the MCP endpoint's tools for AI assistants, need an API token, or an assistant
+that someone connected by signing in. Only people an admin has added can create a token or connect an assistant. Anyone
+else is sent to the public page `/_browl/api-access`: the navigation bar links it, the API's refusals give its address,
+and an account with no access lands on it after signing in. It says to ask the site's administrator, and gives
+`ACCESS_CONTACT`, if you set it, either to an email address or to the URL of a form of your own:
 
 ```sh
 ACCESS_CONTACT=ontology-help@example.org

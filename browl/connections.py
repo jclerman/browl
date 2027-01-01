@@ -22,8 +22,8 @@ from typing import Self
 from pydantic.dataclasses import dataclass as validated_dataclass
 
 from browl.accounts import NotAllowedError
-from browl.api_tokens import LAST_USED_STEP, TOKEN_PREFIX, OwnedStore, controls, digest
 from browl.enums import Role
+from browl.owned_access import LAST_USED_STEP, TOKEN_PREFIX, OwnedStore, controls, digest
 
 CODE_PREFIX = f"{TOKEN_PREFIX}mcp_code_"
 """What an authorization code starts with. These prefixes tell a leaked value's kind, and that it isn't an API token."""
@@ -133,7 +133,7 @@ class ListedConnection:
 
     Attributes:
         connection: Its row.
-        removable: Whether the viewer may disconnect it (`browl.api_tokens.controls`).
+        removable: Whether the viewer may disconnect it (`browl.owned_access.controls`).
     """
 
     connection: Connection
@@ -373,7 +373,7 @@ class ConnectionStore(OwnedStore):
         return [ListedConnection(row, controls(viewer, role, row.owner, roles[row.owner])) for row in rows]
 
     def disconnect(self, by: str, connection_id: int) -> Connection | None:
-        """End a connection that an account controls (`browl.api_tokens.controls`), returning its row.
+        """End a connection that an account controls (`browl.owned_access.controls`), returning its row.
 
         None if there's none with that number, or the account isn't an admin's and the connection isn't its own: which
         of them isn't said, so no one learns of others' connections.
