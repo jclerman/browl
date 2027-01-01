@@ -81,16 +81,16 @@ def _token_advice(app: FastAPI) -> str:
 
     This is the end of a sentence: callers put it after their own explanation that access is needed.
     """
-    sign_in = (
-        "tell the user to sign in to this MCP server, from their AI assistant's settings. If the assistant can't do"
-        " that, they can use an API token instead:"
-        if offers_sign_in(app.state.settings)
-        else "the user needs an API token:"
+    token = (
+        f"{api_access_url(app)} says how to get one, and it goes in the client's settings for this server, as the"
+        " header Authorization: Bearer <token>. Never ask for the token, and tell the user not to paste it in the chat."
     )
+    if not offers_sign_in(app.state.settings):
+        return f"the user needs an API token: {token}"
     return (
-        f"{sign_in} tell them how to get one, at {api_access_url(app)}, and to put it in the assistant's settings for"
-        " this server, as the header Authorization: Bearer <token>. Never ask for the token, and tell them not to paste"
-        " it in the chat."
+        "the user can sign in at any time, before using a tool or when one first needs it. Tell them so, and how to do"
+        " it in the client that you're running in, by the command or setting with which it authenticates to an MCP"
+        f" server. Mention an API token only if the client can't sign in: {token}"
     )
 
 
