@@ -85,7 +85,17 @@ _SESSION_SWITCHING = "switching"
 
 
 class SignInRequiredError(Exception):
-    """A route that needs sign-in was requested by someone not signed in."""
+    """A route that needs sign-in was requested by someone not signed in.
+
+    Args:
+        reopen: Whether the URL, given by a POST, is also that of the page with the form, so that it can be opened
+            again once they signed in.
+    """
+
+    def __init__(self, reopen: bool = False) -> None:
+        """Say whether the URL can be opened again."""
+        super().__init__()
+        self.reopen = reopen
 
 
 class RoleNeededError(Exception):
@@ -331,13 +341,14 @@ async def require_role(request: Request) -> None:
 async def sign_in_required(request: Request, error: Exception) -> Response:
     """Send someone not signed in to sign in, then back to the page they asked for.
 
-    A GET is redirected to sign in; an htmx request, such as the status poll after the session expired, gets
-    `HX-Refresh`, so the page reloads and its GET is redirected; any other request gets 401 and a link to sign in.
+    A GET, or a POST to a page's own URL (`SignInRequiredError`), is redirected to sign in; an htmx request, such as the
+    status poll after the session expired, gets `HX-Refresh`, so the page reloads and its GET is redirected; any other
+    request gets 401 and a link to sign in.
     """
     headers = {"Cache-Control": "no-store"}
     if is_htmx(request):
         return Response(status_code=status.HTTP_401_UNAUTHORIZED, headers=headers | {"HX-Refresh": "true"})
-    if request.method == "GET":
+    if request.method == "GET" or (isinstance(error, SignInRequiredError) and error.reopen):
         return RedirectResponse(
             sign_in_href(request, requested_path(request)), status.HTTP_303_SEE_OTHER, headers=headers
         )

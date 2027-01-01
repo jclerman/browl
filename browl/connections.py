@@ -10,7 +10,7 @@ one in two steps, which OAuth prescribes: when the user approves, the assistant 
 Each is a random value that means nothing by itself: what it gives access to is in the `oauth_connection` table, which
 holds only its SHA-256 digest. So deleting a connection's row stops its tokens at once.
 
-An account is known here only by its key (`browl.accounts.AccountStore.key`), whatever it's an address of.
+Accounts are identified only by their key (`browl.accounts.AccountStore.key`), which needn't be an email address.
 """
 
 import secrets
@@ -292,19 +292,25 @@ class ConnectionStore(OwnedStore):
         """End the connection that a code or refresh token was already used for, returning its row, if there's one.
 
         Two parties then have it, one of whom may have stolen it, and browl can't tell which (RFC 9700 §4.14.2). A
-        refresh token that `refresh` would take doesn't count.
+        refresh token that can still be used (`refresh`) hasn't been reused, so it ends nothing.
         """
+        with self._connect("ro") as connection:  # so that junk, which anyone can send, doesn't lock the database
+            if self._reused(connection, token) is None:
+                return None
         with self._transaction() as connection:
-            row = self._row(
-                connection,
-                "code_digest = ? OR (family_digest = ? AND ? NOT IN (refresh_digest, coalesce(retry_digest, '')))",
-                digest(token),
-                self._family_digest(token),
-                digest(token),
-            )
+            row = self._reused(connection, token)
             if row is not None:
                 self._delete(connection, row)
         return row
+
+    def _reused(self, connection: sqlite3.Connection, token: str) -> Connection | None:
+        return self._row(
+            connection,
+            "code_digest = ? OR (family_digest = ? AND ? NOT IN (refresh_digest, coalesce(retry_digest, '')))",
+            digest(token),
+            self._family_digest(token),
+            digest(token),
+        )
 
     def find(self, access_token: str, resource: str, at: datetime) -> Connection | None:
         """Return the connection of an access token, if it's valid at the MCP endpoint with this URL.
@@ -321,17 +327,18 @@ class ConnectionStore(OwnedStore):
                 at.isoformat(),
             )
 
-    def used(self, row: Connection, at: datetime) -> None:
+    def used(self, row: Connection, access_token: str, at: datetime) -> None:
         """Record that a request used a connection's access token, unless that's recorded already.
 
-        From the first one on, the refresh token before can't be used again (`refresh`).
+        From the first one on, the refresh token before can't be used again (`refresh`). Nothing is recorded if the
+        token has been replaced since it was looked up (`find`), as its use says nothing of the new one's.
         """
         if not row.retryable and at - row.last_used_at < LAST_USED_STEP:
             return
         with self._connect("rw") as connection:
             connection.execute(
-                "UPDATE oauth_connection SET last_used_at = ?, retry_digest = NULL WHERE id = ?",
-                (at.isoformat(), row.id),
+                "UPDATE oauth_connection SET last_used_at = ?, retry_digest = NULL WHERE id = ? AND access_digest = ?",
+                (at.isoformat(), row.id, digest(access_token)),
             )
 
     def _active(

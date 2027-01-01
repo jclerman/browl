@@ -147,7 +147,7 @@ class AccountStore(StateStore):
 
     @staticmethod
     def key(account: str) -> str:
-        """Return the key that the tables know an account by, given its identity, as it signed in, in any form."""
+        """Return an account's key in the tables, given its identity (now an email address) in any form."""
         return canonical_email(account)
 
     def role_in(self, connection: sqlite3.Connection, email: str) -> Role | None:

@@ -19,10 +19,13 @@ kind of identity it is, so a new way to sign in needs no change here.
 
 import asyncio
 import logging
+import re
 import sqlite3
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
+from urllib.parse import unquote
 
 from authlib.common.security import is_secure_transport
 from authlib.oauth2 import OAuth2Error
@@ -42,7 +45,9 @@ from authlib.oauth2.rfc9207 import IssuerParameter
 from authlib.oauth2.rfc9728 import get_well_known_url as resource_metadata_url
 from fastapi import APIRouter, Depends, FastAPI, Form, HTTPException, Request, Response, status
 from fastapi.responses import HTMLResponse, JSONResponse
+from pydantic import HttpUrl, ValidationError
 from starlette.datastructures import ImmutableMultiDict
+from starlette.routing import Route
 
 from browl.accounts import AccountStore, NotAllowedError
 from browl.api_tokens import refused, tokens_needed
@@ -55,10 +60,10 @@ from browl.connections import (
     InvalidTokenError,
     Tokens,
 )
-from browl.oauth_clients import LOOPBACK_HOSTS, ClientDocument, ClientError, Clients, host_of, parse_url
+from browl.oauth_clients import LOOPBACK_HOSTS, ClientDocument, ClientError, Clients, host_of
 from browl.pages import (
     FORM_LIMITS,
-    PAGE_POLICY,
+    POLICY_WITHOUT_FORM_ACTION,
     SITE_NAME,
     absolute_url,
     api_access_url,
@@ -97,8 +102,8 @@ METADATA_HEADERS = {"Cache-Control": "public, max-age=300"}
 def offers_sign_in(settings: Settings) -> bool:
     """Return whether assistants can connect by signing in.
 
-    Not if no token is needed. Nor if the site is served without encryption, except on the user's own computer, as
-    OAuth's tokens may not be sent so; assistants would refuse to.
+    Not if no token is needed. Nor if the site is served over plain HTTP, except on `localhost`: OAuth forbids sending
+    tokens unencrypted.
     """
     return tokens_needed(settings) and is_secure_transport(str(settings.base_url))
 
@@ -137,7 +142,7 @@ async def checked_connection(request: Request, access_token: str) -> Connection:
     if found is None:
         raise refused(request, "The access token isn't valid: it expired, or the assistant was disconnected.")
     try:
-        await asyncio.to_thread(store.used, found, now)
+        await asyncio.to_thread(store.used, found, access_token, now)
     except sqlite3.Error as error:
         logger.warning("Couldn't record the use of %s in %s: %s", found, store.path, error)
     return found
@@ -147,10 +152,15 @@ async def checked_connection(request: Request, access_token: str) -> Connection:
 
 
 class _Payload(OAuth2Payload):
-    """The parameters of a request."""
+    """The parameters of a request, without `scope`: every connection gets the one there is (`SCOPE`), whatever's asked.
+
+    Given it, Authlib would refuse to refresh the tokens of an assistant that names another, such as `offline_access`.
+    """
 
     def __init__(self, parameters: ImmutableMultiDict[str, Any]) -> None:
-        self._parameters = {name: [str(each) for each in parameters.getlist(name)] for name in parameters}
+        self._parameters = {
+            name: [str(each) for each in parameters.getlist(name)] for name in parameters if name != "scope"
+        }
 
     @property
     def data(self) -> dict[str, str]:
@@ -250,10 +260,13 @@ class _InvalidTargetError(OAuth2Error):
 
 
 class _Resource:
-    """Accepts only requests for a token for the MCP endpoint, or that don't say what it's for."""
+    """Accepts only requests for a token for the MCP endpoint, or that don't say what it's for.
+
+    URLs are compared as parsed, as MCP has a server accept an uppercase scheme or host.
+    """
 
     def __init__(self, url: str) -> None:
-        self._url = parse_url(url)
+        self._url = HttpUrl(url)
 
     def __call__(self, grant: Any) -> None:
         if isinstance(grant, AuthorizationCodeGrant):
@@ -262,8 +275,14 @@ class _Resource:
 
     def check(self, grant: Any, *_: object) -> None:
         for asked in grant.request.payload.datalist.get("resource", []):
-            if asked != str(self._url):
+            if not self._is_endpoint(asked):
                 raise _InvalidTargetError("The token would be for another server, not this one.")
+
+    def _is_endpoint(self, asked: str) -> bool:
+        try:
+            return HttpUrl(asked) == self._url
+        except ValidationError:
+            return False
 
 
 class _Pkce(CodeChallenge):
@@ -363,17 +382,8 @@ class _Server(AuthorizationServer[_Client, str, Response]):
         return _Client(client_id, self._document)
 
     @staticmethod
-    def _new_tokens(
-        grant_type: str,
-        client: _Client,
-        user: str | None = None,
-        scope: str | None = None,
-        expires_in: int | None = None,
-        include_refresh_token: bool = True,
-        request: OAuth2Request[_Client, str] | None = None,
-    ) -> dict[str, Any]:
+    def _new_tokens(*, grant_type: str, request: OAuth2Request[_Client, str], **_: object) -> dict[str, Any]:
         """Return the token route's answer, with new tokens (Authlib's token generator)."""
-        assert request is not None
         refreshing = grant_type == _RefreshGrant.GRANT_TYPE
         tokens = Tokens.new(replacing=request.form["refresh_token"] if refreshing else None)
         return {
@@ -428,6 +438,22 @@ def issuer(app: FastAPI) -> str:
     return absolute_url(app, "")
 
 
+class _MetadataRoute(Route):
+    """Serves a metadata document at one path, percent-decoded, as requests' paths are.
+
+    The path holds `BASE_URL`'s, which may have braces. Starlette would take those for a parameter, and has no way to
+    escape them, so the path isn't given to it.
+    """
+
+    def __init__(self, path: str, document: dict[str, Any]) -> None:
+        async def serve(request: Request) -> JSONResponse:
+            return JSONResponse(document, headers=METADATA_HEADERS)
+
+        super().__init__("/", serve, include_in_schema=False)
+        self.path = self.path_format = path
+        self.path_regex = re.compile(rf"{re.escape(path)}\Z")
+
+
 router = APIRouter(prefix=f"/{OAUTH_PATH}", include_in_schema=False, **FORM_LIMITS)
 """The approval page and the token route, under `/{RESERVED_PREFIX}`."""
 
@@ -435,9 +461,9 @@ router = APIRouter(prefix=f"/{OAUTH_PATH}", include_in_schema=False, **FORM_LIMI
 def add_routes(app: FastAPI) -> list[str]:
     """Add the routes to an app that has the MCP endpoint, if it offers sign-in, and return the metadata's paths.
 
-    Those are outside the reserved prefix, as OAuth fixes them: `/.well-known/`, then the document's name, then the path
-    of what it describes, if any. The endpoint's document is also at the address without that path, where some
-    assistants look.
+    Those, percent-decoded, are outside the reserved prefix, as OAuth fixes them: `/.well-known/`, then the document's
+    name, then the path of what it describes, if any. The endpoint's document is also at the address without that path,
+    where some assistants look.
     """
     settings: Settings = app.state.settings
     if not offers_sign_in(settings):
@@ -466,18 +492,16 @@ def add_routes(app: FastAPI) -> list[str]:
         "authorization_response_iss_parameter_supported": True,
         "service_documentation": docs,
     }
-    documents: dict[str, dict[str, Any]] = {
-        resource_metadata_url(endpoint): resource_metadata,
-        resource_metadata_url(""): resource_metadata,
-        server_metadata_url(site): server_metadata,
-    }
-    for path, document in documents.items():
-        app.add_api_route(path, _serve(document), include_in_schema=False)
-    return list(documents)
-
-
-def _serve(document: dict[str, Any]) -> Callable[[], JSONResponse]:
-    return lambda: JSONResponse(document, headers=METADATA_HEADERS)
+    routes = [
+        _MetadataRoute(unquote(path), document)
+        for path, document in (
+            (resource_metadata_url(endpoint), resource_metadata),
+            (resource_metadata_url(""), resource_metadata),
+            (server_metadata_url(site), server_metadata),
+        )
+    ]
+    app.router.routes.extend(routes)
+    return [route.path for route in routes]
 
 
 def _refusal(
@@ -514,31 +538,38 @@ def _no_access(request: Request) -> HTMLResponse:
     return _refusal(request, message, status.HTTP_403_FORBIDDEN)
 
 
-@router.api_route("/authorize", methods=["GET"], name="authorize", response_class=HTMLResponse)
-@router.post("/authorize", name="decide", dependencies=[Depends(same_origin)])
-async def authorize(
-    request: Request,
-    decision: Annotated[Literal["approve", "cancel"] | None, Form()] = None,
-    account: Annotated[str | None, Form()] = None,
-) -> Response:
-    """Ask the user whether to connect an assistant; once they decided, send the browser back to it.
+@dataclass(frozen=True)
+class _Asked:
+    """An assistant's valid request to connect, from a user with a role.
 
-    The page's form posts to the page's own URL, so both read the assistant's request from the query string, and check
-    it in full. Only someone with a role gets as far as having browl fetch the assistant's document.
+    Attributes:
+        user: The user.
+        document: The assistant's document.
+        server: The server that answers it.
+        request: The request, for the server.
+        grant: The grant that the server found for it.
+    """
 
-    Args:
-        request: The request.
-        decision: What the user decided, from the form.
-        account: The account that the page named, from the form. If another is signed in by now, the page asks again.
+    user: str
+    document: ClientDocument
+    server: _Server
+    request: _Request
+    grant: Any
+
+
+async def _asked(request: Request) -> _Asked | Response:
+    """Return an assistant's request to connect, from the query string, or the page that refuses it.
+
+    Only someone with a role gets as far as having browl fetch the assistant's document.
 
     Raises:
-        SignInRequiredError: No one is signed in, so browl has them sign in, then return here.
+        SignInRequiredError: No one is signed in, so browl has them sign in, then return to the approval page.
     """
     if len(request.url.query) > MAX_REQUEST_CHARS:
         return _refusal(request, "The assistant's request is too long.")
     user: str | None = request.state.user
     if user is None:
-        raise SignInRequiredError
+        raise SignInRequiredError(reopen=True)
     if request.state.role is None:
         return _no_access(request)
     clients: Clients = request.app.state.oauth_clients
@@ -552,32 +583,74 @@ async def authorize(
     except OAuth2Error as error:
         back = server.handle_error_response(asked, error).headers["Location"] if error.redirect_uri else None
         return _refusal(request, f"The assistant's request isn't valid. {error.description}", back=back)
-    if decision is None or account != user:
-        host = host_of(asked.payload.data["redirect_uri"])
-        return templates.TemplateResponse(
-            request,
-            "oauth_approve.html",
-            {
-                "client_host": host_of(document.client_id),
-                "client_id": document.client_id,
-                "return_host": host,
-                "on_this_computer": host in LOOPBACK_HOSTS,
-                "account": user,
-                "switch": sign_in_again_href(request, requested_path(request)),
-            },
-            # A browser applies `form-action` to where a form's answer redirects too, here to the assistant.
-            headers={"Cache-Control": "no-store", "Content-Security-Policy": PAGE_POLICY},
-        )
+    return _Asked(user, document, server, asked, grant)
+
+
+def _approval_page(request: Request, asked: _Asked) -> HTMLResponse:
+    """Return the page that asks the user whether to connect an assistant."""
+    host = host_of(asked.request.payload.data["redirect_uri"])
+    return templates.TemplateResponse(
+        request,
+        "oauth_approve.html",
+        {
+            "client_host": host_of(asked.document.client_id),
+            "client_id": asked.document.client_id,
+            "return_host": host,
+            "on_this_computer": host in LOOPBACK_HOSTS,
+            "account": asked.user,
+            "switch": sign_in_again_href(request, requested_path(request)),
+        },
+        headers={"Cache-Control": "no-store", "Content-Security-Policy": POLICY_WITHOUT_FORM_ACTION},
+    )
+
+
+@router.get("/authorize", name="authorize", response_class=HTMLResponse)
+async def authorize(request: Request) -> Response:
+    """Ask the user whether to connect an assistant. This grants nothing, whatever the request holds."""
+    asked = await _asked(request)
+    return asked if isinstance(asked, Response) else _approval_page(request, asked)
+
+
+@router.post("/authorize", name="decide", dependencies=[Depends(same_origin)])
+async def decide(
+    request: Request,
+    decision: Annotated[Literal["approve", "cancel"] | None, Form()] = None,
+    account: Annotated[str | None, Form()] = None,
+) -> Response:
+    """Send the browser back to the assistant with what the user decided: a code, if they approved.
+
+    The approval page's form posts to the page's own URL, so the assistant's request is in the query string here too,
+    and is checked again in full.
+
+    Args:
+        request: The request.
+        decision: What the user decided.
+        account: The account that the page named. If another is signed in by now, the page asks again.
+    """
+    asked = await _asked(request)
+    if isinstance(asked, Response):
+        return asked
+    if decision is None or account != asked.user:
+        return _approval_page(request, asked)
+    user = asked.user if decision == "approve" else None
     try:
-        return await asyncio.to_thread(
-            server.create_authorization_response, asked, user if decision == "approve" else None, grant
-        )
+        return await asyncio.to_thread(asked.server.create_authorization_response, asked.request, user, asked.grant)
     except NotAllowedError:  # removed since the request arrived
         return _no_access(request)
+    except sqlite3.Error:
+        logger.exception("Couldn't store an AI assistant's code in %s", asked.server.store.path)
+        message = "The database couldn't be written. Try again later."
+        return _refusal(request, message, status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @router.post("/token", name="token")
 async def token(request: Request) -> Response:
     """Give an assistant tokens, for an authorization code or a refresh token (RFC 6749 §3.2)."""
     form = await request.form(**FORM_LIMITS["form_limits"])
-    return await asyncio.to_thread(_Server(request.app).create_token_response, _Request(request, form))
+    server = _Server(request.app)
+    try:
+        return await asyncio.to_thread(server.create_token_response, _Request(request, form))
+    except sqlite3.Error:
+        logger.exception("Couldn't give an AI assistant tokens from %s", server.store.path)
+        error = {"error": "server_error", "error_description": "The database couldn't be read or written."}
+        return server.handle_response(status.HTTP_500_INTERNAL_SERVER_ERROR, error, [])

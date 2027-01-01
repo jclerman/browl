@@ -4008,11 +4008,13 @@ apart from signing in to browl with Google: the assistant learns nothing of it.
   or a refresh token are separate; browl does both in one transaction, in the first.
 - **The approval page** always asks. It names the assistant by the host of its `client_id`, not by the name it gives
   itself, and shows where it returns to, the account, and that access is read-only. Its form is protected as the admin
-  pages' are, and names the account, so switching accounts in another tab has it ask again. It's the one page without
-  `form-action` in its policy, which browsers would apply to the redirect to the assistant, and to any after it.
+  pages' are, and names the account, so switching accounts in another tab has it ask again. Only a `POST` from that form
+  decides; a `GET` only asks. It's the one page without `form-action` in its policy, which browsers would apply to the
+  redirect to the assistant, and to any after it.
   - Cancel returns `access_denied`. An invalid request gets a page with a link back to the assistant, not a redirect, as
     anyone can publish a document and so make browl redirect to their site.
   - An account with no role is told how to get access, before anything is fetched.
+  - If the session ended before the user decided, browl has them sign in, then asks again.
 - **Who an assistant is:** only [Client ID Metadata
   Documents](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/); no registration. The
   `client_id` is the URL of a document that lists where the browser may return to: an `https` address, matched exactly,
@@ -4043,9 +4045,15 @@ apart from signing in to browl with Google: the assistant learns nothing of it.
   lost one. So there's never more than one working pair, and if a thief and the assistant both use theirs, the
   connection ends. No time limit is needed. All of a connection's refresh tokens share a random part, by which an old
   one is recognized without keeping them all.
-- **What a token gives:** reading through the MCP endpoint at the URL it was given for (RFC 8707), whatever the account's
-  role. The JSON API and the admin pages refuse it. The role is read on each request, and losing it deletes the
-  account's connections in the same transaction as its API tokens.
+  - If browl can't record the use of an access token, e.g. as the database is locked, the request goes on. The refresh
+    token before it then works until a later request's use is recorded.
+  - If an assistant refreshes twice at once with one refresh token, the second answer's pair replaces the first's. If
+    the assistant kept the first, its next refresh counts as reuse, so the connection ends, and the user signs in again.
+    That's the price of never having two working pairs.
+- **What a token gives:** reading through the MCP endpoint at the URL it was given for (RFC 8707), whatever the
+  account's role. The JSON API and the admin pages refuse it. The role is read on each request, and losing it deletes
+  the account's connections in the same transaction as its API tokens. There's one scope, `ontology:read`, which a
+  connection gets whatever scopes the assistant names.
 - **Disconnecting.** The API tokens page lists connected assistants. `browl.owned_access.controls` decides who may
   disconnect one, as for tokens.
 - **Where it's offered** (`browl.oauth.offers_sign_in`): not where no token is needed, nor on a site without `https`,
@@ -4567,7 +4575,7 @@ the older ones that open with a handshake.
   as MCP requires, and there are no CORS headers, unlike the API's. Assistants outside a browser send no `Origin`.
 - **The tools' page** is made from the server's own `tools/list`, so the two can't disagree. The examples are kept with
   the tools (`TOOLS`), and a test checks them against the schemas.
-- **Not done.** Signing in from an assistant (OAuth), which ChatGPT needs (#416), and making tokens optional (#360).
+- **Not done.** Making tokens optional (#360).
 
 ## 3. Implementation Plan
 
