@@ -35,7 +35,16 @@ from browl.emails import parse_email
 from browl.enums import Role, TokenType
 from browl.oauth_clients import host_of
 from browl.owned_access import LAST_USED_STEP, TOKEN_PREFIX, OwnedStore, controls, digest
-from browl.pages import API_SECTION, FORM_LIMITS, Section, api_access_url, route_href, same_origin, templates
+from browl.pages import (
+    API_SECTION,
+    FORM_LIMITS,
+    TOKENS_LABEL,
+    Section,
+    api_access_url,
+    route_href,
+    same_origin,
+    templates,
+)
 from browl.settings import Settings
 from browl.token_labels import MAX_LABEL_CHARS, parse_label
 
@@ -49,7 +58,8 @@ MAX_TOKEN_ID = 2**63 - 1
 
 bearer = HTTPBearer(
     auto_error=False,
-    description="An API token, which its owner, or an admin for a user or a service, creates on the API tokens page.",
+    description="An API token, which its owner, or an admin for a user or a service, creates on the "
+    f"{TOKENS_LABEL} page.",
 )
 """The API's `Authorization: Bearer …` header; absent or of another scheme, it's None, and a session may be used."""
 
@@ -123,7 +133,7 @@ class ApiToken:
 
 @dataclass(frozen=True)
 class ListedToken:
-    """A token as the API tokens page lists it for a viewer.
+    """A token as the tokens page lists it for a viewer.
 
     Attributes:
         token: Its row.
@@ -585,7 +595,7 @@ async def _tokens_page(
     entered: _Form = _Form(),
     status_code: int = status.HTTP_200_OK,
 ) -> HTMLResponse:
-    """Return the API tokens page: the user's own tokens and assistants, or for an admin, everyone's, newest first.
+    """Return the tokens page: the user's own tokens and assistants, or for an admin, everyone's, newest first.
 
     The page is for the role the user has as the tokens are read, which may have changed since the request arrived.
     With `AUTH_DISABLED`, it says that the API needs no token, and lists none.
