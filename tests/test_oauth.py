@@ -250,6 +250,17 @@ def test_metadata_under_path(data_dir: Path) -> None:
         assert server["authorization_endpoint"] == f"{SITE}/onto{AUTHORIZE}"
 
 
+@pytest.mark.parametrize("depth", [300, 100_000])
+def test_deep_nesting(site: Site, depth: int) -> None:
+    """Check that a request nested too deeply to parse, which anyone can send, is refused, and calls no tool."""
+    nested = "[" * depth + "]" * depth
+    call = f'{{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {{"name": "search", "x": {nested}}}}}'
+    for body in (nested, call):
+        headers = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+        response = site.client.post(MCP, content=body, headers=headers)
+        assert response.status_code == 400 and "result" not in response.json()
+
+
 def test_challenge(site: Site) -> None:
     """Check the 401 that starts sign-in: the header for Claude, and the same in a tool's error for ChatGPT."""
     response = site.call()

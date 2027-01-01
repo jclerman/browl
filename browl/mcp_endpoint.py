@@ -19,7 +19,6 @@ reads and the links depend.
 """
 
 import inspect
-import json
 import sqlite3
 from collections.abc import Mapping
 from typing import Any
@@ -30,6 +29,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, InputRequiredResult, TextContent, ToolAnnotations
+from pydantic_core import from_json
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import Message, Receive, Scope, Send
@@ -250,8 +250,8 @@ def _gated_call(body: bytes) -> dict[str, Any] | None:
     A body that isn't valid is left to the SDK, which says what's wrong with it.
     """
     try:
-        content = json.loads(body)
-    except (ValueError, RecursionError):
+        content = from_json(body)  # which limits nesting itself, where `json` relies on the stack
+    except ValueError:
         return None
     for message in content if isinstance(content, list) else [content]:  # older clients may send several at once
         match message:

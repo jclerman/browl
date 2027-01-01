@@ -11,7 +11,6 @@ and limits the time and the size; `Clients` limits the rate, and keeps each docu
 
 import asyncio
 import ipaddress
-import json
 import logging
 import socket
 import ssl
@@ -24,6 +23,7 @@ import anyio
 import httpcore2
 from httpcore2 import SOCKET_OPTION, AsyncNetworkBackend, AsyncNetworkStream
 from pydantic import HttpUrl, ValidationError
+from pydantic_core import from_json
 
 from browl.rate_limit import RateLimit
 
@@ -143,10 +143,8 @@ def parse_document(client_id: str, body: bytes) -> ClientDocument:
         ClientError: It isn't a document for that `client_id`, or only for clients that have a secret.
     """
     try:
-        document: Any = json.loads(body)
-    except ValueError:  # UnicodeDecodeError included
-        document = None
-    except RecursionError:
+        document: Any = from_json(body)  # which limits nesting itself, where `json` relies on the stack
+    except ValueError:
         document = None
     if not isinstance(document, dict) or document.get("client_id") != client_id:
         raise ClientError(f"What {host_of(client_id)} says about the assistant isn't valid.")
