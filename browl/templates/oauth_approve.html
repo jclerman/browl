@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{# Asks the signed-in user whether to connect an AI assistant (`browl.oauth.authorize`). #}
+{% block head %}<meta name="robots" content="noindex">{% endblock %}
+{% block title %}Connect an AI assistant{% endblock %}
+{% block content %}
+<div class="api-access">
+<h1>Connect an AI assistant?</h1>
+<p>An AI assistant from <strong dir="ltr">{{ client_host }}</strong> asks to read this site's ontology as you.</p>
+<ul>
+  <li><b>Assistant:</b> <code dir="ltr">{{ client_id }}</code></li>
+  <li><b>Returns to:</b> <strong dir="ltr">{{ return_host }}</strong>
+    {%- if on_this_computer %}, a program on this computer{% endif %}</li>
+  <li><b>Your account:</b> {{ account }} (<a href="{{ switch }}">use another account</a>)</li>
+  <li><b>Access:</b> read-only. It can search and read the ontology, and can't change anything.</li>
+</ul>
+<p>Approve only if you just asked an assistant to connect to this site
+  {%- if on_this_computer %}, on this computer{% endif %}, and you recognize <span dir="ltr">{{ client_host }}</span>. You
+  can disconnect it at any time, on the <a href="{{ url_for('tokens_page').path }}">API tokens</a> page.</p>
+<form class="decision" method="post">
+  <input type="hidden" name="account" value="{{ account }}">
+  <button type="submit" class="button primary" name="decision" value="approve">Approve</button>
+  <button type="submit" class="button" name="decision" value="cancel">Cancel</button>
+</form>
+</div>
+{% endblock %}

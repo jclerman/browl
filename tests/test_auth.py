@@ -20,6 +20,7 @@ from joserfc.jwk import RSAKey
 from starlette.routing import Mount
 
 import browl.auth
+import browl.rate_limit
 from browl.accounts import AccountStore
 from browl.api_tokens import TokenStore, new_token
 from browl.auth import (
@@ -27,13 +28,13 @@ from browl.auth import (
     SESSION_COOKIE,
     SESSION_KEY_CHARS,
     SESSION_KEY_FILE,
-    ExchangeLimit,
     callback_url,
     safe_next,
     session_key,
 )
 from browl.enums import Role, TokenType
 from browl.jobs import STATE_DB
+from browl.rate_limit import RateLimit
 from tests.helpers import AUTH_ON, TestClient, load_onto, make_app, session_cookie
 
 ISSUER = "https://accounts.google.com"
@@ -317,7 +318,7 @@ def test_callback_when_signed_in(client: TestClient, google: FakeGoogle) -> None
 
 def test_token_exchanges_limited(client: TestClient, google: FakeGoogle) -> None:
     """Check that past the app-wide limit, the callback answers 429 without calling Google (review C11)."""
-    client.app.state.exchange_limit = ExchangeLimit(per_minute=1)
+    client.app.state.exchange_limit = RateLimit(per_minute=1)
     assert sign_in(client, google, VISITOR).status_code == 303
     response = sign_in(client, google, VISITOR)
     assert response.status_code == 429
@@ -330,8 +331,8 @@ def test_token_exchanges_limited(client: TestClient, google: FakeGoogle) -> None
 def test_exchange_limit_window(monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that the limit counts exchanges in the last 60 seconds only."""
     now = [1000.0]
-    monkeypatch.setattr(browl.auth.time, "monotonic", lambda: now[0])
-    limit = ExchangeLimit(per_minute=2)
+    monkeypatch.setattr(browl.rate_limit.time, "monotonic", lambda: now[0])
+    limit = RateLimit(per_minute=2)
     assert [limit.allow(), limit.allow(), limit.allow()] == [True, True, False]
     now[0] += 59.9
     assert not limit.allow()
@@ -564,7 +565,7 @@ API_ROUTES = {
 }
 """The API's routes marked API in DESIGN.md §2.13, for users who aren't admins too, by session or token."""
 
-USER_PAGES = {("GET", TOKENS), ("POST", TOKENS), ("POST", f"{TOKENS}/revoke")}
+USER_PAGES = {("GET", TOKENS), ("POST", TOKENS), ("POST", f"{TOKENS}/revoke"), ("POST", f"{TOKENS}/disconnect")}
 """The pages users who aren't admins may use too, signed in; `test_api_users.py` checks what they're refused there."""
 
 

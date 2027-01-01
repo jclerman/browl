@@ -58,6 +58,7 @@ from browl.job_view import STAGE_LABELS, CancelOffer
 from browl.jobs import AN_ADMIN, JobCancelledError, JobContext, JobState, StageFunction
 from browl.jobtypes import ImportResult, StageError, UnregisteredTags
 from browl.links import EntityLink
+from browl.oauth_clients import Clients
 from browl.overview import ReadAxioms
 from browl.pager import PageNotFoundError
 from browl.precache.usage_table import Progress
@@ -75,6 +76,7 @@ from tests.helpers import (
     WAIT_S,
     LiveServer,
     OwnServer,
+    StaticServer,
     derived_stage,
     endless,
     iso,
@@ -14333,3 +14335,42 @@ def test_axe_finds_violation(page: Page, server: LiveServer) -> None:
     assert "\nIn the dark theme:\n" in message
     assert message.count("aria-required-attr (critical)") == 2
     assert message.count("  #no-value\n") == 2
+
+
+def test_connect_assistant(live_server: Callable[[FastAPI], OwnServer], page: Page, site: StaticServer) -> None:
+    """Check that approving an AI assistant, or cancelling, takes the browser to the assistant, wherever it goes next.
+
+    A browser applies a page's `form-action` policy to every redirect that follows its form, here to other sites.
+    """
+    client_id, origin = "https://assistant.example/client.json", site.url.rstrip("/")
+    redirect, ready = f"{origin}/back", f"{origin.replace('127.0.0.1', 'localhost')}/ready"
+    site.page("/ready", "<h1>Ready</h1>", "text/html")
+
+    class Answers(dict[str, Any]):
+        """The server's pages, with `/back` redirecting whatever its query string."""
+
+        def get(self, path: str, default: Any = None) -> Any:
+            return (302, {"Location": ready}, b"") if path.startswith("/back?") else super().get(path, default)
+
+    site.pages = Answers(site.pages)
+
+    async def fetch(url: str) -> bytes:
+        return json.dumps({"client_id": url, "redirect_uris": [redirect]}).encode()
+
+    server = serve_routing(live_server)
+    server.app.state.oauth_clients = Clients(fetch)
+    sign_in(page, server)
+    query = {
+        "response_type": "code",
+        "client_id": client_id,
+        "redirect_uri": redirect,
+        "code_challenge": "c" * 43,
+        "code_challenge_method": "S256",
+    }
+    for button in ("Approve", "Cancel"):
+        page.goto(f"{server.url}/_browl/oauth/authorize?{urllib.parse.urlencode(query)}")
+        expect(page.get_by_role("main")).to_contain_text("assistant.example")
+        page.get_by_role("button", name=button).click()
+        expect(page.get_by_role("heading", name="Ready")).to_be_visible()
+    back = [path for path in site.requested if path.startswith("/back?")]
+    assert [("code=" in path, "error=access_denied" in path) for path in back] == [(True, False), (False, True)]

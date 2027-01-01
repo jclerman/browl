@@ -104,5 +104,38 @@
     <button type="submit" class="button primary">Create</button>
   </p>
 </form>
+<h2 id="assistants">Connected AI assistants</h2>
+<p>AI assistants, such as chat apps and coding agents, that were connected by signing in, rather than with a token. Each
+  can read the ontology, and nothing else, until it's disconnected, or goes unused for 30 days. The <a
+  href="{{ url_for('api_access_page').path }}#assistants">API access</a> page says how to connect one.</p>
+{% if connections %}
+<table class="listing">
+  <thead><tr><th scope="col" data-sort="text">Assistant</th>{% if is_admin %}<th scope="col" data-sort="text">Account</th>{% endif %}<th scope="col" data-sort="time" aria-sort="descending">Connected</th><th scope="col" data-sort="time">Last used</th><th scope="col"><span class="visually-hidden">Disconnect</span></th></tr></thead>
+  <tbody>
+    {% for listed in connections %}
+    {% set connection = listed.connection %}
+    {% set host = host_of(connection.client_id) %}
+    {% set mine = connection.owner == viewer %}
+    {% set whose = "your assistant" if mine else address(connection.owner) ~ "'s assistant" %}
+    <tr>
+      <td><span dir="ltr">{{ host }}</span> <span class="note" dir="ltr">{{ connection.client_id }}</span></td>
+      {% if is_admin %}<td>{{ "You" if mine else address(connection.owner) }}</td>{% endif %}
+      <td>{{ time_element(connection.created_at) }}</td>
+      <td>{{ time_element(connection.last_used_at) }}</td>
+      <td>
+        {%- if listed.removable %}
+        <form method="post" action="{{ url_for('disconnect').path }}" data-confirm="Disconnect {{ whose }} from {{ host }}? It loses access at once.">
+          <input type="hidden" name="id" value="{{ connection.id }}">
+          <button type="submit" class="button danger" aria-label="Disconnect {{ whose }} from {{ host }}">Disconnect</button>
+        </form>
+        {% endif -%}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% elif not error %}
+<p class="note">{{ "There are none." if is_admin else "You have none." }}</p>
+{% endif %}
 {% endif %}
 {% endblock %}

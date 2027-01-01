@@ -2,7 +2,8 @@
 
 The seed admins come from the settings; the others are in the persistent database's `account` table, each with one role
 (`browl.enums.Role`). `browl.jobs.JobStore` creates and migrates the database at startup; this reads and writes its
-`account` and `sign_out` tables.
+`account` and `sign_out` tables. What an account owns, its API tokens (`browl.api_tokens`) and its connected AI
+assistants (`browl.connections`), goes with its role (`AccountStore._settle`).
 
 Email addresses are shown as given, lowercased, but compared in their canonical form
 (`browl.emails.canonical_email`), so an address typed in any case, or a Gmail address with or without dots, matches the
@@ -20,6 +21,9 @@ from pydantic.dataclasses import dataclass as pydantic_dataclass
 
 from browl.emails import canonical_email
 from browl.enums import Role, TokenType
+
+_OWNED_TABLES = ("api_token", "oauth_code", "oauth_connection")
+"""The tables of what gives access as an account, each row with its `owner`'s key (`AccountStore.key`)."""
 
 
 class _AddressError(Exception):
@@ -141,6 +145,11 @@ class AccountStore(StateStore):
         self._auth_disabled = auth_disabled
         self._seeds = {canonical_email(email): email for email in seed_admins}
 
+    @staticmethod
+    def key(account: str) -> str:
+        """Return the key that the tables know an account by, given its identity, as it signed in, in any form."""
+        return canonical_email(account)
+
     def role_in(self, connection: sqlite3.Connection, email: str) -> Role | None:
         """Return an account's role, None if it has none, as a connection's transaction sees it.
 
@@ -236,8 +245,8 @@ class AccountStore(StateStore):
     def add(self, email: str, role: Role, by: str | None, at: datetime) -> None:
         """Add an email address to the `account` table.
 
-        Any API tokens left from when it had a role, e.g. a dropped seed admin's that startup couldn't delete, are
-        deleted, so adding it back revives none.
+        Any API tokens or connected AI assistants left from when it had a role, e.g. a dropped seed admin's that startup
+        couldn't delete, are deleted, so adding it back revives none.
 
         Args:
             email: The address, lowercased; it's shown as given.
@@ -255,7 +264,7 @@ class AccountStore(StateStore):
             row = connection.execute("SELECT display_email FROM account WHERE email = ?", (key,)).fetchone()
             if row is not None:
                 raise AlreadyListedError(row[0])
-            self._settle_tokens(connection, key)
+            self._settle(connection, key)
             connection.execute(
                 "INSERT INTO account (email, display_email, role, added_at, added_by) VALUES (?, ?, ?, ?, ?)",
                 (key, email, role, at.isoformat(), by),
@@ -268,7 +277,7 @@ class AccountStore(StateStore):
     def set_role(self, email: str, role: Role, by: str | None) -> bool:
         """Change the role of an address in the `account` table, returning whether it was there.
 
-        Its tokens are brought in line with the role in the same transaction (`_settle_tokens`). `by` is as for `add`,
+        Its tokens are brought in line with the role in the same transaction (`_settle`). `by` is as for `add`,
         and may be the address itself.
 
         Raises:
@@ -278,14 +287,14 @@ class AccountStore(StateStore):
         """
         with self._change(email, by) as (connection, key):
             cursor = connection.execute("UPDATE account SET role = ? WHERE email = ?", (role, key))
-            self._settle_tokens(connection, key)
+            self._settle(connection, key)
         return cursor.rowcount == 1
 
     def remove(self, email: str, by: str | None) -> bool:
-        """Remove an address from the `account` table, and delete its own API tokens, returning whether it was there.
+        """Remove an address from the `account` table, returning whether it was there.
 
-        Both in one transaction (`_settle_tokens`). The tokens an admin issued to others stay, as they aren't the
-        admin's. `by` is as for `add`, and may be the address itself.
+        Its own API tokens, and its connected AI assistants, are deleted in the same transaction (`_settle`). The tokens
+        an admin issued to others stay, as they aren't the admin's. `by` is as for `add`, and may be the address itself.
 
         Raises:
             NotAllowedError: `by` isn't an admin.
@@ -314,39 +323,46 @@ class AccountStore(StateStore):
             raise OwnerIsAdminError(email) from error
 
     def _delete(self, connection: sqlite3.Connection, key: str) -> bool:
-        """Delete an address's row, and with it its own tokens, returning whether it was there."""
+        """Delete an address's row, and with it what it owns (`_settle`), returning whether it was there."""
         cursor = connection.execute("DELETE FROM account WHERE email = ?", (key,))
-        self._settle_tokens(connection, key)
+        self._settle(connection, key)
         return cursor.rowcount == 1
 
-    def settle_tokens(self) -> int:
-        """Bring every account's own API tokens in line with its role, returning how many were deleted or changed.
+    def settle(self) -> int:
+        """Bring what every account owns in line with its role, returning how many rows were deleted or changed.
 
-        Every change to an account does it for that account's; this is for startup, for seed admins dropped from
-        `SEED_ADMINS`.
+        Every change to an account does it for that account (`_settle`); this is for startup, for seed admins dropped
+        from `SEED_ADMINS`.
 
         Raises:
             sqlite3.Error: The database couldn't be written.
         """
         with self._transaction() as connection:
-            owners = connection.execute("SELECT DISTINCT owner FROM api_token WHERE owner IS NOT NULL").fetchall()
-            return sum(self._settle_tokens(connection, owner) for (owner,) in owners)
+            owners = {
+                owner
+                for table in _OWNED_TABLES
+                for (owner,) in connection.execute(f"SELECT owner FROM {table} WHERE owner IS NOT NULL")
+            }
+            return sum(self._settle(connection, owner) for owner in owners)
 
-    def _settle_tokens(self, connection: sqlite3.Connection, key: str) -> int:
-        """Bring an account's own tokens in line with its role, as the transaction sees it; return how many changed.
+    def _settle(self, connection: sqlite3.Connection, key: str) -> int:
+        """Bring what an account owns in line with its role, as the transaction sees it; return how many rows changed.
 
-        With no role, they're deleted; a user's become read-only; an admin's stay as they are. So only an admin ever has
-        a read/write token (DESIGN.md §2.11), and access that an account has lost doesn't come back if it's added, or
-        made an admin, again.
+        With no role, its API tokens and its connected AI assistants are deleted; a user's tokens become read-only; an
+        admin's stay as they are. So only an admin ever has a read/write token (DESIGN.md §2.11), and access that an
+        account has lost doesn't come back if it's added, or made an admin, again.
         """
         match self.role_in(connection, key):
             case None:
-                cursor = connection.execute("DELETE FROM api_token WHERE owner = ?", (key,))
+                return sum(
+                    connection.execute(f"DELETE FROM {table} WHERE owner = ?", (key,)).rowcount
+                    for table in _OWNED_TABLES
+                )
             case Role.USER:
                 cursor = connection.execute(
                     "UPDATE api_token SET type = ? WHERE owner = ? AND type != ?",
                     (TokenType.READ_ONLY, key, TokenType.READ_ONLY),
                 )
+                return cursor.rowcount
             case Role.ADMIN:
                 return 0
-        return cursor.rowcount

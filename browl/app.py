@@ -37,6 +37,7 @@ from browl import (
     lookup,
     mcp_endpoint,
     mcp_page,
+    oauth,
     pages,
     prose,
     robot,
@@ -46,12 +47,14 @@ from browl import (
     users_page,
 )
 from browl.accounts import AccountStore
+from browl.connections import ConnectionStore
 from browl.derived import DerivedReader, NotCurrentError
 from browl.enums import JobStage
 from browl.fuseki import FusekiClient, dataset_graphs, ping
 from browl.generations import Generations
 from browl.jobs import STATE_DB, JobContext, JobRunner, JobState, StageFunction
 from browl.mentions import MentionFinder
+from browl.oauth_clients import Clients
 from browl.page_cache import clear_page_cache, page_cache
 from browl.pages import (
     API_ACCESS_PATH,
@@ -68,6 +71,7 @@ from browl.prctl import forbid_inspection
 from browl.precache import keys as precache_keys
 from browl.precache import stage as precache_stage
 from browl.precache.core import has_loaded_imports
+from browl.rate_limit import RateLimit
 from browl.render import Renderer, RenderPool
 from browl.requests_in_progress import RequestsInProgress, TrackRequests
 from browl.settings import Settings, load_settings
@@ -142,14 +146,16 @@ async def _start_usage_table(tables: UsageTables, state: JobState, settings: Set
 
 
 async def _settle_tokens(accounts: AccountStore) -> None:
-    """Bring API tokens in line with their owners' roles (`AccountStore.settle_tokens`); a failure is only logged."""
+    """Bring API tokens and connected AI assistants in line with their owners' roles; a failure is only logged."""
     try:
-        changed = await asyncio.to_thread(accounts.settle_tokens)
+        changed = await asyncio.to_thread(accounts.settle)
     except sqlite3.Error:
-        logger.exception("Couldn't bring former admins' API tokens in %s in line with their roles", accounts.path)
+        logger.exception(
+            "Couldn't bring the tokens and connections in %s in line with their owners' roles", accounts.path
+        )
         return
     if changed:
-        logger.info("Deleted or made read-only %d API tokens, whose owners aren't admins", changed)
+        logger.info("Deleted or limited %d tokens and connections whose owners' roles ended or changed", changed)
 
 
 def allowed_hosts(settings: Settings) -> list[str]:
@@ -176,7 +182,7 @@ def create_app(
     workers (`app.state.renderer`, a `browl.render.RenderPool`; DESIGN.md §2.1), and waits until they're ready; it opens
     its Fuseki client, the load job runner (`app.state.jobs`) and the derived database's reader (`app.state.derived`,
     read through `browl.pages.read_derived`), and deletes or limits the API tokens of owners who have lost their role
-    (`browl.accounts.AccountStore.settle_tokens`), unless `AUTH_DISABLED`. If the ready generation's derived database
+    (`browl.accounts.AccountStore.settle`), unless `AUTH_DISABLED`. If the ready generation's derived database
     isn't current (`browl.precache.keys`), e.g. after an upgrade changed the code that builds it, it's rebuilt in the
     background (`JobRunner.rebuild`, §2.4). Its usage table (`app.state.usage_tables`) is built in the background once
     it's current, if it isn't already. What tree pages need of the whole hierarchies is worked out at startup, and at
@@ -307,7 +313,9 @@ def create_app(
     # The job runner creates and migrates its database.
     app.state.accounts = AccountStore(settings.data_dir / STATE_DB, settings.seed_admins, settings.auth_disabled)
     app.state.api_tokens = api_tokens.TokenStore(app.state.accounts)
-    app.state.exchange_limit = auth.ExchangeLimit()
+    app.state.connections = ConnectionStore(app.state.accounts)
+    app.state.oauth_clients = Clients()
+    app.state.exchange_limit = RateLimit(auth.TOKEN_EXCHANGES_PER_MINUTE)
     app.state.page_cache = page_cache(settings)
     app.include_router(router, prefix=reserved)
     app.include_router(auth.router, prefix=reserved)
@@ -317,6 +325,7 @@ def create_app(
     app.include_router(api_access.router, prefix=reserved)
     app.include_router(mcp_page.router, prefix=reserved)
     app.router.routes.append(Route(f"{reserved}/{MCP_PATH}", mcp_endpoint.Endpoint(), name="mcp_endpoint"))
+    metadata_paths = oauth.add_routes(app)
     app.include_router(api.public, prefix=reserved)
     app.include_router(api.router, prefix=reserved)
     app.include_router(api.mentions_router(settings.mentions_max_chars), prefix=reserved)
@@ -330,12 +339,13 @@ def create_app(
     app.include_router(entity_rdf.router, prefix=reserved)
     app.mount(f"{reserved}/static", VersionedStaticFiles(), name="static")
     app.include_router(lookup.catch_all_router)  # last, so every other route comes first (§2.3, Lookup)
-    no_pages = [f"{reserved}/health", f"{reserved}/static"]
+    no_pages = [f"{reserved}/health", f"{reserved}/static", f"{reserved}/{oauth.TOKEN_PATH}", *metadata_paths]
     ungated = [
         f"{reserved}/admin",
         f"{reserved}/{API_ACCESS_PATH}",
         f"{reserved}/{MCP_PATH}",
         f"{reserved}/{MCP_TOOLS_PATH}",
+        f"{reserved}/{oauth.OAUTH_PATH}",
         f"{reserved}/{LOAD_PROGRESS_PATH}",
         *api.ungated_paths(reserved),
     ]
@@ -352,7 +362,7 @@ def create_app(
         ],
         csp_exempt=[f"{reserved}/admin/docs", f"{reserved}/{api.VERSION_PATH}/docs"],
     )
-    # The MCP endpoint takes only API tokens, so who's signed in isn't looked up for it.
+    # The MCP endpoint takes only tokens, so who's signed in isn't looked up for it.
     app.add_middleware(auth.RoleMark, passthrough=[*no_pages, f"{reserved}/{MCP_PATH}"])
     # Outside the gate and the admin check, so their refusals, and preflights, get the API's CORS headers.
     app.add_middleware(api.ApiCors, auth_disabled=settings.auth_disabled)

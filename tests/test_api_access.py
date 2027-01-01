@@ -28,7 +28,7 @@ ADMIN = "other.admin@example.org"
 VISITOR = "visitor@example.org"
 """Someone with a Google account but no role."""
 ASK = "Ask the site's administrator"
-ALWAYS = {"The API's docs": DOCS, "Its tools": "/_browl/mcp-tools"}
+ALWAYS = {"The API's docs": DOCS, "The tools they use": "/_browl/mcp-tools"}
 """The page's links for every viewer, whatever else it links."""
 SAME_SITE = {"Sec-Fetch-Site": "same-origin"}
 ENTITY = f"{API}/entity?iri=http://example.org/onto"
@@ -137,6 +137,14 @@ def test_no_ontology_ready(client: TestClient, loading: bool) -> None:
     assert client.get(f"{API}/openapi.json").status_code == 200
 
 
+def test_connect_by_signing_in(data_dir: Path) -> None:
+    """Check that the page sets up an assistant in two steps, and gives both ways to do the second."""
+    with TestClient(make_app(settings=AUTH_ON | {"BASE_URL": "https://example.org/"})) as client:
+        page = client.get(PAGE).text
+    parts = ["1. Add this site to your assistant", "2. Give it access", "<b>Sign in:</b>", "<b>Use an API token:</b>"]
+    assert sorted(parts, key=page.index) == parts
+
+
 @pytest.mark.parametrize(
     ("contact", "text", "href"),
     [
@@ -228,7 +236,7 @@ def test_under_root_path(data_dir: Path) -> None:
         text, links = main(client, "/root/_site/api-access")
         assert links == {
             "The API's docs": "/root/_site/api/v1/docs",
-            "Its tools": "/root/_site/mcp-tools",
+            "The tools they use": "/root/_site/mcp-tools",
             "sign in": "/root/_site/admin/sign-in",
         }
         assert "at https://example.org/root/_site/api/v1." in text

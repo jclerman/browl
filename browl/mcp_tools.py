@@ -550,7 +550,7 @@ async def ontology_info(context: Context) -> OntologyResult:
     """Describe the ontology this site serves: its title, version, size, description, license and downloads.
 
     Call it first, to learn what the ontology covers and whether this connection may use the other tools. It needs no
-    API token; the others may. Next, call search to find an entity, or browse_hierarchy to explore from the roots.
+    sign-in; the others may. Next, call search to find an entity, or browse_hierarchy to explore from the roots.
     """
     request = _request(context)
     ontology = await read_ontology(request, await request.app.state.jobs.current())
@@ -1022,7 +1022,7 @@ class ToolDefinition:
         run: What it runs, whose name, docstring and parameters are the tool's.
         title: Its name for people.
         example: The arguments of an example call, which the page shows.
-        open: Whether anyone may call it, without an API token.
+        open: Whether anyone may call it, without signing in or a token.
     """
 
     run: Callable[..., Awaitable[Result]]

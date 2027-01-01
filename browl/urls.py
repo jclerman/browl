@@ -20,6 +20,10 @@ from browl.iris import IRI_PARTS
 FALLBACK_PATH = "iri"
 """The fallback route's path under the reserved prefix (DESIGN.md §2.13)."""
 
+WELL_KNOWN_PATH = ".well-known"
+"""The first path segment that the web reserves for a site's metadata (RFC 8615), such as browl's for AI assistants
+(`browl.oauth`), so no entity's page has it."""
+
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
 # The printable ASCII characters any browser escapes in a URL's path and in its fragment: the WHATWG URL standard's
@@ -82,7 +86,7 @@ class URLMapper:
            path or a proxied host such as `..`, which a browser would resolve away; whose native URL path would start
            with `//`, which a browser would read as another host; with a host that isn't valid; and whose native or
            proxied URL would be under the reserved prefix: its first path segment, percent-decoded as a router decodes
-           it, is `RESERVED_PREFIX`.
+           it, is `RESERVED_PREFIX`. Likewise if that segment is `WELL_KNOWN_PATH`.
 
         IRIs are compared with `BASE_URL` in URI form (RFC 3987 §3.1): the scheme and host case-insensitively, after the
         host is normalized, and the path exactly. `http` and `https` aren't told apart, so the two forms of an IRI share
@@ -116,8 +120,11 @@ class URLMapper:
             _DOT_SEGMENT.fullmatch(segment) for segment in url_path.split("/")
         ):
             return self._fallback(iri)
-        if urllib.parse.unquote(url_path).split("/", 2)[1] == self.reserved_prefix:
+        first_segment = urllib.parse.unquote(url_path).split("/", 2)[1]
+        if first_segment == self.reserved_prefix:
             return self._fallback(iri, reserved=True)
+        if first_segment == WELL_KNOWN_PATH:
+            return self._fallback(iri)
         return EntityURL(url_path, None if fragment is None else uri_fragment(fragment))
 
     def _fallback(self, iri: str, reserved: bool = False) -> EntityURL:

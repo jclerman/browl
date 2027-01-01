@@ -182,10 +182,13 @@ Filters saved in the browser replace them (`static/search.js`)."""
 LOAD_PROGRESS_PATH = "load-progress"
 """The path under the reserved prefix of the "loading" page's progress (`load_progress`), which the gate passes."""
 
-CONTENT_SECURITY_POLICY = (
+PAGE_POLICY = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none';"
-    " form-action 'self'; frame-ancestors 'none'"
+    " frame-ancestors 'none'"
 )
+"""The `Content-Security-Policy` of a page whose form leads to another site (`browl.oauth.authorize`)."""
+
+CONTENT_SECURITY_POLICY = f"{PAGE_POLICY}; form-action 'self'"
 """The `Content-Security-Policy` of browl's own pages (DESIGN.md §2.9)."""
 
 SECURITY_HEADERS = {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY"}

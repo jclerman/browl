@@ -255,6 +255,34 @@ MIGRATIONS: list[str] = [
     ALTER TABLE job ADD COLUMN unregistered_tags TEXT NOT NULL DEFAULT '[]';
     ALTER TABLE served ADD COLUMN unregistered_tags TEXT NOT NULL DEFAULT '[]';
     """,
+    # Version 16 (P-92): the AI assistants connected by signing in, and the authorization codes that they haven't
+    # exchanged for tokens yet (`browl.connections`). Codes and tokens are kept only as SHA-256 digests.
+    """
+    CREATE TABLE oauth_code (
+        digest TEXT PRIMARY KEY,
+        owner TEXT NOT NULL,
+        client_id TEXT NOT NULL,
+        redirect_uri TEXT NOT NULL,
+        code_challenge TEXT NOT NULL,
+        resource TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+    );
+    CREATE TABLE oauth_connection (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner TEXT NOT NULL,
+        client_id TEXT NOT NULL,
+        resource TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        last_used_at TEXT NOT NULL,
+        code_digest TEXT NOT NULL UNIQUE,
+        access_digest TEXT NOT NULL UNIQUE,
+        access_expires_at TEXT NOT NULL,
+        family_digest TEXT NOT NULL UNIQUE,
+        refresh_digest TEXT NOT NULL,
+        retry_digest TEXT
+    );
+    CREATE INDEX oauth_connection_owner ON oauth_connection (owner);
+    """,
 ]
 """The persistent database's schema migrations: entry n migrates from version n to n + 1."""
 

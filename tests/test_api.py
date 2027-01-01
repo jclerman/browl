@@ -782,7 +782,7 @@ def test_former_seed_admin_tokens(data_dir: Path, caplog: pytest.LogCaptureFixtu
         {TokenType.READ_ONLY},
     ]
     assert len(tokens_of(before, "user@example.org")) == 2
-    assert "Deleted or made read-only 3 API tokens" in caplog.text
+    assert "Deleted or limited 3 tokens and connections" in caplog.text
     found = token_store(data_dir).find(service)
     assert found is not None and found[1] is Role.USER
 
@@ -815,7 +815,7 @@ def test_former_admin_tokens_unreadable(data_dir: Path, monkeypatch: pytest.Monk
     def broken(*args: object) -> int:
         raise sqlite3.OperationalError("disk I/O error")
 
-    monkeypatch.setattr(AccountStore, "settle_tokens", broken)
+    monkeypatch.setattr(AccountStore, "settle", broken)
     with TestClient(make_app(settings=AUTH_ON)) as client:
         assert client.get(f"{API}/info").status_code == 200
         assert len(tokens_of(former, "former@example.org")) == 1

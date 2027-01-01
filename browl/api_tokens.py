@@ -19,7 +19,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response, Security, status
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -30,9 +30,13 @@ from browl.accounts import AccountStore, NotAllowedError, NotAUserError, OwnerIs
 from browl.auth import RoleNeededError, require_role, sign_in_required
 from browl.emails import canonical_email, parse_email
 from browl.enums import Role, TokenType
+from browl.oauth_clients import host_of
 from browl.pages import FORM_LIMITS, api_access_url, route_href, same_origin, templates
 from browl.settings import Settings
 from browl.token_labels import MAX_LABEL_CHARS, parse_label
+
+if TYPE_CHECKING:  # not imported: it imports this module
+    from browl.connections import Connection, ConnectionStore, ListedConnection
 
 logger = logging.getLogger(__name__)
 
@@ -222,8 +226,8 @@ class DuplicateLabelError(Exception):
     """The owner has a token with that label already, or for a service token, another service token has it."""
 
 
-class TokenStore(StateStore):
-    """The persistent database's `api_token` table.
+class OwnedStore(StateStore):
+    """A table of the persistent database whose rows give access as the account that owns them.
 
     Args:
         accounts: Who has which role, in the same database.
@@ -233,6 +237,32 @@ class TokenStore(StateStore):
         """Use the accounts' database; nothing is opened until a call."""
         super().__init__(accounts.path)
         self.accounts = accounts
+
+    def _check_control(self, connection: sqlite3.Connection, actor: str, owner: str | None) -> Role | None:
+        """Return an owner's role, once `controls` allows an account to manage their tokens.
+
+        Every write calls it in its own transaction, so the roles it goes by are still so when the write is done.
+
+        Args:
+            connection: The transaction's connection.
+            actor: The email address of the account asking, in any form.
+            owner: The owner's, likewise; None for service tokens.
+
+        Raises:
+            OwnerIsAdminError: The account is an admin's, but the owner is another admin.
+            NotAllowedError: The account isn't an admin's, and the owner is someone else, or it has no role.
+        """
+        actor_role = self.accounts.role_in(connection, actor)
+        owner_role = None if owner is None else self.accounts.role_in(connection, owner)
+        if controls(actor, actor_role, owner, owner_role):
+            return owner_role
+        if owner is not None and actor_role is Role.ADMIN:
+            raise OwnerIsAdminError(owner)
+        raise NotAllowedError(actor_role)
+
+
+class TokenStore(OwnedStore):
+    """The persistent database's `api_token` table."""
 
     def create(self, owner: str, label: str, token_type: TokenType, at: datetime) -> tuple[str, ApiToken]:
         """Create a token for the account asking for it, returning it, which isn't stored, and its row.
@@ -299,28 +329,6 @@ class TokenStore(StateStore):
         with self._transaction() as connection:
             self._check_control(connection, issuer, None)
             return self._insert(connection, None, issuer, TokenType.READ_ONLY, label, at)
-
-    def _check_control(self, connection: sqlite3.Connection, actor: str, owner: str | None) -> Role | None:
-        """Return an owner's role, once `controls` allows an account to create or revoke their tokens.
-
-        Every write calls it in its own transaction, so the roles it goes by are still so when the write is done.
-
-        Args:
-            connection: The transaction's connection.
-            actor: The email address of the account asking, in any form.
-            owner: The owner's, likewise; None for service tokens.
-
-        Raises:
-            OwnerIsAdminError: The account is an admin's, but the owner is another admin.
-            NotAllowedError: The account isn't an admin's, and the owner is someone else, or it has no role.
-        """
-        actor_role = self.accounts.role_in(connection, actor)
-        owner_role = None if owner is None else self.accounts.role_in(connection, owner)
-        if controls(actor, actor_role, owner, owner_role):
-            return owner_role
-        if owner is not None and actor_role is Role.ADMIN:
-            raise OwnerIsAdminError(owner)
-        raise NotAllowedError(actor_role)
 
     @staticmethod
     def _insert(
@@ -463,6 +471,14 @@ class TokenStore(StateStore):
             return
         with self._connect("rw") as connection:
             connection.execute("UPDATE api_token SET last_used_at = ? WHERE id = ?", (at.isoformat(), token.id))
+
+
+def tokens_needed(settings: Settings) -> bool:
+    """Return whether the MCP endpoint's tools need a token, other than those open to all.
+
+    The one place that decides it, for the endpoint, its sign-in (`browl.oauth.offers_sign_in`) and what the pages say.
+    """
+    return not settings.auth_disabled
 
 
 def refused(request: Request, detail: str) -> HTTPException:
@@ -646,7 +662,7 @@ async def _tokens_page(
     entered: _Form = _Form(),
     status_code: int = status.HTTP_200_OK,
 ) -> HTMLResponse:
-    """Return the API tokens page: the user's own tokens, or for an admin, everyone's, newest first.
+    """Return the API tokens page: the user's own tokens and assistants, or for an admin, everyone's, newest first.
 
     The page is for the role the user has as the tokens are read, which may have changed since the request arrived.
     With `AUTH_DISABLED`, it says that the API needs no token, and lists none.
@@ -658,11 +674,13 @@ async def _tokens_page(
     store: TokenStore = request.app.state.api_tokens
     user: str | None = None if settings.auth_disabled else request.state.user
     rows: list[ListedToken] = []
+    connections: list[ListedConnection] = []
     addresses: dict[str, str] = {}
     users: list[str] = []
     if user is not None:
         try:
             request.state.role, rows = await asyncio.to_thread(store.visible_to, user)
+            connections = await asyncio.to_thread(request.app.state.connections.visible_to, user, datetime.now(UTC))
             listed = await asyncio.to_thread(store.accounts.listed)
             addresses = store.accounts.addresses(listed)
             if request.state.role is Role.ADMIN:
@@ -678,6 +696,8 @@ async def _tokens_page(
         "admin/tokens.html",
         {
             "tokens": rows,
+            "connections": connections,
+            "host_of": host_of,
             "viewer": None if user is None else canonical_email(user),
             "addresses": addresses,
             "users": users,
@@ -808,4 +828,32 @@ async def revoke_token(request: Request, token_id: Annotated[int, Form(alias="id
         message = "You have no such token. It may have been revoked already."
         return await _tokens_page(request, message, status_code=status.HTTP_404_NOT_FOUND)
     logger.info("%s revoked by %s", revoked, user)
+    return RedirectResponse(route_href(request, "tokens_page"), status.HTTP_303_SEE_OTHER)
+
+
+@router.post("/tokens/disconnect", response_class=HTMLResponse, dependencies=[Depends(same_origin)])
+async def disconnect(
+    request: Request, connection_id: Annotated[int, Form(alias="id", ge=1, le=MAX_TOKEN_ID)]
+) -> Response:
+    """End the connection of an AI assistant that the user controls (`controls`), then show the list.
+
+    Refusals are as for `revoke_token`.
+    """
+    user: str | None = request.state.user
+    store: ConnectionStore = request.app.state.connections
+    ended: Connection | None = None
+    if not request.app.state.settings.auth_disabled and user is not None:
+        try:
+            ended = await asyncio.to_thread(store.disconnect, user, connection_id)
+        except OwnerIsAdminError as error:
+            message = f"That assistant is {error.email}'s, who is an admin, so only they can disconnect it."
+            return await _tokens_page(request, message, status_code=status.HTTP_403_FORBIDDEN)
+        except sqlite3.Error:
+            logger.exception("Couldn't disconnect an AI assistant in %s", store.path)
+            message = "Couldn't disconnect the assistant: the database couldn't be written."
+            return await _tokens_page(request, message, status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    if ended is None:
+        message = "You have no such assistant connected. It may have been disconnected already."
+        return await _tokens_page(request, message, status_code=status.HTTP_404_NOT_FOUND)
+    logger.info("Disconnected by %s: %s", user, ended)
     return RedirectResponse(route_href(request, "tokens_page"), status.HTTP_303_SEE_OTHER)

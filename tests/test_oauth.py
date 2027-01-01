@@ -1,0 +1,859 @@
+"""Tests for connecting AI assistants by signing in (P-92; U-63; DESIGN.md §2.11)."""
+
+import ast
+import base64
+import hashlib
+import json
+import sqlite3
+from collections.abc import Iterator, Mapping
+from contextlib import closing
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+import anyio
+import httpcore2
+import httpx2
+import pytest
+
+import browl
+import browl.connections
+import browl.oauth
+import browl.oauth_clients
+from browl.accounts import NotAllowedError
+from browl.api_tokens import is_token
+from browl.auth import SESSION_COOKIE
+from browl.connections import (
+    ACCESS_PREFIX,
+    ACCESS_TOKEN_LIFETIME,
+    CODE_LIFETIME,
+    CODE_PREFIX,
+    CONNECTION_IDLE_LIFETIME,
+    REFRESH_PREFIX,
+    Connection,
+    ConnectionStore,
+    Grant,
+    InvalidTokenError,
+    Tokens,
+)
+from browl.enums import Role, TokenType
+from browl.jobs import STATE_DB
+from browl.mcp_tools import TOOLS
+from browl.oauth import MAX_REQUEST_CHARS
+from browl.oauth_clients import (
+    FETCHES_PER_MINUTE,
+    MAX_DOCUMENT_BYTES,
+    ClientError,
+    Clients,
+    PublicBackend,
+    check_client_id,
+    fetch_document,
+    is_public,
+    parse_document,
+)
+from browl.pages import CONTENT_SECURITY_POLICY
+from tests.helpers import AUTH_ON, SEED_ADMIN, TestClient, load_onto, make_app, session_cookie
+
+SITE = "https://example.org"
+MCP = "/_browl/mcp"
+AUTHORIZE = "/_browl/oauth/authorize"
+TOKEN = "/_browl/oauth/token"
+TOKENS_PAGE = "/_browl/admin/tokens"
+RESOURCE_METADATA = f"{SITE}/.well-known/oauth-protected-resource{MCP}"
+USER, OTHER, VISITOR = "user@example.org", "other@example.org", "visitor@example.org"
+CODE_CLIENT = "https://claude.ai/oauth/claude-code-client-metadata"
+CHAT_CLIENT = "https://chatgpt.com/oauth/client.json"
+WEB_REDIRECT = "https://chatgpt.com/connector_platform_oauth_redirect"
+VERIFIER = "v" * 43
+LOCAL_REDIRECT = "http://localhost:53123/callback"
+DOCUMENTS: Mapping[str, dict[str, object]] = {
+    CODE_CLIENT: {
+        "client_id": CODE_CLIENT,
+        "client_name": "Trusted <b>name</b>",
+        "redirect_uris": ["http://localhost/callback", "http://127.0.0.1/callback"],
+        "token_endpoint_auth_method": "none",
+    },
+    CHAT_CLIENT: {
+        "client_id": CHAT_CLIENT,
+        "redirect_uris": [WEB_REDIRECT],
+        "token_endpoint_auth_method": "private_key_jwt",
+        "token_endpoint_auth_methods_supported": ["none", "private_key_jwt"],
+    },
+}
+"""What Claude Code and ChatGPT publish, in part."""
+
+
+class Site:
+    """An app with sign-in on, and what an assistant and a user's browser do with it.
+
+    Attributes:
+        client: A client of the app, which doesn't follow redirects.
+        data_dir: Its `DATA_DIR`.
+        fetched: The documents fetched.
+    """
+
+    def __init__(self, client: TestClient, data_dir: Path) -> None:
+        """Give the app its users, and the documents of `DOCUMENTS`."""
+        self.client = client
+        self.data_dir = data_dir
+        self.fetched: list[str] = []
+        client.app.state.oauth_clients = Clients(self._fetch)
+        for email in (USER, OTHER):
+            client.app.state.accounts.add(email, Role.USER, SEED_ADMIN, datetime.now(UTC))
+
+    async def _fetch(self, client_id: str) -> bytes:
+        self.fetched.append(client_id)
+        return json.dumps(DOCUMENTS[client_id]).encode()
+
+    @property
+    def store(self) -> ConnectionStore:
+        """Return the app's connections."""
+        store: ConnectionStore = self.client.app.state.connections
+        return store
+
+    def sign_in(self, account: str | None) -> None:
+        """Have the browser be signed in as an account, or as none."""
+        self.client.cookies.clear()
+        if account is not None:
+            self.client.cookies.set(SESSION_COOKIE, session_cookie(self.data_dir, account))
+
+    def ask(self, **changes: str | None) -> str:
+        """Return the URL an assistant opens in the browser, with parameters changed, or left out if None."""
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(VERIFIER.encode()).digest()).decode().rstrip("=")
+        query = {
+            "response_type": "code",
+            "client_id": CODE_CLIENT,
+            "redirect_uri": LOCAL_REDIRECT,
+            "state": "a state&",
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "resource": f"{SITE}{MCP}",
+        } | changes
+        return f"{AUTHORIZE}?{urlencode({name: value for name, value in query.items() if value is not None})}"
+
+    def decide(self, url: str, decision: str, account: str, **headers: str) -> httpx2.Response:
+        """Submit the approval page's form."""
+        return self.client.post(url, data={"decision": decision, "account": account}, headers=headers)
+
+    def code(self, account: str = USER, **changes: str | None) -> str:
+        """Have an account approve an assistant, and return the code that it gets."""
+        self.sign_in(account)
+        response = self.decide(self.ask(**changes), "approve", account)
+        assert response.status_code == 303, response.text
+        [code] = returned(response)["code"]
+        self.sign_in(None)
+        return code
+
+    def exchange(self, code: str, /, **changes: str) -> httpx2.Response:
+        """Return the answer to an assistant that exchanges a code."""
+        return self.client.post(
+            TOKEN,
+            data={
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": LOCAL_REDIRECT,
+                "client_id": CODE_CLIENT,
+                "code_verifier": VERIFIER,
+                "resource": f"{SITE}{MCP}",
+            }
+            | changes,
+        )
+
+    def connect(self, account: str = USER) -> dict[str, Any]:
+        """Connect an assistant to an account, and return the token route's answer."""
+        response = self.exchange(self.code(account))
+        assert response.status_code == 200, response.text
+        answer: dict[str, Any] = response.json()
+        return answer
+
+    def refresh(self, refresh_token: str, **changes: str) -> httpx2.Response:
+        """Return the answer to an assistant that asks for new tokens."""
+        data = {"grant_type": "refresh_token", "refresh_token": refresh_token, "client_id": CODE_CLIENT}
+        return self.client.post(TOKEN, data=data | changes)
+
+    def call(self, token: str | None = None, tool: str = "search", body: Any = None) -> httpx2.Response:
+        """Return the MCP endpoint's answer to a tool call."""
+        arguments = {"query": "x"} if tool == "search" else {}
+        call = {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}
+        headers = {"Accept": "application/json, text/event-stream"}
+        if token is not None:
+            headers["Authorization"] = f"Bearer {token}"
+        return self.client.post(MCP, json=call if body is None else body, headers=headers)
+
+    def works(self, token: str) -> bool:
+        """Return whether a token lets an assistant call a tool; if not, it must get a 401."""
+        response = self.call(token)
+        if response.status_code == 200:
+            assert "isError" not in response.json()["result"] or not response.json()["result"]["isError"]
+            return True
+        assert response.status_code == 401
+        return False
+
+
+def returned(response: httpx2.Response) -> dict[str, list[str]]:
+    """Return the parameters that a redirect takes back to the assistant."""
+    return parse_qs(urlsplit(response.headers["Location"]).query)
+
+
+@pytest.fixture
+def site(data_dir: Path) -> Iterator[Site]:
+    """Yield an https site with an ontology, two users, and sign-in on."""
+    app = make_app(settings=AUTH_ON | {"BASE_URL": f"{SITE}/"})
+    with TestClient(app, base_url=SITE, follow_redirects=False) as client:
+        load_onto(client)
+        yield Site(client, data_dir)
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> list[timedelta]:
+    """Return a list whose one item, which a test may replace, is how far ahead the OAuth code's clock is."""
+    ahead = [timedelta()]
+
+    monkeypatch.setattr(browl.oauth, "datetime", SimpleNamespace(now=lambda tz: datetime.now(tz) + ahead[0]))
+    return ahead
+
+
+# Finding out how to sign in.
+
+
+def test_metadata(site: Site) -> None:
+    """Check that an assistant can find out how to sign in without calling a tool, and what Claude looks for."""
+    resource = site.client.get(f"/.well-known/oauth-protected-resource{MCP}")
+    assert resource.status_code == 200
+    assert resource.json() == site.client.get("/.well-known/oauth-protected-resource").json()
+    assert resource.json()["resource"] == f"{SITE}{MCP}"
+    [issuer] = resource.json()["authorization_servers"]
+    assert issuer == SITE
+    server = site.client.get("/.well-known/oauth-authorization-server").json()
+    assert server["issuer"] == issuer
+    assert server["authorization_endpoint"] == f"{SITE}{AUTHORIZE}"
+    assert server["token_endpoint"] == f"{SITE}{TOKEN}"
+    assert server["client_id_metadata_document_supported"] is True
+    assert server["token_endpoint_auth_methods_supported"] == ["none"]
+    assert server["code_challenge_methods_supported"] == ["S256"]
+    assert server["authorization_response_iss_parameter_supported"] is True
+    assert "registration_endpoint" not in server
+    assert site.client.get("/.well-known/other").status_code == 404
+
+
+def test_metadata_under_path(data_dir: Path) -> None:
+    """Check the metadata's addresses for a `BASE_URL` with a path: the path comes last, whatever the root path."""
+    app = make_app(settings=AUTH_ON | {"BASE_URL": f"{SITE}/onto/"})
+    with TestClient(app, base_url=SITE, root_path="/onto") as client:
+        resource = client.get(f"/.well-known/oauth-protected-resource/onto{MCP}").json()
+        assert resource["resource"] == f"{SITE}/onto{MCP}"
+        assert resource["authorization_servers"] == [f"{SITE}/onto"]
+        server = client.get("/.well-known/oauth-authorization-server/onto").json()
+        assert server["issuer"] == f"{SITE}/onto"
+        assert server["authorization_endpoint"] == f"{SITE}/onto{AUTHORIZE}"
+
+
+def test_challenge(site: Site) -> None:
+    """Check the 401 that starts sign-in: the header for Claude, and the same in a tool's error for ChatGPT."""
+    response = site.call()
+    assert response.status_code == 401
+    header = response.headers["WWW-Authenticate"]
+    assert header.startswith("Bearer ")
+    assert f'resource_metadata="{RESOURCE_METADATA}"' in header and 'scope="ontology:read"' in header
+    body = response.json()
+    assert body["id"] == 7 and body["result"]["isError"] is True
+    assert body["result"]["_meta"] == {"mcp/www_authenticate": [header]}
+    assert f"{SITE}/_browl/api-access" in body["result"]["content"][0]["text"]
+    listed = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
+    assert site.call(body=[listed, {"method": "tools/call", "params": {"name": "search"}}]).status_code == 401
+    assert site.call(tool="ontology_info").status_code == 200
+    tools = site.call(body=listed).json()["result"]["tools"]
+    schemes = {tool["name"]: tool["_meta"]["securitySchemes"] for tool in tools}
+    oauth2 = [{"type": "oauth2", "scopes": ["ontology:read"]}]
+    assert schemes == {tool.name: [{"type": "noauth"}] if tool.open else oauth2 for tool in TOOLS}
+
+
+@pytest.mark.parametrize("settings", [{}, AUTH_ON | {"BASE_URL": "http://example.org/"}])
+def test_not_offered(data_dir: Path, settings: Mapping[str, object]) -> None:
+    """Check that no sign-in is offered where none is needed, nor on a site without encryption."""
+    with TestClient(make_app(settings=settings), follow_redirects=False) as client:
+        load_onto(client)
+        for path in ("/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server", AUTHORIZE):
+            assert client.get(path).status_code == 404
+        response = Site(client, data_dir).call() if settings else client.get("/_browl/api-access")
+        assert response.status_code == (401 if settings else 200)
+        assert "resource_metadata" not in response.headers.get("WWW-Authenticate", "")
+
+
+# Approving.
+
+
+def test_flow(site: Site) -> None:
+    """Check the whole flow: nothing is granted until the user approves, and then the tools work."""
+    url = site.ask()
+    site.sign_in(None)
+    response = site.client.get(url)
+    assert response.status_code == 303
+    sign_in = urlsplit(response.headers["Location"])
+    assert sign_in.path == "/_browl/admin/sign-in"
+    assert parse_qs(sign_in.query)["next"] == [url]
+    assert site.fetched == []
+    site.sign_in(USER)
+    page = site.client.get(url)
+    assert page.status_code == 200
+    assert "claude.ai" in page.text and "localhost" in page.text and USER in page.text and "read-only" in page.text
+    assert "Trusted" not in page.text  # the name it gives itself
+    assert page.headers["X-Frame-Options"] == "DENY"
+    policy = page.headers["Content-Security-Policy"]
+    assert policy == CONTENT_SECURITY_POLICY.replace("; form-action 'self'", "") != CONTENT_SECURITY_POLICY
+    assert site.store.visible_to(USER, datetime.now(UTC)) == []
+    response = site.decide(url, "approve", USER)
+    assert response.headers["Location"].startswith(f"{LOCAL_REDIRECT}?")
+    back = returned(response)
+    assert (back["state"], back["iss"]) == (["a state&"], [SITE])
+    answer = site.exchange(back["code"][0])
+    assert answer.headers["Cache-Control"] == "no-store"
+    tokens = answer.json()
+    assert (tokens["token_type"], tokens["expires_in"], tokens["scope"]) == ("Bearer", 3600, "ontology:read")
+    site.sign_in(None)
+    assert site.works(tokens["access_token"])
+    assert site.fetched == [CODE_CLIENT]
+
+
+def test_chatgpt_document(site: Site) -> None:
+    """Check that ChatGPT's document is taken, whose older field alone would rule out a client without a secret."""
+    code = site.code(client_id=CHAT_CLIENT, redirect_uri=WEB_REDIRECT)
+    assert site.exchange(code, client_id=CHAT_CLIENT, redirect_uri=WEB_REDIRECT).status_code == 200
+
+
+def test_cancel(site: Site) -> None:
+    """Check that refusing sends the browser back with `access_denied`, and grants nothing."""
+    site.sign_in(USER)
+    response = site.decide(site.ask(), "cancel", USER)
+    assert response.status_code == 303
+    back = returned(response)
+    assert (back["error"], back["state"], back["iss"]) == (["access_denied"], ["a state&"], [SITE])
+    assert "code" not in back
+
+
+def test_approval_protected(site: Site) -> None:
+    """Check that another site's page can't approve, nor a page that named another account than the one signed in."""
+    site.sign_in(USER)
+    for origin in ("cross-site", "same-site"):
+        assert site.decide(site.ask(), "approve", USER, **{"Sec-Fetch-Site": origin}).status_code == 403
+    again = site.decide(site.ask(), "approve", OTHER)
+    assert again.status_code == 200 and USER in again.text
+    assert site.client.post(site.ask()).status_code == 200
+    site.sign_in(None)
+    assert site.decide(site.ask(), "approve", USER).status_code == 401
+
+
+def test_no_role(site: Site) -> None:
+    """Check that an account with no role gets no token, and is told how to get access, without any fetch."""
+    site.sign_in(VISITOR)
+    for response in (site.client.get(site.ask()), site.decide(site.ask(), "approve", VISITOR)):
+        assert response.status_code == 403
+        assert VISITOR in response.text and "/_browl/api-access" in response.text and "switch=1" in response.text
+    assert site.fetched == []
+    with pytest.raises(NotAllowedError):
+        site.store.add_code(Grant(VISITOR, CODE_CLIENT, LOCAL_REDIRECT, "c", "r"), datetime.now(UTC))
+
+
+@pytest.mark.parametrize(
+    ("changes", "told"),
+    [
+        ({"code_challenge": None, "code_challenge_method": None}, True),
+        ({"code_challenge": "v" * 43, "code_challenge_method": "plain"}, True),
+        ({"code_challenge_method": None}, True),
+        ({"response_type": "token"}, True),
+        ({"resource": f"{SITE}/other"}, True),
+        ({"redirect_uri": "https://evil.example/"}, False),
+        ({"redirect_uri": "http://localhost:1/other"}, False),
+        ({"redirect_uri": "https://localhost/callback"}, False),
+        ({"redirect_uri": None}, False),
+        ({"client_id": None}, False),
+        ({"client_id": "claude"}, False),
+        ({"state": "x" * MAX_REQUEST_CHARS}, False),
+    ],
+)
+def test_invalid_request(site: Site, changes: dict[str, str | None], told: bool) -> None:
+    """Check that an invalid request is refused on a page, with a link that tells the assistant if its address is valid.
+
+    The browser is never sent there by itself.
+    """
+    site.sign_in(USER)
+    for response in (site.client.get(site.ask(**changes)), site.decide(site.ask(**changes), "approve", USER)):
+        assert response.status_code == 400
+        assert ("Go back to the assistant" in response.text) is told
+        assert "evil.example" not in response.text
+
+
+def test_sign_in_keeps_request(site: Site) -> None:
+    """Check that the longest request fits in the cookie that keeps it while the user signs in."""
+    padding = MAX_REQUEST_CHARS - len(urlsplit(site.ask()).query) + len("a+state%26")
+    url = site.ask(state="x" * padding)
+    assert len(urlsplit(url).query) == MAX_REQUEST_CHARS
+    signer_overhead = 60
+    state = {"_state_google_" + "s" * 30: {"data": {"redirect_uri": "u" * 80, "nonce": "n" * 20, "url": "u" * 500}}}
+    session = json.dumps({"next": url, "page": None, "switching": False, "email": USER} | state)
+    assert len(base64.b64encode(session.encode())) + signer_overhead < 4096
+
+
+def test_account_not_an_email(site: Site) -> None:
+    """Check that an account of another kind, as a new identity provider may have, connects and is removed alike."""
+    account = "github:12345"
+    with closing(sqlite3.connect(site.data_dir / STATE_DB, isolation_level=None)) as connection:
+        connection.execute(
+            "INSERT INTO account VALUES (?, ?, 'user', '2026-01-01T00:00:00+00:00', NULL)", (account,) * 2
+        )
+    tokens = site.connect(account)
+    assert site.works(tokens["access_token"])
+    [listed] = site.store.visible_to(account, datetime.now(UTC))
+    assert listed.connection.owner == account and listed.removable
+    site.sign_in(account)
+    assert "claude.ai" in site.client.get(TOKENS_PAGE).text
+    assert site.client.app.state.accounts.remove(account, SEED_ADMIN)
+    assert not site.works(tokens["access_token"])
+
+
+def test_code_knows_no_provider() -> None:
+    """Check that the OAuth code uses nothing of an identity provider's, nor takes an account for an email address.
+
+    Of `browl.auth`, which has the sign-in with Google, it may use only what any provider's would have.
+    """
+    allowed = {"SignInRequiredError", "requested_path", "sign_in_again_href"}
+    for module in (browl.oauth, browl.oauth_clients, browl.connections):
+        assert module.__file__ is not None
+        tree = ast.parse(Path(module.__file__).read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module == "browl.auth":
+                assert {alias.name for alias in node.names} <= allowed
+            names = [
+                getattr(node, "id", ""),
+                getattr(node, "attr", ""),
+                getattr(node, "module", None) or "",
+                *(alias.name for alias in getattr(node, "names", ()) if isinstance(alias, ast.alias)),
+                node.value
+                if isinstance(node, ast.Constant) and isinstance(node.value, str) and " " not in node.value
+                else "",
+            ]
+            for name in names:
+                assert not any(word in name.lower() for word in ("google", "oidc", "openid", "email", "github")), name
+                assert name not in ("auth", "browl.auth") or isinstance(node, ast.ImportFrom), name
+
+
+# Tokens.
+
+
+def test_token_format(site: Site) -> None:
+    """Check that codes and tokens are told apart by their prefixes, have 256 random bits, and are stored as digests."""
+    code = site.code()
+    tokens = site.exchange(code).json()
+    family, _, secret = tokens["refresh_token"].removeprefix(REFRESH_PREFIX).partition(".")
+    for random in (code.removeprefix(CODE_PREFIX), tokens["access_token"].removeprefix(ACCESS_PREFIX), family, secret):
+        assert len(base64.urlsafe_b64decode(random + "=")) == 32
+    assert not any(map(is_token, (code, tokens["access_token"], tokens["refresh_token"])))
+    stored = b"".join(path.read_bytes() for path in site.data_dir.glob(f"{STATE_DB}*"))
+    assert hashlib.sha256(tokens["access_token"].encode()).hexdigest().encode() in stored
+    assert b"browl_mcp_" not in stored
+
+
+@pytest.mark.parametrize(
+    ("changes", "error"),
+    [
+        ({"code_verifier": "w" * 43}, "invalid_grant"),
+        ({"code_verifier": ""}, "invalid_request"),
+        ({"redirect_uri": "http://localhost:1/callback"}, "invalid_grant"),
+        ({"client_id": CHAT_CLIENT}, "invalid_grant"),
+        ({"resource": f"{SITE}/other"}, "invalid_target"),
+        ({"code": "nonsense"}, "invalid_grant"),
+        ({"client_id": ""}, "invalid_client"),
+        ({"grant_type": "password"}, "unsupported_grant_type"),
+    ],
+)
+def test_invalid_exchange(site: Site, changes: dict[str, str], error: str) -> None:
+    """Check that a code is exchanged only by whoever asked for it, as it was asked for, for this server."""
+    response = site.exchange(site.code(), **changes)
+    assert (response.status_code, response.json()["error"]) == (400, error)
+    assert site.store.visible_to(USER, datetime.now(UTC)) == []
+
+
+def test_code_reused(site: Site) -> None:
+    """Check that a code works once, and that using it again ends the connection."""
+    code = site.code()
+    tokens = site.exchange(code).json()
+    assert site.works(tokens["access_token"])
+    assert site.exchange(code).json()["error"] == "invalid_grant"
+    assert not site.works(tokens["access_token"])
+    assert site.refresh(tokens["refresh_token"]).json()["error"] == "invalid_grant"
+
+
+def test_code_expires(site: Site, clock: list[timedelta]) -> None:
+    """Check that a code can't be exchanged late."""
+    code = site.code()
+    clock[0] = CODE_LIFETIME
+    assert site.exchange(code).json()["error"] == "invalid_grant"
+
+
+def test_refresh(site: Site, clock: list[timedelta]) -> None:
+    """Check that an access token lasts an hour, and a refresh token gets new ones once, which replace both."""
+    first = site.connect()
+    clock[0] = ACCESS_TOKEN_LIFETIME
+    assert not site.works(first["access_token"])
+    second = site.refresh(first["refresh_token"]).json()
+    assert site.works(second["access_token"])
+    third = site.refresh(second["refresh_token"], resource=f"{SITE}{MCP}").json()
+    assert site.works(third["access_token"]) and not site.works(second["access_token"])
+    for reused in (first, second):
+        assert site.refresh(reused["refresh_token"]).json()["error"] == "invalid_grant"
+        assert not site.works(third["access_token"])
+
+
+@pytest.mark.parametrize("changes", [{"client_id": CHAT_CLIENT}, {"resource": f"{SITE}/other"}])
+def test_invalid_refresh(site: Site, changes: dict[str, str]) -> None:
+    """Check that a refresh token works only for its assistant and this server; refusing it ends nothing."""
+    tokens = site.connect()
+    assert site.refresh(tokens["refresh_token"], **changes).status_code == 400
+    assert site.works(tokens["access_token"])
+
+
+def test_refresh_answer_lost(site: Site) -> None:
+    """Check that an assistant that never got its new tokens may ask again, but not once they've been used."""
+    first = site.connect()
+    lost = site.refresh(first["refresh_token"]).json()
+    second = site.refresh(first["refresh_token"]).json()
+    assert not site.works(lost["access_token"])
+    assert site.works(second["access_token"])
+    assert site.refresh(first["refresh_token"]).status_code == 400
+    assert not site.works(second["access_token"])
+
+
+def test_refresh_stolen(site: Site) -> None:
+    """Check that the connection ends once both a thief and the assistant use the tokens of one refresh token."""
+    first = site.connect()
+    stolen = site.refresh(first["refresh_token"]).json()
+    assert site.works(stolen["access_token"])
+    assert site.refresh(first["refresh_token"]).status_code == 400
+    assert not site.works(stolen["access_token"])
+
+
+def test_unused_connection_ends(site: Site, clock: list[timedelta]) -> None:
+    """Check that a connection ends after 30 days without use, and that use keeps it."""
+    tokens = site.connect()
+    clock[0] = CONNECTION_IDLE_LIFETIME - timedelta(minutes=1)
+    tokens = site.refresh(tokens["refresh_token"]).json()
+    clock[0] += CONNECTION_IDLE_LIFETIME - timedelta(minutes=1)
+    tokens = site.refresh(tokens["refresh_token"]).json()
+    clock[0] += CONNECTION_IDLE_LIFETIME
+    assert site.refresh(tokens["refresh_token"]).json()["error"] == "invalid_grant"
+    assert site.store.visible_to(USER, datetime.now(UTC) + clock[0]) == []
+
+
+def test_concurrent_exchange(site: Site) -> None:
+    """Check that of two exchanges of a code or refresh token at once, both checked before either, one fails."""
+    now = datetime.now(UTC)
+    code = site.code()
+    site.store.connect(code, tokens := Tokens.new(), now)
+    with pytest.raises(InvalidTokenError):
+        site.store.connect(code, Tokens.new(), now)
+    site.store.refresh(tokens.refresh, second := Tokens.new(tokens.refresh), now)
+    found = site.store.find(second.access, f"{SITE}{MCP}", now)
+    assert found is not None
+    site.store.used(found, now)
+    with pytest.raises(InvalidTokenError):
+        site.store.refresh(tokens.refresh, Tokens.new(tokens.refresh), now)
+
+
+def test_most_connections(site: Site, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that past the most connections an account has, a new one ends the one unused for longest."""
+    monkeypatch.setattr(browl.connections, "MAX_CONNECTIONS", 2)
+    others = site.connect(OTHER)
+    first, second, third = (site.connect() for _ in range(3))
+    assert [site.works(each["access_token"]) for each in (first, second, third, others)] == [False, True, True, True]
+
+
+# Where tokens work, and until when.
+
+
+def test_only_at_mcp_endpoint(site: Site) -> None:
+    """Check that even an admin's connection reads only, and only through the MCP endpoint."""
+    tokens = site.connect(SEED_ADMIN)
+    assert site.works(tokens["access_token"])
+    for path in (
+        "/_browl/api/v1/classes",
+        "/_browl/api/v1/users",
+        "/_browl/api/v1/caches",
+        TOKENS_PAGE,
+        "/_browl/admin/users",
+    ):
+        for token in (tokens["access_token"], tokens["refresh_token"]):
+            assert site.client.get(path, headers={"Authorization": f"Bearer {token}"}).status_code == 401, path
+    assert not site.works(tokens["refresh_token"])
+
+
+def test_audience(site: Site) -> None:
+    """Check that a token for another address, such as the site's before it moved, doesn't work."""
+    now, tokens = datetime.now(UTC), Tokens.new()
+    code = site.store.add_code(Grant(USER, CODE_CLIENT, LOCAL_REDIRECT, "c", "https://old.example/_browl/mcp"), now)
+    site.store.connect(code, tokens, now)
+    assert not site.works(tokens.access)
+
+
+def test_api_token_works(site: Site) -> None:
+    """Check that browl's own tokens work at the endpoint as before, beside sign-in."""
+    token, _ = site.client.app.state.api_tokens.create(USER, "app", TokenType.READ_ONLY, datetime.now(UTC))
+    assert site.works(token)
+
+
+@pytest.mark.parametrize("how", ["removed", "dropped seed admin"])
+def test_account_loses_access(site: Site, how: str) -> None:
+    """Check that an account that loses its role loses its connections and codes for good, even if it's added back."""
+    tokens, code = site.connect(), site.code()
+    accounts = site.client.app.state.accounts
+    if how == "removed":
+        accounts.remove(USER, SEED_ADMIN)
+    else:
+        with closing(sqlite3.connect(site.data_dir / STATE_DB, isolation_level=None)) as connection:
+            connection.execute("DELETE FROM account WHERE email = ?", (USER,))
+        assert not site.works(tokens["access_token"])
+        assert accounts.settle() == 2
+    accounts.add(USER, Role.USER, SEED_ADMIN, datetime.now(UTC))
+    assert not site.works(tokens["access_token"])
+    assert site.refresh(tokens["refresh_token"]).json()["error"] == "invalid_grant"
+    assert site.exchange(code).json()["error"] == "invalid_grant"
+
+
+def connection_of(site: Site, account: str) -> Connection:
+    """Return an account's one connection."""
+    [listed] = [each for each in site.store.visible_to(account, datetime.now(UTC)) if each.connection.owner == account]
+    return listed.connection
+
+
+def test_disconnect(site: Site) -> None:
+    """Check who sees a connection on the API tokens page, and who may end it: as for tokens."""
+    tokens = {account: site.connect(account) for account in (USER, OTHER, SEED_ADMIN)}
+    ids = {account: connection_of(site, account).id for account in tokens}
+
+    def disconnect(by: str, account: str) -> int:
+        site.sign_in(by)
+        return site.client.post(f"{TOKENS_PAGE}/disconnect", data={"id": ids[account]}).status_code
+
+    site.sign_in(USER)
+    page = site.client.get(TOKENS_PAGE).text
+    assert page.count(">Disconnect</button>") == 1 and OTHER not in page
+    site.sign_in(SEED_ADMIN)
+    page = site.client.get(TOKENS_PAGE).text
+    assert page.count(">Disconnect</button>") == 3 and OTHER in page
+    assert disconnect(USER, OTHER) == disconnect(USER, SEED_ADMIN) == 404
+    assert disconnect(USER, USER) == disconnect(SEED_ADMIN, OTHER) == 303
+    assert [site.works(each["access_token"]) for each in tokens.values()] == [False, False, True]
+    site.client.app.state.accounts.set_role(OTHER, Role.ADMIN, SEED_ADMIN)
+    assert disconnect(OTHER, SEED_ADMIN) == 403
+    cross = site.client.post(
+        f"{TOKENS_PAGE}/disconnect", data={"id": ids[SEED_ADMIN]}, headers={"Sec-Fetch-Site": "cross-site"}
+    )
+    assert cross.status_code == 403
+
+
+# The documents that assistants publish.
+
+
+@pytest.mark.parametrize(
+    "client_id",
+    [
+        "http://claude.ai/client.json",
+        "https://claude.ai/",
+        "https://claude.ai",
+        "https://claude.ai:8443/client.json",
+        "https://claude.ai@evil.example/client.json",
+        "https://claude.ai/a/../client.json",
+        "https://claude.ai/client.json#x",
+        "https://\u0441laude.ai/client.json",  # a Cyrillic letter: only the ASCII form that gives it away is taken
+        "ftp://claude.ai/client.json",
+        f"https://claude.ai/{'x' * 500}",
+        "",
+    ],
+)
+def test_client_id_refused(client_id: str) -> None:
+    """Check that only a plain https URL in the normalized form is fetched."""
+    with pytest.raises(ClientError):
+        check_client_id(client_id)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"",
+        b"[]",
+        b"\xff",
+        b"[" * 9_000,
+        b'{"redirect_uris": []}',
+        b'{"client_id": "https://claude.ai/other"}',
+        json.dumps({"client_id": CODE_CLIENT, "token_endpoint_auth_method": "private_key_jwt"}).encode(),
+        json.dumps({"client_id": CODE_CLIENT, "token_endpoint_auth_methods_supported": "none"}).encode(),
+    ],
+)
+def test_document_refused(body: bytes) -> None:
+    """Check that a document must be for its own URL, and for a client without a secret."""
+    with pytest.raises(ClientError):
+        parse_document(CODE_CLIENT, body)
+
+
+def test_redirects_allowed() -> None:
+    """Check that an address must be one listed, but for the port on the user's computer, and never an unsafe one."""
+    listed = [
+        "https://a.example/back?x=1",
+        "http://localhost/callback",
+        "http://127.0.0.1:1/callback",
+        "http://[::1]/callback",
+        "http://plain.example/",
+        "javascript:alert(1)",
+        "cursor://callback/",
+        7,
+    ]
+    document = parse_document(CODE_CLIENT, json.dumps({"client_id": CODE_CLIENT, "redirect_uris": listed}).encode())
+    for allowed in (
+        "https://a.example/back?x=1",
+        "http://localhost:5000/callback",
+        "http://127.0.0.1:5000/callback",
+        "http://[::1]:5000/callback",
+    ):
+        assert document.allows(allowed), allowed
+    for refused in (
+        "https://a.example/back",
+        "https://a.example:444/back?x=1",
+        "http://localhost:5000/callback/",
+        "http://localhost:5000/callback?x=1",
+        "https://localhost:5000/callback",
+        "http://localhost.evil.example/callback",
+        "http://user@localhost:5000/callback",
+        "http://plain.example/",
+        "javascript:alert(1)",
+        "cursor://callback/",
+    ):
+        assert not document.allows(refused), refused
+
+
+@pytest.mark.parametrize(
+    ("address", "public"),
+    [
+        ("93.184.215.14", True),
+        ("2606:4700::1111", True),
+        *(
+            (address, False)
+            for address in (
+                *("127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0"),
+                *("224.0.0.1", "255.255.255.255", "::1", "::", "fe80::1", "fc00::1", "ff02::1", "::ffff:10.0.0.1"),
+                *("64:ff9b::a00:1", "2002:a00:1::", "2001:0:a00:1::", "::7f00:1"),
+            )
+        ),
+    ],
+)
+def test_public_addresses(address: str, public: bool) -> None:
+    """Check which addresses are public, those that stand for an IPv4 address included."""
+    assert is_public(address) is public
+
+
+class Network(httpcore2.AsyncNetworkBackend):
+    """A network where every connection gets the same answer, or none, recording where it went."""
+
+    def __init__(self, answer: bytes | None = b"") -> None:
+        """Set the answer."""
+        self.answer = answer
+        self.connected: list[str] = []
+
+    async def connect_tcp(self, host: str, *args: Any, **kwargs: Any) -> httpcore2.AsyncNetworkStream:
+        """Connect, unless there's no answer."""
+        self.connected.append(host)
+        if self.answer is None:
+            raise httpcore2.ConnectError("refused")
+        return httpcore2.AsyncMockStream([self.answer])
+
+
+@pytest.mark.parametrize(
+    ("addresses", "connected"),
+    [
+        (["10.0.0.1"], []),
+        (["127.0.0.1", "::1", "169.254.169.254"], []),
+        ([], []),
+        (["10.0.0.1", "93.184.215.14"], ["93.184.215.14"]),
+    ],
+)
+@pytest.mark.anyio
+async def test_fetch_public_only(addresses: list[str], connected: list[str]) -> None:
+    """Check that only a public address is connected to, by the address that was checked, not by the name."""
+    network = Network(answer=None)
+    lookups: list[str] = []
+
+    async def resolve(host: str, port: int) -> list[str]:
+        lookups.append(host)
+        return addresses
+
+    with pytest.raises(ClientError, match=r"Couldn't read what claude\.ai says"):
+        await fetch_document(CODE_CLIENT, PublicBackend(network, resolve))
+    assert (network.connected, lookups) == (connected, ["claude.ai"])
+
+
+def http(status: str, body: bytes, headers: str = "") -> bytes:
+    """Return an HTTP response."""
+    return f"HTTP/1.1 {status}\r\nContent-Length: {len(body)}\r\n{headers}\r\n".encode() + body
+
+
+@pytest.mark.parametrize(
+    ("answer", "body"),
+    [
+        (http("200 OK", b"{}"), b"{}"),
+        (http("200 OK", b"x" * (MAX_DOCUMENT_BYTES + 1)), None),
+        (http("302 Found", b"", "Location: https://evil.example/\r\n"), None),
+        (http("404 Not Found", b"{}"), None),
+        (b"nonsense", None),
+    ],
+)
+@pytest.mark.anyio
+async def test_fetch_limits(answer: bytes, body: bytes | None) -> None:
+    """Check that redirects aren't followed, and that what's too large or isn't an answer is refused."""
+    network = Network(answer)
+    if body is not None:
+        assert await fetch_document(CODE_CLIENT, network) == body
+    else:
+        with pytest.raises(ClientError):
+            await fetch_document(CODE_CLIENT, network)
+    assert network.connected == ["claude.ai"]
+
+
+@pytest.mark.anyio
+async def test_fetch_time_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a name that takes too long to look up is given up on."""
+    monkeypatch.setattr(browl.oauth_clients, "FETCH_TIMEOUT_S", 0.01)
+
+    async def resolve(host: str, port: int) -> list[str]:
+        await anyio.sleep_forever()
+        raise AssertionError
+
+    with pytest.raises(ClientError):
+        await fetch_document(CODE_CLIENT, PublicBackend(Network(), resolve))
+
+
+@pytest.mark.anyio
+async def test_documents_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a document is kept for a while, an invalid one isn't, and the rate and the number are limited."""
+    now = [1000.0]
+    monkeypatch.setattr(browl.oauth_clients, "monotonic", lambda: now[0])
+    monkeypatch.setattr(browl.oauth_clients, "MAX_CACHED", 2)
+    fetched: list[str] = []
+
+    async def fetch(client_id: str) -> bytes:
+        fetched.append(client_id)
+        return b"" if "bad" in client_id else json.dumps({"client_id": client_id}).encode()
+
+    clients = Clients(fetch)
+    url = "https://a.example/{}".format
+    for name in ("1", "1", "2", "1", "3", "2", "1"):
+        await clients.get(url(name))
+    assert fetched == [url(name) for name in ("1", "2", "3", "1")]
+    now[0] += browl.oauth_clients.CACHE_SECONDS
+    await clients.get(url("1"))
+    assert len(fetched) == 5
+    for _ in range(FETCHES_PER_MINUTE - 5):
+        with pytest.raises(ClientError, match="isn't valid"):
+            await clients.get(url("bad"))
+    with pytest.raises(ClientError, match="More assistants"):
+        await clients.get(url("bad"))
+    assert len(fetched) == FETCHES_PER_MINUTE

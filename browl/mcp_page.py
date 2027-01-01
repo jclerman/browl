@@ -12,6 +12,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 from mcp.types import Tool
 
+from browl.api_tokens import tokens_needed
 from browl.mcp_endpoint import ToolServer
 from browl.mcp_tools import TOOLS
 from browl.pages import MCP_TOOLS_PATH, mcp_url, route_href, templates
@@ -74,7 +75,7 @@ class ToolDocs(NamedTuple):
         result: What its result is.
         fields: Its result's fields.
         example: The arguments of an example call, in JSON.
-        open: Whether it needs no API token.
+        open: Whether it needs no access.
     """
 
     name: str
@@ -168,7 +169,7 @@ async def mcp_tools_page(request: Request) -> HTMLResponse:
             "tools": [tool_docs(tool) for tool in await server.list_tools()],
             "mcp_url": mcp_url(request.app),
             "api_access": route_href(request, "api_access_page"),
-            "auth_disabled": settings.auth_disabled,
+            "access_needed": tokens_needed(settings),
         },
         headers={"Cache-Control": "no-store"},  # its frame depends on the viewer
     )

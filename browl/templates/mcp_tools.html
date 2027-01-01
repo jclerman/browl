@@ -21,13 +21,13 @@
 <p>AI assistants, such as chat apps and coding agents, can use these tools to search and read this site's ontology,
   through its MCP (Model Context Protocol) server at <code dir="ltr">{{ mcp_url }}</code>. <a
   href="{{ api_access }}">API access</a> says how to connect an assistant
-  {%- if not auth_disabled %}, and how to get the API token that most tools need{% endif %}. All are read-only.</p>
+  {%- if access_needed %}, and how to get the access that most tools need{% endif %}. All are read-only.</p>
 <p>This page shows what an assistant is told of each tool. You don't call them yourself: ask it a question, and it
   chooses the tools to answer it. The examples are from Uberon, an anatomy ontology, which may not be this site's.</p>
 {% for tool in tools %}
 <h2><code>{{ tool.name }}</code></h2>
 <p><b>{{ tool.title }}.</b>
-  {%- if tool.open and not auth_disabled %} Needs no API token.{% endif %}</p>
+  {%- if tool.open and access_needed %} Needs no sign-in or token.{% endif %}</p>
 {% for paragraph in tool.paragraphs %}
 <p>{{ paragraph }}</p>
 {% endfor %}
