@@ -287,9 +287,9 @@ def test_advice(site: Site) -> None:
     """
     refusal = site.call().json()["result"]["content"][0]["text"]
     for text in (instructions(site.client.app), refusal):
-        assert "the user can sign in now" in text and "in the client you're running in" in text
+        assert "the user can sign in now" in text and "Work out which client you're running in" in text
         assert "Mention an API token only if that client can't sign in" in text
-        assert not re.search(r"claude|chatgpt|openai|codex|gemini|cursor|grok|vs code|menu| /\w", text, re.IGNORECASE)
+        assert not re.search(r"claude|chatgpt|openai|codex|gemini|cursor|grok|vs code| /\w", text, re.IGNORECASE)
 
 
 @pytest.mark.parametrize("depth", [300, 100_000])

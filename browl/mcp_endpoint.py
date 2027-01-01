@@ -88,9 +88,9 @@ def _how_to_get_access(app: FastAPI) -> str:
     if not offers_sign_in(app.state.settings):
         return f"the user needs an API token: {token}"
     return (
-        "the user can sign in now, without waiting for a tool to ask. Tell them how to do that in the client you're"
-        " running in, with its own command or setting for authenticating to an MCP server. Mention an API token only if"
-        f" that client can't sign in: {token}"
+        "the user can sign in now, without waiting for a tool to ask. Work out which client you're running in, and tell"
+        " them the exact command or menu in it that authenticates to an MCP server. Mention an API token only if that"
+        f" client can't sign in: {token}"
     )
 
 
