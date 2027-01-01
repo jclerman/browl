@@ -70,7 +70,7 @@
             <a id="nextFileLink" class="nav" href="z_be91e90b682b6cbb_imports_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.17.3">coverage.py v7.17.3</a>,
-            created at 2026-12-31 09:19 +0000
+            created at 2027-01-01 00:45 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -115,7 +115,7 @@
     <p class="run run2"><span class="n"><a id="t28" href="#t28">28</a></span><span class="t">    <span class="nam">annotations_panel</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t29" href="#t29">29</a></span><span class="t">    <span class="nam">read_annotations</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t30" href="#t30">30</a></span><span class="t"><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t31" href="#t31">31</a></span><span class="t"><span class="key">from</span> <span class="nam">browl</span><span class="op">.</span><span class="nam">pages</span> <span class="key">import</span> <span class="nam">LIST_FOLD</span><span class="op">,</span> <span class="nam">link_root</span><span class="op">,</span> <span class="nam">read_derived</span>&nbsp;</span><span class="r"><label for="ctxs31" class="ctx">(empty)</label></span></p>
+    <p class="run"><span class="n"><a id="t31" href="#t31">31</a></span><span class="t"><span class="key">from</span> <span class="nam">browl</span><span class="op">.</span><span class="nam">pages</span> <span class="key">import</span> <span class="nam">LIST_FOLD</span><span class="op">,</span> <span class="nam">links_root</span><span class="op">,</span> <span class="nam">read_derived</span>&nbsp;</span><span class="r"><label for="ctxs31" class="ctx">(empty)</label></span></p>
     <p class="run"><span class="n"><a id="t32" href="#t32">32</a></span><span class="t"><span class="key">from</span> <span class="nam">browl</span><span class="op">.</span><span class="nam">rdf</span> <span class="key">import</span> <span class="nam">DC</span><span class="op">,</span> <span class="nam">DCTERMS</span><span class="op">,</span> <span class="nam">FOAF</span><span class="op">,</span> <span class="nam">IRI</span><span class="op">,</span> <span class="nam">OWL</span><span class="op">,</span> <span class="nam">RDFS</span>&nbsp;</span><span class="r"><label for="ctxs32" class="ctx">(empty)</label></span></p>
     <p class="run"><span class="n"><a id="t33" href="#t33">33</a></span><span class="t"><span class="key">from</span> <span class="nam">browl</span><span class="op">.</span><span class="nam">settings</span> <span class="key">import</span> <span class="nam">Settings</span>&nbsp;</span><span class="r"><label for="ctxs33" class="ctx">(empty)</label></span></p>
     <p class="run"><span class="n"><a id="t34" href="#t34">34</a></span><span class="t"><span class="key">from</span> <span class="nam">browl</span><span class="op">.</span><span class="nam">usages</span> <span class="key">import</span> <span class="nam">ready_store</span>&nbsp;</span><span class="r"><label for="ctxs34" class="ctx">(empty)</label></span></p>
@@ -225,7 +225,7 @@
     <p class="run"><span class="n"><a id="t138" href="#t138">138</a></span><span class="t">    <span class="nam">mentioned</span> <span class="op">=</span> <span class="nam">annotation_iris</span><span class="op">(</span><span class="nam">annotations</span><span class="op">.</span><span class="nam">pairs</span><span class="op">)</span>&nbsp;</span><span class="r"><label for="ctxs138" class="ctx">(empty)</label></span></p>
     <p class="run"><span class="n"><a id="t139" href="#t139">139</a></span><span class="t">    <span class="nam">uris</span> <span class="op">=</span> <span class="nam">value_uris</span><span class="op">(</span><span class="nam">annotations</span><span class="op">.</span><span class="nam">pairs</span><span class="op">)</span>&nbsp;</span><span class="r"><label for="ctxs139" class="ctx">(empty)</label></span></p>
     <p class="run"><span class="n"><a id="t140" href="#t140">140</a></span><span class="t">    <span class="nam">settings</span><span class="op">:</span> <span class="nam">Settings</span> <span class="op">=</span> <span class="nam">request</span><span class="op">.</span><span class="nam">app</span><span class="op">.</span><span class="nam">state</span><span class="op">.</span><span class="nam">settings</span>&nbsp;</span><span class="r"><label for="ctxs140" class="ctx">(empty)</label></span></p>
-    <p class="run"><span class="n"><a id="t141" href="#t141">141</a></span><span class="t">    <span class="nam">prefix</span><span class="op">,</span> <span class="nam">root</span> <span class="op">=</span> <span class="nam">settings</span><span class="op">.</span><span class="nam">reserved_prefix</span><span class="op">,</span> <span class="nam">link_root</span><span class="op">(</span><span class="nam">request</span><span class="op">.</span><span class="nam">scope</span><span class="op">)</span>&nbsp;</span><span class="r"><label for="ctxs141" class="ctx">(empty)</label></span></p>
+    <p class="run"><span class="n"><a id="t141" href="#t141">141</a></span><span class="t">    <span class="nam">prefix</span><span class="op">,</span> <span class="nam">root</span> <span class="op">=</span> <span class="nam">links_root</span><span class="op">(</span><span class="nam">request</span><span class="op">)</span>&nbsp;</span><span class="r"><label for="ctxs141" class="ctx">(empty)</label></span></p>
     <p class="pln"><span class="n"><a id="t142" href="#t142">142</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t143" href="#t143">143</a></span><span class="t">    <span class="key">def</span> <span class="nam">read</span><span class="op">(</span>&nbsp;</span><span class="r"><label for="ctxs143" class="ctx">(empty)</label></span></p>
     <p class="run run2"><span class="n"><a id="t144" href="#t144">144</a></span><span class="t">        <span class="nam">connection</span><span class="op">:</span> <span class="nam">sqlite3</span><span class="op">.</span><span class="nam">Connection</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
@@ -287,7 +287,7 @@
             <a class="nav" href="z_be91e90b682b6cbb_imports_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.17.3">coverage.py v7.17.3</a>,
-            created at 2026-12-31 09:19 +0000
+            created at 2027-01-01 00:45 +0000
         </p>
     </div>
 </footer>
