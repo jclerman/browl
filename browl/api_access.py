@@ -17,7 +17,7 @@ from browl.api import VERSION_PATH
 from browl.api_tokens import tokens_needed
 from browl.auth import sign_in_again_href
 from browl.oauth import offers_sign_in
-from browl.pages import API_ACCESS_PATH, absolute_url, mcp_url, route_href, templates
+from browl.pages import API_ACCESS_PATH, API_SECTION, absolute_url, mcp_url, route_href, templates
 from browl.settings import Settings
 
 router = APIRouter()
@@ -62,7 +62,7 @@ async def api_access_page(request: Request) -> HTMLResponse:
             "api_docs": route_href(request, "api_swagger_ui"),
             "mcp_url": mcp_url(request.app),
             "mcp_tools": route_href(request, "mcp_tools_page"),
-            "tokens": route_href(request, "tokens_page"),
+            "tokens": route_href(request, API_SECTION.tokens_page),
             "sign_in": sign_in_again_href(request),
             "auth_disabled": settings.auth_disabled,
             "access_needed": tokens_needed(settings),

@@ -1197,8 +1197,8 @@ code {
   }
 }
 
-/* The admin pages' links (`admin/_nav.html`), the page shown in bold. */
-.admin-nav ul {
+/* The tabs of a section of browl's own pages (`_section_tabs.html`), the page shown in bold. */
+.section-tabs ul {
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-4);
@@ -1207,7 +1207,7 @@ code {
   padding: 0;
 }
 
-.admin-nav a[aria-current="page"] {
+.section-tabs a[aria-current="page"] {
   color: inherit;
   font-weight: bold;
   text-decoration: none;

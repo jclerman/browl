@@ -12,6 +12,9 @@ In the settings for this server, add the header <code>Authorization</code> with 
 {%- endmacro %}
 {% block title %}API access{% endblock %}
 {% block content %}
+{% if role is not none %}
+{% set section, current = API_SECTION, "api_access_page" %}{% include "_section_tabs.html" %}
+{% endif %}
 <div class="api-access">
 <h1>API access</h1>
 <p>Programs can read this site's ontology as JSON, through its API at <code dir="ltr">{{ api_url }}</code>.
@@ -25,7 +28,7 @@ In the settings for this server, add the header <code>Authorization</code> with 
 <p><code dir="ltr">curl -H "Authorization: Bearer browl_…" "{{ api_url }}/classes"</code></p>
 <h2>Getting a token</h2>
 {% if role is not none %}
-<p>Your account has access. Create and revoke your tokens on the <a href="{{ tokens }}">API tokens</a> page.</p>
+<p>Your account has access. Create and revoke your tokens on the <a href="{{ tokens }}">{{ TOKENS_LABEL }}</a> page.</p>
 {% if frame.is_admin and contact is none %}
 <p class="note">Only admins see this: visitors aren't told how to contact you for access. To tell them, set
   <code>ACCESS_CONTACT</code> to an email address or a URL.</p>
@@ -60,7 +63,8 @@ In the settings for this server, add the header <code>Authorization</code> with 
     above, but there's no token to copy. Either sign in right away, if your assistant's settings offer it (in Claude
     Code, enter <code>/mcp</code> and choose the server), or just ask a question: when the assistant first needs access,
     it asks you to sign in. This site then shows which assistant is asking, and you approve it. You can disconnect it at
-    any time{% if role is not none %}, on the <a href="{{ tokens }}">API tokens</a> page{% endif %}.</li>
+    any time{% if role is not none %}, in the list of <a href="{{ tokens }}#assistants">connected AI assistants</a>
+    {%- endif %}.</li>
   <li><b>Use an API token:</b> best for scripts and services, and for assistants that can't sign in.
     {{ token_setting() }}</li>
 </ul>

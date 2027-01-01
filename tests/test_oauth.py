@@ -501,6 +501,15 @@ def test_session_ended(site: Site) -> None:
     assert site.decide(url, "approve", USER, Authorization=f"Bearer {token}").status_code == 403
 
 
+def test_approval_links_tokens(site: Site) -> None:
+    """Check that the approval page sends a user or an admin to the API section to disconnect an assistant (U-66)."""
+    for account in (USER, SEED_ADMIN):
+        site.sign_in(account)
+        text = site.client.get(site.ask()).text
+        assert '<a href="/_browl/api-access/tokens">Tokens &amp; Connections</a>' in text
+        assert TOKENS_PAGE not in text
+
+
 def test_no_role(site: Site) -> None:
     """Check that an account with no role gets no token, and is told how to get access, without any fetch."""
     site.sign_in(VISITOR)

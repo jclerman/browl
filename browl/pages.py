@@ -64,6 +64,34 @@ FastAPI parses a `Form()` body before the dependencies run, so before `require_a
 bound what anyone, signed in or not, can make it read."""
 
 
+class Tab(NamedTuple):
+    """A tab of a section of browl's own pages.
+
+    Attributes:
+        route: The name of its page's route.
+        label: Its link text.
+    """
+
+    route: str
+    label: str
+
+
+class Section(NamedTuple):
+    """A section of browl's own pages, which the navigation bar links, with tabs (`_section_tabs.html`).
+
+    Attributes:
+        path: Its path under the reserved prefix, which its tabs' pages are at or under.
+        name: The navigation bar's link to it, and its tabs' accessible name.
+        tabs: Its tabs, in order.
+        tokens_page: The route of its Tokens & Connections tab, which each section has (`browl.api_tokens`).
+    """
+
+    path: str
+    name: str
+    tabs: tuple[Tab, ...]
+    tokens_page: str
+
+
 class TreePage(NamedTuple):
     """A hierarchy's tree page.
 
@@ -159,6 +187,30 @@ SEARCH_PATH = "search"
 API_ACCESS_PATH = "api-access"
 """The path under the reserved prefix of the page that says how to get API access (`browl.api_access`), which the
 navigation bar links, and the API's refusals name."""
+
+TOKENS_LABEL = "Tokens & Connections"
+"""The tab of a user's API tokens and connected AI assistants, in both sections, and the pages' links to it."""
+
+API_SECTION = Section(
+    API_ACCESS_PATH,
+    "API",
+    (Tab("api_access_page", "Overview"), Tab("api_tokens_page", TOKENS_LABEL)),
+    "api_tokens_page",
+)
+"""The API section, for everyone; its tabs are for those with a role."""
+
+ADMIN_SECTION = Section(
+    "admin",
+    "Admin",
+    (
+        Tab("upload_page", "Upload"),
+        Tab("job_status", "Status"),
+        Tab("users_page", "Users"),
+        Tab("tokens_page", TOKENS_LABEL),
+    ),
+    "tokens_page",
+)
+"""The admin section, for admins only."""
 
 MCP_PATH = "mcp"
 """The MCP endpoint's path under the reserved prefix (`browl.mcp_endpoint`), which AI assistants connect to."""
@@ -344,6 +396,16 @@ def href(request: Request, path: str, fragment: str | None = None) -> str:
     return join_link(link_base(request), path, fragment)
 
 
+def return_path(request: Request) -> str | None:
+    """Return where signing in from a refusal of a request returns to, as a path from the app's root.
+
+    None if its route doesn't say (`request.state.return_path`). One whose own address can't be opened again, such as a
+    form's, has to.
+    """
+    path: str | None = getattr(request.state, "return_path", None)
+    return path
+
+
 def route_href(request: Request, name: str, query: Mapping[str, str] | None = None) -> str:
     """Return a link (`href`) to a named route, with query parameters if given."""
     link = href(request, request.app.url_path_for(name))
@@ -459,17 +521,17 @@ def frame_role(request: Request) -> FrameRole:
 def _own_links(request: Request, role: Role | None) -> list[tuple[str, str, bool]]:
     """Return the links of browl's own pages, each its URL, its label, and whether the page shown is one of its pages.
 
-    "API", for everyone, is for the API access page and the MCP tools page, and for a user, their API tokens page too.
-    For an admin, that's one of the admin pages, which "Admin" is for.
+    "API", for everyone, is for the API section and the MCP tools page; "Admin", for an admin, for the admin one. A user
+    has no admin section, so at its tokens page's address, which shows them their own tokens, "API" is marked.
     """
     path = app_path(request.scope)
     api_pages = [str(request.app.url_path_for(name)) for name in ("api_access_page", "mcp_tools_page")]
     if role is Role.USER:
-        api_pages.append(str(request.app.url_path_for("tokens_page")))
-    links = [(route_href(request, "api_access_page"), "API", is_under_any(path, api_pages))]
+        api_pages.append(str(request.app.url_path_for(ADMIN_SECTION.tokens_page)))
+    links = [(route_href(request, "api_access_page"), API_SECTION.name, is_under_any(path, api_pages))]
     if role is Role.ADMIN:
-        admin_pages = f"/{request.app.state.settings.reserved_prefix}/admin"
-        links.append((route_href(request, "upload_page"), "Admin", is_under(path, admin_pages)))
+        admin_pages = f"/{request.app.state.settings.reserved_prefix}/{ADMIN_SECTION.path}"
+        links.append((route_href(request, "upload_page"), ADMIN_SECTION.name, is_under(path, admin_pages)))
     return links
 
 
@@ -492,6 +554,7 @@ def frame_context(request: Request) -> dict[str, object]:
         (href(request, f"{reserved}/{INDIVIDUALS_PATH}"), INDIVIDUALS_LABEL, current == INDIVIDUALS_PATH),
     ]
     own_links = _own_links(request, role.role)
+    returns_to = return_path(request)
     return {
         "frame": {
             "name": link.name,
@@ -506,7 +569,7 @@ def frame_context(request: Request) -> dict[str, object]:
             "own_links": own_links,
             "is_admin": role.role is Role.ADMIN,
             "signed_in": role.signed_in,
-            "sign_in": route_href(request, "sign_in"),
+            "sign_in": route_href(request, "sign_in", {"next": returns_to} if returns_to is not None else None),
             "sign_out": route_href(request, "sign_out"),
             "title_end": isolate(link.title) if link.title is not None else SITE_NAME,
             "load": link.load,
@@ -530,6 +593,9 @@ templates.env.filters["visible_iri"] = visible_iri
 templates.env.tests["linkable_web_iri"] = is_linkable_web_iri
 templates.env.globals.update(
     static_url=static_url,
+    API_SECTION=API_SECTION,
+    ADMIN_SECTION=ADMIN_SECTION,
+    TOKENS_LABEL=TOKENS_LABEL,
     manchester_lines=manchester_lines,
     MAX_IRI_CHARS=MAX_IRI_CHARS,
     MAX_LITERAL_CHARS=MAX_LITERAL_CHARS,

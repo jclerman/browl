@@ -321,7 +321,8 @@ def create_app(
     app.include_router(auth.router, prefix=reserved)
     app.include_router(admin.router, prefix=reserved)
     app.include_router(users_page.router, prefix=reserved)
-    app.include_router(api_tokens.router, prefix=reserved)
+    for section in (pages.API_SECTION, pages.ADMIN_SECTION):
+        app.include_router(api_tokens.section_router(section), prefix=reserved)
     app.include_router(api_access.router, prefix=reserved)
     app.include_router(mcp_page.router, prefix=reserved)
     app.router.routes.append(Route(f"{reserved}/{MCP_PATH}", mcp_endpoint.Endpoint(), name="mcp_endpoint"))

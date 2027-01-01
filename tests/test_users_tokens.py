@@ -367,7 +367,7 @@ def test_role_lost_during_request(
     kind = "application/json" if is_api else "application/x-www-form-urlencoded"
     response = client.post(path, content=body(), headers=SAME_SITE | {"Content-Type": kind})
     assert response.status_code == (404 if path == REVOKE and not removed else 403)
-    assert is_api or ("<h1>API tokens</h1>" in response.text) != removed
+    assert is_api or ("<h1>API tokens and MCP connections</h1>" in response.text) != removed
     assert everything(store) == [row]
     assert "someone&#39;s" not in response.text and "token-owner" not in response.text
     assert VISITOR not in [each.email for each in store.accounts.listed()]

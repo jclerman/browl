@@ -36,6 +36,7 @@ from browl.pages import (
     is_under,
     is_under_any,
     link_root,
+    return_path,
     route_href,
     same_origin,
     templates,
@@ -385,6 +386,8 @@ def auth_page(
 ) -> Response:
     """Return a page saying why sign-in failed or a page was refused, with a link to sign in (`sign_in_again_href`).
 
+    Signing in returns to where the route says, if it does (`browl.pages.return_path`).
+
     Args:
         request: The request.
         title: The page's title.
@@ -399,7 +402,7 @@ def auth_page(
         {
             "title": title,
             "message": message,
-            "sign_in": sign_in_again_href(request),
+            "sign_in": sign_in_again_href(request, return_path(request)),
             "api_access": api_access,
         },
         status_code=status_code,
