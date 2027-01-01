@@ -44,7 +44,7 @@ from fastapi import APIRouter, Depends, FastAPI, Form, HTTPException, Request, R
 from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.datastructures import ImmutableMultiDict
 
-from browl.accounts import NotAllowedError
+from browl.accounts import AccountStore, NotAllowedError
 from browl.api_tokens import refused, tokens_needed
 from browl.auth import SignInRequiredError, requested_path, sign_in_again_href
 from browl.connections import (
@@ -543,7 +543,7 @@ async def authorize(
         return _no_access(request)
     clients: Clients = request.app.state.oauth_clients
     try:
-        document = await clients.get(request.query_params.get("client_id", ""))
+        document = await clients.get(request.query_params.get("client_id", ""), AccountStore.key(user))
     except ClientError as error:
         return _refusal(request, str(error))
     server, asked = _Server(request.app, document), _Request(request, request.query_params)

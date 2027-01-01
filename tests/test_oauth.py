@@ -1,11 +1,16 @@
 """Tests for connecting AI assistants by signing in (P-92; U-63; DESIGN.md §2.11)."""
 
 import ast
+import asyncio
 import base64
 import hashlib
 import json
+import socket
 import sqlite3
+import ssl
+import threading
 from collections.abc import Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,6 +22,9 @@ import anyio
 import httpcore2
 import httpx2
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 
 import browl
 import browl.connections
@@ -43,18 +51,29 @@ from browl.jobs import STATE_DB
 from browl.mcp_tools import TOOLS
 from browl.oauth import MAX_REQUEST_CHARS
 from browl.oauth_clients import (
+    FETCHES_PER_ACCOUNT,
     FETCHES_PER_MINUTE,
     MAX_DOCUMENT_BYTES,
     ClientError,
     Clients,
-    PublicBackend,
     check_client_id,
     fetch_document,
-    is_public,
     parse_document,
 )
 from browl.pages import CONTENT_SECURITY_POLICY
-from tests.helpers import AUTH_ON, SEED_ADMIN, TestClient, load_onto, make_app, session_cookie
+from tests.helpers import (
+    AUTH_ON,
+    SEED_ADMIN,
+    WAIT_S,
+    StaticServer,
+    TestClient,
+    load_onto,
+    make_app,
+    session_cookie,
+    until,
+)
+
+pytestmark = pytest.mark.anyio
 
 SITE = "https://example.org"
 MCP = "/_browl/mcp"
@@ -742,40 +761,54 @@ def test_redirects_allowed() -> None:
         assert not document.allows(refused), refused
 
 
-@pytest.mark.parametrize(
-    ("address", "public"),
-    [
-        ("93.184.215.14", True),
-        ("2606:4700::1111", True),
-        *(
-            (address, False)
-            for address in (
-                *("127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0"),
-                *("224.0.0.1", "255.255.255.255", "::1", "::", "fe80::1", "fc00::1", "ff02::1", "::ffff:10.0.0.1"),
-                *("64:ff9b::a00:1", "2002:a00:1::", "2001:0:a00:1::", "::7f00:1"),
-            )
-        ),
-    ],
-)
-def test_public_addresses(address: str, public: bool) -> None:
-    """Check which addresses are public, those that stand for an IPv4 address included."""
-    assert is_public(address) is public
+class Internet:
+    """The network as `fetch_document` finds it, where every name has the same addresses, and each gives one answer.
 
+    Attributes:
+        addresses: What a name resolves to.
+        answer: What a server answers; None if it refuses to connect.
+        silent: The addresses that never answer.
+        released: Set for lookups to finish, as they do unless a test clears it; it must set it again, or the event
+            loop may wait for them.
+        looked_up: The names looked up.
+        connected: The hosts connected to, or tried.
+    """
 
-class Network(httpcore2.AsyncNetworkBackend):
-    """A network where every connection gets the same answer, or none, recording where it went."""
-
-    def __init__(self, answer: bytes | None = b"") -> None:
-        """Set the answer."""
-        self.answer = answer
+    def __init__(self) -> None:
+        """Start with one server, at a public address, that refuses to connect."""
+        self.addresses = ["93.184.215.14"]
+        self.answer: bytes | None = None
+        self.silent: set[str] = set()
+        self.released = threading.Event()
+        self.released.set()
+        self.looked_up: list[str] = []
         self.connected: list[str] = []
 
-    async def connect_tcp(self, host: str, *args: Any, **kwargs: Any) -> httpcore2.AsyncNetworkStream:
-        """Connect, unless there's no answer."""
+    def look_up(self, host: str, port: int, *args: object, **kwargs: object) -> list[tuple[object, ...]]:
+        """Return a name's addresses, as `socket.getaddrinfo` does."""
+        self.looked_up.append(host)
+        self.released.wait()
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port)) for address in self.addresses]
+
+    async def connect(self, host: str, port: int, timeout: float | None, *args: Any) -> httpcore2.AsyncNetworkStream:
+        """Connect to a host, as `httpcore2.AnyIOBackend.connect_tcp` does."""
         self.connected.append(host)
+        if host in self.silent:
+            with anyio.move_on_after(timeout):
+                await anyio.sleep_forever()
+            raise httpcore2.ConnectTimeout
         if self.answer is None:
             raise httpcore2.ConnectError("refused")
         return httpcore2.AsyncMockStream([self.answer])
+
+
+@pytest.fixture
+def internet(monkeypatch: pytest.MonkeyPatch) -> Internet:
+    """Return a fake internet, which everything from name lookups up uses as in production."""
+    fake = Internet()
+    monkeypatch.setattr(socket, "getaddrinfo", fake.look_up)
+    monkeypatch.setattr(httpcore2.AnyIOBackend, "connect_tcp", staticmethod(fake.connect))
+    return fake
 
 
 @pytest.mark.parametrize(
@@ -787,19 +820,12 @@ class Network(httpcore2.AsyncNetworkBackend):
         (["10.0.0.1", "93.184.215.14"], ["93.184.215.14"]),
     ],
 )
-@pytest.mark.anyio
-async def test_fetch_public_only(addresses: list[str], connected: list[str]) -> None:
+async def test_fetch_public_only(internet: Internet, addresses: list[str], connected: list[str]) -> None:
     """Check that only a public address is connected to, by the address that was checked, not by the name."""
-    network = Network(answer=None)
-    lookups: list[str] = []
-
-    async def resolve(host: str, port: int) -> list[str]:
-        lookups.append(host)
-        return addresses
-
+    internet.addresses = addresses
     with pytest.raises(ClientError, match=r"Couldn't read what claude\.ai says"):
-        await fetch_document(CODE_CLIENT, PublicBackend(network, resolve))
-    assert (network.connected, lookups) == (connected, ["claude.ai"])
+        await Clients().get(CODE_CLIENT, USER)
+    assert (internet.connected, internet.looked_up) == (connected, ["claude.ai"])
 
 
 def http(status: str, body: bytes, headers: str = "") -> bytes:
@@ -817,32 +843,107 @@ def http(status: str, body: bytes, headers: str = "") -> bytes:
         (b"nonsense", None),
     ],
 )
-@pytest.mark.anyio
-async def test_fetch_limits(answer: bytes, body: bytes | None) -> None:
+async def test_fetch_limits(internet: Internet, answer: bytes, body: bytes | None) -> None:
     """Check that redirects aren't followed, and that what's too large or isn't an answer is refused."""
-    network = Network(answer)
+    internet.answer = answer
     if body is not None:
-        assert await fetch_document(CODE_CLIENT, network) == body
+        assert await fetch_document(CODE_CLIENT) == body
     else:
         with pytest.raises(ClientError):
-            await fetch_document(CODE_CLIENT, network)
-    assert network.connected == ["claude.ai"]
+            await fetch_document(CODE_CLIENT)
+    assert internet.looked_up == ["claude.ai"] and len(internet.connected) == 1
 
 
-@pytest.mark.anyio
-async def test_fetch_time_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_fetch_time_limit(internet: Internet, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that a name that takes too long to look up is given up on."""
     monkeypatch.setattr(browl.oauth_clients, "FETCH_TIMEOUT_S", 0.01)
+    internet.released.clear()
+    try:
+        with anyio.fail_after(WAIT_S), pytest.raises(ClientError):
+            await fetch_document(CODE_CLIENT)
+    finally:
+        internet.released.set()
 
-    async def resolve(host: str, port: int) -> list[str]:
-        await anyio.sleep_forever()
-        raise AssertionError
 
-    with pytest.raises(ClientError):
-        await fetch_document(CODE_CLIENT, PublicBackend(Network(), resolve))
+async def test_slow_lookups_apart(internet: Internet) -> None:
+    """Check that lookups that don't finish hold up none of the site's other work in threads, here with just one."""
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(1))
+    internet.released.clear()
+    clients = Clients()
+    fetches = [asyncio.create_task(clients.get(f"https://{name}.example/client", name)) for name in ("a", "b")]
+    try:
+        await until(lambda: len(internet.looked_up) == 2, "both lookups")
+        assert await asyncio.wait_for(asyncio.to_thread(lambda: "done"), WAIT_S) == "done"
+    finally:
+        internet.released.set()
+        assert all(isinstance(each, ClientError) for each in await asyncio.gather(*fetches, return_exceptions=True))
 
 
-@pytest.mark.anyio
+async def test_fetch_tries_next_address(internet: Internet, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that an address that never answers, as where IPv6 doesn't work, leaves time for the host's others."""
+    monkeypatch.setattr(browl.oauth_clients, "ADDRESS_TIMEOUT_S", 0.01)
+    internet.addresses = ["2606:4700::1111", "93.184.215.14"]
+    internet.silent = {"2606:4700::1111"}
+    internet.answer = http("200 OK", b"{}")
+    assert await fetch_document(CODE_CLIENT) == b"{}"
+    assert internet.connected == internet.addresses
+
+
+def certificate(path: Path, host: str) -> Path:
+    """Write a new self-signed certificate for a host, with its key, to a file."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, host)])
+    now = datetime.now(UTC)
+    made = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName(host)]), critical=False)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    pem = serialization.Encoding.PEM
+    private = key.private_bytes(pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    path.write_bytes(private + made.public_bytes(pem))
+    return path
+
+
+@pytest.mark.parametrize(
+    ("host", "trusted", "fetched"),
+    [("claude.ai", True, True), ("evil.example", True, False), ("claude.ai", False, False)],
+)
+async def test_fetch_checks_certificate(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, host: str, trusted: bool, fetched: bool
+) -> None:
+    """Check that a document is taken only from a server with a trusted certificate for the name, over real TLS."""
+    used = certificate(tmp_path / "used.pem", host)
+    monkeypatch.setenv("SSL_CERT_FILE", str(used if trusted else certificate(tmp_path / "other.pem", host)))
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(used)
+    server = StaticServer(context)
+    server.page(urlsplit(CODE_CLIENT).path, "{}", "application/json")
+    connect = httpcore2.AnyIOBackend.connect_tcp
+
+    async def connect_here(self: httpcore2.AnyIOBackend, address: str, port: int, *args: Any) -> Any:
+        return await connect(self, "127.0.0.1", urlsplit(server.url).port or 0, *args)
+
+    monkeypatch.setattr(socket, "getaddrinfo", Internet().look_up)
+    monkeypatch.setattr(httpcore2.AnyIOBackend, "connect_tcp", connect_here)
+    try:
+        if fetched:
+            assert await fetch_document(CODE_CLIENT) == b"{}"
+        else:
+            with pytest.raises(ClientError) as refused:
+                await fetch_document(CODE_CLIENT)
+            assert "CERTIFICATE_VERIFY_FAILED" in repr(refused.value.__cause__)
+    finally:
+        server.close()
+
+
 async def test_documents_kept(monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that a document is kept for a while, an invalid one isn't, and the rate and the number are limited."""
     now = [1000.0]
@@ -857,14 +958,36 @@ async def test_documents_kept(monkeypatch: pytest.MonkeyPatch) -> None:
     clients = Clients(fetch)
     url = "https://a.example/{}".format
     for name in ("1", "1", "2", "1", "3", "2", "1"):
-        await clients.get(url(name))
+        await clients.get(url(name), USER)
     assert fetched == [url(name) for name in ("1", "2", "3", "1")]
     now[0] += browl.oauth_clients.CACHE_SECONDS
-    await clients.get(url("1"))
+    await clients.get(url("1"), USER)
     assert len(fetched) == 5
-    for _ in range(FETCHES_PER_MINUTE - 5):
+    for account in range(FETCHES_PER_MINUTE - 5):
         with pytest.raises(ClientError, match="isn't valid"):
-            await clients.get(url("bad"))
+            await clients.get(url("bad"), str(account))
     with pytest.raises(ClientError, match="More assistants"):
-        await clients.get(url("bad"))
+        await clients.get(url("bad"), OTHER)
     assert len(fetched) == FETCHES_PER_MINUTE
+
+
+async def test_account_fetch_limit() -> None:
+    """Check that an account can't use up the fetches that others need, and still gets a document that's kept."""
+    fetched: list[str] = []
+
+    async def fetch(client_id: str) -> bytes:
+        fetched.append(client_id)
+        return b"" if "bad" in client_id else json.dumps({"client_id": client_id}).encode()
+
+    clients = Clients(fetch)
+    good, bad = "https://a.example/good", "https://a.example/bad"
+    await clients.get(good, USER)
+    for _ in range(FETCHES_PER_ACCOUNT - 1):
+        with pytest.raises(ClientError, match="isn't valid"):
+            await clients.get(bad, USER)
+    with pytest.raises(ClientError, match="You've tried"):
+        await clients.get(bad, USER)
+    assert len(fetched) == FETCHES_PER_ACCOUNT < FETCHES_PER_MINUTE
+    await clients.get(good, USER)
+    with pytest.raises(ClientError, match="isn't valid"):
+        await clients.get(bad, OTHER)

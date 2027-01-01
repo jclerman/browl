@@ -35,7 +35,6 @@ from browl.imports import (
     fetch_client,
     imports_stage,
     invalid_iris_reason,
-    is_public,
     list_rdf_imports,
     log_found,
     unsupported_tags_reason,
@@ -820,40 +819,6 @@ async def test_riot_limits(
     monkeypatch.setattr(browl.imports, "run_process", run_process)
     with pytest.raises(StageError, match=match):
         await list_rdf_imports(tmp_path / "o.ttl", FileSyntax.TURTLE, settings)
-
-
-@pytest.mark.parametrize(
-    ("address", "public"),
-    [
-        ("8.8.8.8", True),
-        ("2606:4700::1111", True),
-        ("127.0.0.1", False),
-        ("10.1.2.3", False),
-        ("172.16.0.1", False),
-        ("192.168.1.1", False),
-        ("169.254.169.254", False),
-        ("100.64.0.1", False),
-        ("0.0.0.0", False),
-        ("224.0.0.1", False),
-        ("::1", False),
-        ("fe80::1", False),
-        ("fc00::1", False),
-        ("::ffff:127.0.0.1", False),
-        ("::ffff:8.8.8.8", True),
-        ("2002:7f00:1::", False),  # 6to4 for 127.0.0.1
-        ("2002:0808:0808::", False),  # 6to4 isn't globally reachable, whatever it embeds
-        ("64:ff9b::a9fe:a9fe", False),  # NAT64 for 169.254.169.254
-        ("64:ff9b::808:808", True),
-        ("::7f00:1", False),  # IPv4-compatible 127.0.0.1
-        ("::808:808", True),
-        ("::ffff:0:a9fe:a9fe", False),  # IPv4-translated 169.254.169.254
-        ("::ffff:0:808:808", True),
-        ("fec0::1", False),  # deprecated site-local
-    ],
-)
-def test_is_public(address: str, public: bool) -> None:
-    """Check which addresses imports may be fetched from."""
-    assert is_public(ipaddress.ip_address(address)) is public
 
 
 @pytest.mark.parametrize(

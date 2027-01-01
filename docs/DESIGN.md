@@ -4018,10 +4018,14 @@ apart from signing in to browl with Google: the assistant learns nothing of it.
   `client_id` is the URL of a document that lists where the browser may return to: an `https` address, matched exactly,
   or one on the user's computer, on any port, `localhost` included, which Claude Code needs. URLs must be in the
   normalized form, so that browl and browsers agree on the host.
-  - **Fetching it** could be abused to reach private servers. browl looks the name up once, and connects to an address
-    that it checked is public, so a name that changes meanwhile gains nothing. It takes only `https` on port 443,
-    follows no redirects, uses no outgoing proxy, and limits the size (10 KB), the time (5 seconds) and the rate (30 a
-    minute). Only a signed-in account with a role gets as far. A document is kept for 5 minutes.
+  - **Fetching it** could be abused to reach private servers, so browl connects only to public addresses, by the guard
+    that imports use (`browl.public_network`, [2.4](#24-load-pipeline)): it looks the name up once, and connects to an
+    address that it checked, so a name that changes meanwhile gains nothing. It takes only `https` on port 443, follows
+    no redirects, uses no outgoing proxy, and limits the size (10 KB) and the time (5 seconds, and 1 for each address,
+    so one that never answers, as where IPv6 doesn't work, leaves time for others). Only a signed-in account with a role
+    gets as far. An account may cause 5 fetches a minute, and all together 30. Names are looked up in a few threads of
+    their own: a lookup can't be stopped, so slow name servers could otherwise use up the threads that the whole site
+    shares. A document is kept for 5 minutes.
 - **Codes and tokens** are opaque random values of 256 bits each, from Python's `secrets`; OAuth asks that guessing one
   succeed with a probability of at most 2^-128 (RFC 6749 §10.10), and a random UUID, as in API tokens, has 122 random
   bits. The prefixes `browl_mcp_code_`, `browl_mcp_access_` and `browl_mcp_refresh_` make a leaked one recognizable, and
