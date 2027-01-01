@@ -15,6 +15,7 @@ menu).
 - [When a load fails](#when-a-load-fails)
 - [Managing users](#managing-users)
 - [The JSON API and its tokens](#the-json-api-and-its-tokens)
+- [Connected AI assistants](#connected-ai-assistants)
 - [Creating a token for a user](#creating-a-token-for-a-user)
 - [Managing users with a script](#managing-users-with-a-script)
 - [The API docs](#the-api-docs)
@@ -392,6 +393,15 @@ A text can have up to 100,000 characters, unless the site's operator changed tha
 refused with a 413. If there's too much to give for a text, `next_offset` isn't null: send the text again from that
 offset on for the rest, and add it to the offsets you get. If the site is busy with other long texts, you get a 503,
 at once if many are waiting already; try again after the seconds in its `Retry-After`.
+
+## Connected AI assistants
+
+Users can [connect an AI assistant by signing in](user.md#give-it-access-by-signing-in), instead of using a token. The
+API tokens page lists the connected assistants below the tokens: you see everyone's, and can disconnect your own and
+those of users who aren't admins. Each is named by the site it's from, such as `claude.ai`.
+
+An assistant can only read the ontology, through the MCP server, whatever its user's role. Removing a user disconnects
+their assistants at once.
 
 ## Creating a token for a user
 

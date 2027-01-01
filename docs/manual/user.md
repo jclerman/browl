@@ -391,13 +391,46 @@ AI assistants, such as chat apps and coding agents, can search and read the onto
 Context Protocol. You can then ask questions in your own words, such as "what are the parts of the heart?" or "which
 terms does this report mention?" The assistant can only read, and links the entities it names to their pages.
 
-The **API access** page gives the address of the site's MCP server, `https://your.site/_browl/mcp`. The assistant needs
-an API token to do more than describe the ontology: get one as for [the JSON API](#using-the-json-api), a read-only one.
-Put it in the assistant's settings, never in a chat. The assistant reads the ontology's text as it is, whoever wrote it,
-so if it has other tools too, have it ask you before it acts with them.
+The assistant reads the ontology's text as it is, whoever wrote it, so if it has other tools too, have it ask you before
+it acts with them.
 
-- **Claude Code:** run this, with your site's address and your token. Without `--scope user`, it would work only in the
-  folder where you ran it:
+### Add the site to your assistant
+
+The **API access** page gives the address of the site's MCP server, `https://your.site/_browl/mcp`. Add it in the
+assistant's settings, as a remote or custom MCP server (in Claude's apps, a custom connector). In Claude Code, run this.
+Without `--scope user`, it would work only in the folder where you ran it:
+
+```sh
+claude mcp add --scope user --transport http ontology "https://your.site/_browl/mcp"
+```
+
+The assistant can now connect, list its tools, and describe the ontology. For the rest, it needs access.
+
+### Give it access by signing in
+
+This is the simplest way, with no token to copy. Your account needs access to the site, as for
+[the JSON API](#using-the-json-api). Do either of these:
+
+- **Sign in right away,** if the assistant's settings offer it. In Claude Code, enter `/mcp` and choose the server.
+- **Ask a question.** When the assistant first needs access, it asks you to sign in. Claude Code may tell you to use
+  `/mcp`.
+
+Your browser opens browl, which has you sign in, if you haven't, then shows which assistant is asking and where it
+returns to. Approve it only if you just asked for this. The assistant can then read the ontology, and nothing else, even
+if you're an admin.
+
+The **API tokens** page lists your connected assistants, each with a **Disconnect** button, which stops its access at
+once. One that goes unused for 30 days is disconnected by itself. If an assistant asks you to sign in again, just do so.
+
+ChatGPT should work this way too: browl does what OpenAI's docs describe, but we haven't tried it. An assistant that
+identifies itself in another way than by a web address (a Client ID Metadata Document) can't sign in; give it a token.
+
+### Give it access with an API token
+
+This suits scripts and services, and assistants that can't sign in. Get a read-only token, as for
+[the JSON API](#using-the-json-api), and put it in the assistant's settings, never in a chat.
+
+- **Claude Code:** run this, with your site's address and your token:
 
   ```sh
   claude mcp add --scope user --transport http ontology "https://your.site/_browl/mcp" --header "Authorization: Bearer browl_…"
@@ -409,11 +442,11 @@ so if it has other tools too, have it ask you before it acts with them.
 - **Codex, Gemini CLI, VS Code and Grok Build** (formerly Cursor) can send a token too, by their own docs: see what
   those say about remote MCP servers. We've tried only Claude Code. Any other assistant needs a setting for the server's
   headers, or for a bearer token.
-- **ChatGPT on the web** can't send a token, so it can't be used yet.
+- **ChatGPT on the web** can't send a token, so sign in instead.
 
-If the assistant says that a token is needed, its settings have none. If it can't connect at all, check the token: a
-wrong or revoked one is refused. The page `/_browl/mcp-tools` describes what the assistant can do, tool by tool, and is
-open to anyone.
+If the assistant says that it needs access, sign in, or check that its settings have the token. If it can't connect at
+all, check the token: a wrong or revoked one is refused. The page `/_browl/mcp-tools` describes what the assistant can
+do, tool by tool, and is open to anyone.
 
 ## When the site is loading or unavailable
 
