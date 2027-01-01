@@ -411,9 +411,11 @@ The assistant can now connect, list its tools, and describe the ontology. For th
 This is the simplest way, with no token to copy. Your account needs access to the site, as for
 [the JSON API](#using-the-json-api). Do either of these:
 
-- **Sign in right away,** if the assistant's settings offer it. In Claude Code, enter `/mcp` and choose the server.
+- **Sign in right away,** if the assistant's settings offer it. In Claude Code, enter `/mcp` and choose the server. In
+  Claude's apps, choose **OAuth** as the sign-in method when you add the connector.
 - **Ask a question.** When the assistant first needs access, it asks you to sign in. Claude Code may tell you to use
-  `/mcp`.
+  `/mcp`. Claude's apps show a **Connect** button, even if the connector's sign-in method is **No sign-in**, which
+  Claude may choose itself.
 
 Your browser opens browl, which has you sign in, if you haven't, then shows which assistant is asking and where it
 returns to. Approve it only if you just asked for this. The assistant can then read the ontology, and nothing else, even
