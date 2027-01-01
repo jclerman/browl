@@ -160,7 +160,7 @@ def main() -> None:
             if choice == USERS_CHOICE:
                 shoot(page, "admin-tokens-created")
         page.goto(f"{base}/_browl/admin/tokens")
-        shoot(page, "admin-tokens")
+        shoot(page, "admin-tokens", full_page=True)
 
         page.goto(base + HOME)
         shoot(page, "home")
