@@ -34,7 +34,7 @@ from browl.mcp_tools import MAX_SHOWN_ANNOTATIONS, MAX_TEXT_CHARS, SUBJECT_AXIOM
 from browl.pages import api_access_url, mcp_url
 from browl.precache.values import OBO_IN_OWL
 from browl.rdf import OWL, RDFS
-from browl.search import MAX_OFFSET
+from browl.search import MAX_CHUNKS, MAX_OFFSET, SearchBusyError, SearchTooLongError, SearchUnavailableError
 from tests import test_download
 from tests.helpers import (
     AUTH_ON,
@@ -43,6 +43,7 @@ from tests.helpers import (
     TestClient,
     derived_stage,
     endless,
+    fail_with,
     load_onto,
     make_app,
     ontology_ntriples,
@@ -585,10 +586,16 @@ def test_job_state_unreadable(
         ("get_entity", {}, "iri"),
         ("get_entity", {"iri": f"{SITE}/x", "page": 2}, "Page 2 is past the last. Ask for a lower page"),
         ("get_entity", {"iri": f"{SITE}/x", "page_size": 101}, "page_size"),
-        ("search", {"q": "x"}, "search has no argument q. It takes query, types, exact, deprecated, page, page_size."),
+        (
+            "search",
+            {"q": "x"},
+            "search has no argument q. It takes query, types, exact, any_order, deprecated, page, page_size.",
+        ),
         ("ontology_info", {"x": 1}, "ontology_info has no argument x. It takes no arguments."),
         ("search", {"query": "x", "page": 1_000_000}, "Search can't page past its first"),
         ("search", {"query": "x" * 5_000}, "The query isn't valid: too long"),
+        ("search", {"query": "x y", "exact": True, "any_order": True}, "exact and any_order can't both be true"),
+        ("search", {"query": "a b c d e f g h i j k", "any_order": True}, "at most 10 different words"),
         (
             "browse_hierarchy",
             {"iri": f"{SITE}/onto"},
@@ -948,6 +955,33 @@ def test_search_exact(data_dir: Path, query: str, exact: bool, names: list[str])
         annotation_values=[(iri, LABEL, name, "en") for iri, name in named.items()],
     ) as client:
         assert [each["name"] for each in get(client, "search", query=query, exact=exact)["results"]] == names
+
+
+def test_search_any_order(data_dir: Path) -> None:
+    """Check that `any_order` finds the words in another order, and that a search that needs it says so, just then."""
+    lobe = f"{SITE}/lobe"
+    with serving_entities(
+        [(lobe, CLASS)], names={lobe: ("lobe of lung", None)}, annotation_values=[(lobe, LABEL, "lobe of lung", "en")]
+    ) as client:
+        [found] = get(client, "search", query="lung lobe", any_order=True)["results"]
+        assert (found["name"], found["exact"]) == ("lobe of lung", False)
+        nothing = get(client, "search", query="lung lobe")
+        assert nothing["results"] == []
+        [tip] = nothing["omissions_and_tips"]
+        assert "any_order=true" in tip
+        too_many = " ".join(f"w{n}" for n in range(MAX_CHUNKS + 1))  # refused in any order
+        for arguments in ({"query": "kidney"}, {"query": "lung kidney", "any_order": True}, {"query": too_many}):
+            tips = get(client, "search", **arguments)["omissions_and_tips"]
+            assert len(tips) == 1 and "any_order" not in tips[0]
+
+
+@pytest.mark.parametrize("unavailable", [SearchBusyError(), SearchTooLongError()])
+def test_search_unavailable(
+    organs: TestClient, monkeypatch: pytest.MonkeyPatch, unavailable: SearchUnavailableError
+) -> None:
+    """Check that a search that can't be answered now says so, and to try again."""
+    monkeypatch.setattr(organs.app.state.search, "search", fail_with(unavailable))
+    assert str(unavailable) in error(organs, "search", query="wall heart", any_order=True)
 
 
 def test_search_past_limit(data_dir: Path) -> None:

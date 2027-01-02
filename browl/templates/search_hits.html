@@ -1,7 +1,7 @@
 {# A search hit (`browl.search_page.ShownHit`), laid out as DESIGN.md §2.9, Search, describes. #}
 {% from "links.html" import struck %}
-{# Text split around the query's match (`browl.search_page.Marked`). #}
-{% macro marked(text) %}{{ text.before }}{% if text.marked %}<mark>{{ text.marked }}</mark>{% endif %}{{ text.rest }}{% endmacro %}
+{# Text split around the query's matches (`browl.search_page.Marked`). #}
+{% macro marked(text) %}{{ text.before }}{% if text.marked %}<mark>{{ text.marked }}</mark>{% endif %}{{ text.rest }}{% for match, rest in text.later %}<mark>{{ match }}</mark>{{ rest }}{% endfor %}{% endmacro %}
 {# The matched value, if it isn't the name, then the entity's name, struck through if it's deprecated (`struck`). #}
 {% macro hit_text(hit) -%}
 <span class="hit-text">
@@ -9,6 +9,17 @@
   <bdi class="hit-term">{{ marked(hit.term) }}</bdi> <span class="hit-arrow" aria-hidden="true">→</span><span class="visually-hidden">, for</span> {% endif -%}
   <bdi class="hit-name">{% call struck(hit.link.deprecated) %}{{ marked(hit.name) }}{% endcall %}</bdi>
 </span>
+{%- endmacro %}
+{# What a page or the suggestions say if they list nothing, if it was in any order, why (`SearchRequest.reordered`,
+   `too_many_words`), or why they can't be given now (`unavailable`). `listed` and `offset` are the results page's, and
+   `stop` ends its "No matches". #}
+{% macro nothing_found(reordered, max_words, unavailable, listed=false, offset=0, stop="") -%}
+{% if unavailable is not none %}{{ unavailable }}
+{%- elif max_words is not none %}A search in any order takes at most {{ max_words }} different words.
+{%- elif listed %}No entities.
+{%- elif offset %}No more results.
+{%- elif reordered %}No matches. In any order, each word must be complete.
+{%- else %}No matches{{ stop }}{% endif %}
 {%- endmacro %}
 {# The autocomplete's option. #}
 {% macro hit_row(hit) -%}

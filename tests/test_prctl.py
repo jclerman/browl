@@ -1,4 +1,4 @@
-"""Tests for `browl.prctl`: what the web process and its render workers ask of Linux's kernel (DESIGN.md §2.1)."""
+"""Tests for `browl.prctl`: what the web process and its workers ask of Linux's kernel (DESIGN.md §2.1)."""
 
 import ctypes
 import errno

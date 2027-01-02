@@ -10,7 +10,7 @@ from collections.abc import Collection, Mapping, Sequence
 from typing import Annotated, Literal
 
 from fastapi import HTTPException, Query, Request, status
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
 
 from browl import enums
 from browl.api_models import (
@@ -58,7 +58,21 @@ from browl.overview import read_annotations_panel, read_axioms_panel, read_equiv
 from browl.pager import PageNotFoundError, page_count
 from browl.pages import TREES, TreePage, links_root, read_derived
 from browl.rdf import IRI
-from browl.search import MAX_COUNT, MAX_LIMIT, MAX_OFFSET, SearchBackend, SearchQuery, encodable
+from browl.requests_in_progress import while_connected
+from browl.search import (
+    MAX_CHUNKS,
+    MAX_COUNT,
+    MAX_LIMIT,
+    MAX_OFFSET,
+    MAX_QUERY_CHARS,
+    RETRY_AFTER_S,
+    SearchBackend,
+    SearchMatch,
+    SearchQuery,
+    SearchUnavailableError,
+    chunks,
+    encodable,
+)
 from browl.search_page import PAGE_SIZE as SEARCH_PAGE
 from browl.search_page import PropertyChoice, empty_choices, property_choices, read_ids
 from browl.settings import Settings
@@ -133,16 +147,24 @@ class ListParams(BaseModel):
     page_size: Annotated[int, Field(ge=1, le=MAX_LIST_PAGE, description="How many entities a page holds.")] = LIST_PAGE
 
 
+def _current_match(value: object) -> object:
+    """Return a `match=` value by its current name: `all` was `phrase`'s up to 0.4.0."""
+    return "phrase" if value == "all" else value
+
+
 class SearchParams(BaseModel):
     """The parameters of a search. Any other is refused, such as a misspelled filter, not ignored."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     q: str = Field(description="The text to find. To list entities without one, use `entities`.")
-    match: Literal["exact", "all"] = Field(
+    match: Annotated[SearchMatch, BeforeValidator(_current_match)] = Field(
         default="exact",
-        description="`exact`: values that are the whole text, ignoring case and accents; `all` adds values, or"
-        " their later words, that start with it, as the web search shows.",
+        description="`exact`: values that are the whole text, ignoring case and accents. `phrase` adds values that"
+        " have the text as a phrase, as the web search shows: its last word may be only the start of one, so"
+        " `heart mus` finds “heart muscle”. `any-order`: values that have all the text's words, each complete, in any"
+        " order; those that have them as a phrase come first. Only spaces separate words here, so `T-cell` is one. At"
+        f" most {MAX_CHUNKS} different words. `all` is a deprecated name for `phrase`.",
     )
     type: list[EntityType] | None = Field(
         default=None, description="The entity types to find, e.g. `class` or `object-property`; all if none."
@@ -569,13 +591,22 @@ async def read_searchable(
 
 
 async def read_search(request: Request, state: JobState, params: SearchParams) -> SearchPage:
-    """Return a page of search results, best first, each with the value and property it matched through."""
+    """Return a page of search results, best first, each with the value and property it matched through.
+
+    Raises:
+        ReadError: 400, the parameters aren't valid together; 404, the page is past the last; 503, the search can't be
+            answered now.
+        ClientDisconnect: The client has gone.
+    """
     offset = (params.page - 1) * params.page_size
     if offset > MAX_OFFSET:
         raise bad(f"Search can't page past its first {MAX_OFFSET} results.")
     settings: Settings = request.app.state.settings
     names = name_properties(settings)
     chosen = frozenset(params.property or ())
+    splits = params.match == "any-order" and len(params.q) <= MAX_QUERY_CHARS  # a longer one is refused below
+    if splits and len(chunks(params.q)) > MAX_CHUNKS:
+        raise bad(f"A search in any order takes at most {MAX_CHUNKS} different words.")
     try:
         query = SearchQuery(
             params.q,
@@ -584,7 +615,7 @@ async def read_search(request: Request, state: JobState, params: SearchParams) -
             order=tuple(names),
             entailed=params.values == "all",
             deprecated=params.deprecated,
-            exact=params.match == "exact",
+            match=params.match,
             limit=params.page_size,
             offset=offset,
             count_to=MAX_COUNT,
@@ -596,7 +627,11 @@ async def read_search(request: Request, state: JobState, params: SearchParams) -
     labels = {each.iri: each.label for each in await read_searchable(request, state, names, include_empty=bool(chosen))}
     if unknown := sorted(chosen - set(labels)):
         raise bad(f"Search has no such property: {', '.join(unknown)}.")
-    results = await backend.search(generation, query)
+    try:
+        results = await while_connected(request, backend.search(generation, query))
+    except SearchUnavailableError as error:
+        headers = {"Retry-After": str(RETRY_AFTER_S)}
+        raise ReadError(status.HTTP_503_SERVICE_UNAVAILABLE, str(error), headers=headers) from error
     count = 0 if results.count is None or not normalize(params.q) else results.count
     exact = count < MAX_COUNT
     if exact and params.page > page_count(count, params.page_size):

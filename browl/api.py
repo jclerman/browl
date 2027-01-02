@@ -510,18 +510,31 @@ class SearchablePropertiesParams(BaseModel):
     )
 
 
-@router.get("/search")
+@router.get(
+    "/search",
+    responses={
+        status.HTTP_503_SERVICE_UNAVAILABLE: {
+            "model": ErrorMessage,
+            "description": "No ontology is ready, the server is busy with other searches in any order, or the search"
+            " took too long",
+        }
+    },
+)
 async def search(request: Request, params: Annotated[SearchParams, Query()]) -> SearchPage:
     """Return a page of search results, best first, each with the value and property it matched through.
 
-    An entity whose IRI or CURIE the query is comes first. With `match=all`, the entities whose CURIEs start with it
+    An entity whose IRI or CURIE the query is comes first. With `match=phrase`, the entities whose CURIEs start with it
     follow the exact matches; after the value matches come those whose CURIE's local part starts with it, then, for a
-    query without a colon, those whose CURIE's prefix does.
+    query without a colon, those whose CURIE's prefix does. With `match=any-order`, the values that have the query's
+    words as a phrase come before those that have them in another order, and shorter values before longer ones.
 
     A search needs text: `entities`, and each type's own route, list entities without any, such as every deprecated
     one, in name order.
 
     The total counts at most `MAX_COUNT` results, and paging stops `MAX_OFFSET` results deep.
+
+    Searches of several words with `match=any-order` may have to wait for others to finish. If one has to wait too long,
+    or takes too long itself, the answer is 503, with `Retry-After`.
     """
     return await read_search(request, await request.app.state.jobs.current(), params)
 

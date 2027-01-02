@@ -47,6 +47,7 @@ from browl.api_reads import (
     ListParams,
     ListText,
     SearchParams,
+    bad,
     page_past,
     read_child_page,
     read_entity_annotations,
@@ -68,7 +69,7 @@ from browl.owl import AnyAxiom, manchester_text
 from browl.pager import page_count
 from browl.pages import cut_text, front_href, route_href
 from browl.rdf import IRI
-from browl.search import MAX_OFFSET
+from browl.search import MAX_CHUNKS, MAX_OFFSET, SearchMatch, chunks, reorderable
 from browl.tasks import task_group
 
 type NoSubject = Literal["none"]
@@ -611,6 +612,15 @@ async def search(
             " minds case or accents in names."
         ),
     ] = False,
+    any_order: Annotated[
+        bool,
+        Field(
+            description="true: find entities with a name or synonym that has all the words of the query, in any order,"
+            " so “lung lobe” finds “lobe of lung”. Each must be a complete word, the last one too. Only spaces separate"
+            f" words, so “T-cell” is one. It takes at most {MAX_CHUNKS} different words, and can't be used with"
+            " exact=true."
+        ),
+    ] = False,
     deprecated: Annotated[
         bool | None, Field(description="true: only deprecated entities; false: only current ones; null: both.")
     ] = None,
@@ -620,16 +630,24 @@ async def search(
     """Find entities by name, synonym, CURIE, ID or IRI, best match first.
 
     Use it to turn a word into the IRI that the other tools take. It matches text, not meanings, and words only in the
-    order given. For the entities in a sentence or a longer text, use find_mentions. Next, call get_entity with a
-    result's iri.
+    order given, unless any_order is true. For the entities in a sentence or a longer text, use find_mentions. Next,
+    call get_entity with a result's iri.
     """
     request = _request(context)
-    match: Literal["exact", "all"] = "exact" if exact else "all"
+    if exact and any_order:
+        raise bad("exact and any_order can't both be true. Set one of them to false.")
+    match: SearchMatch = "exact" if exact else "any-order" if any_order else "phrase"
     params = SearchParams(q=query, match=match, type=types, deprecated=deprecated, page=page, page_size=page_size)
     found = await read_search(request, await request.app.state.jobs.current(), params)
     notes = _Notes(request)
     if not found.items:
-        notes.add("Nothing matches. Try a synonym, a shorter query, or exact=false and no types.")
+        if not any_order and reorderable(chunks(query)):
+            notes.add(
+                "Nothing matches the words in this order. Try any_order=true with exact=false, to find names that have"
+                " them in any order. Or try a synonym, a shorter query, or no types."
+            )
+        else:
+            notes.add("Nothing matches. Try a synonym, a shorter query, or exact=false and no types.")
     next_page = _next(page, page_size, found.total)
     if next_page is not None and page * page_size > MAX_OFFSET:  # what `read_search` refuses
         next_page = None

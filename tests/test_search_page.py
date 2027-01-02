@@ -1,7 +1,9 @@
 """Tests for the search route (P-20, U-10, DESIGN.md §2.13): the autocomplete fragment and the full results page."""
 
+import html
 import html.parser
 import re
+import sqlite3
 import urllib.parse
 from collections.abc import Iterator, Sequence
 from dataclasses import replace
@@ -16,7 +18,17 @@ from browl.derived import NotCurrentError
 from browl.enums import EntityType, SearchMatchedBy
 from browl.pager import page_count
 from browl.rdf import IRI
-from browl.search import MAX_QUERY_CHARS, SearchHit, SearchQuery, SearchResults
+from browl.search import (
+    MAX_CHUNKS,
+    MAX_QUERY_CHARS,
+    SEARCH_LIMIT,
+    SearchBusyError,
+    SearchHit,
+    SearchQuery,
+    SearchResults,
+    SearchTooLongError,
+    SearchUnavailableError,
+)
 from browl.search_page import (
     COUNT_TO,
     LAST_PAGE,
@@ -28,7 +40,7 @@ from browl.search_page import (
     named_hit,
     value_offset,
 )
-from tests.helpers import Elements, TestClient, derived_stage, make_app
+from tests.helpers import Elements, TestClient, derived_stage, fail_with, make_app
 from tests.test_trees import loaded
 
 pytestmark = pytest.mark.usefixtures("data_dir")
@@ -43,6 +55,8 @@ SOURCE = f"{EX}source"
 LOOSE = f"{EX}loose"
 """An annotation property that's used but not declared."""
 SEARCH = "/_browl/search"
+ANY_ORDER = ("match", "any-order")
+"""The parameter that matches the query's words in any order."""
 ENTAILED = ("sub_property_values", "true")
 """The parameter that counts values entailed through sub-properties, as the search page's switch submits it."""
 
@@ -674,6 +688,9 @@ def test_only_results_page_counts(
         [("q", "a"), ("property", "http://www.w3.org/2004/02/skos/core#prefLabel")],  # a default, but without values
         [("q", "a"), ("sub_property_values", "yes")],
         [("q", "a"), ("deprecated", "yes")],
+        [("q", "a"), ("match", "exact")],  # the JSON API's alone
+        [("q", "a"), ("match", "all")],
+        [("q", "a"), ANY_ORDER, ANY_ORDER],
         [("q", "a"), ("deprecated", "any"), ("deprecated", "any")],
         [("type", "class"), ("page", "99")],  # past a list's last page
         [("type", "ontology"), ("page", "2")],
@@ -774,7 +791,228 @@ def test_value_offset(value: str, offset: int, start: int) -> None:
 )
 def test_split(text: str, query: str, word_start: int, split: tuple[str, str, str]) -> None:
     """Check how a hit's text is split around its match, from the match's normalized offset."""
-    assert _split(text, query, word_start) == Marked(*split)
+    assert _split(text, [(word_start, query)]) == Marked(*split)
+
+
+@pytest.mark.parametrize(
+    ("text", "matches", "split"),
+    [
+        ("lobe of lung", [(0, "lobe"), (8, "lung")], Marked("", "lobe", " of ", (("lung", ""),))),
+        ("½ cup", [(0, "1"), (2, "2"), (4, "cup")], Marked("", "½", " ", (("cup", ""),))),  # both in one character
+        ("x " * 45 + "a thinglong", [(90, "a"), (92, "thinglong")], Marked("x " * 45, "a", " ", (("thinglo", "…"),))),
+        ("a " + "x " * 60 + "b", [(0, "a"), (122, "b")], Marked("", "a", " " + "x " * 48 + "x…")),  # cut off
+        ("x " * 60 + "a (½) b", [(120, "a"), (128, "b")], Marked("…", "a", " (½) ", (("b", ""),))),  # past the cut
+        ("x " * 60 + "⑴ b", [(121, "1"), (124, "b")], Marked("…", "⑴", " ", (("b", ""),))),
+    ],
+)
+def test_split_later(text: str, matches: list[tuple[int, str]], split: Marked) -> None:
+    """Check how a hit's text is split around several matches, those of a search in any order."""
+    found = _split(text, matches)
+    assert found == split
+
+
+def word_order(text: str) -> list[tuple[str, str, bool]]:
+    """Return the results page's choices of word order, if any: each one's label, link, and whether it's chosen."""
+    nav = re.search(r'<nav class="word-order".*?</nav>', text, re.DOTALL)
+    links = re.findall(r'href="([^"]*)" rel="nofollow"( aria-current="true")?>([^<]*)</a>', nav[0]) if nav else []
+    return [(label, html.unescape(href), bool(current)) for href, current, label in links]
+
+
+def test_match_phrase(client: TestClient) -> None:
+    """Check that `match=phrase` is the default, and isn't in the page's links."""
+    page = fetch(client, [("q", "heart mus"), ("match", "phrase")]).text
+    assert [hit.name for hit in Hits(page).hits] == ["heart muscle"]
+    assert [(link, current) for _, link, current in word_order(page)] == [
+        (f"{SEARCH}?q=heart%20mus", True),
+        (f"{SEARCH}?q=heart%20mus&match=any-order", False),
+    ]
+
+
+def test_any_order_results(client: TestClient) -> None:
+    """Check that the results page finds a query's words in any order, if asked, and marks each (U-65)."""
+    assert results(client, [("q", "muscle heart")]).hits == []
+    page = results(client, [("q", "Muscle  heart"), ANY_ORDER])
+    assert [hit.name for hit in page.hits] == ["heart muscle"]
+    assert page.marks == ["heart", "muscle"]
+
+
+@pytest.mark.parametrize(
+    ("value", "text", "marks"),
+    [
+        ("lung of the lung lobe", "lung  lobe", ["lung lobe"]),
+        ("lung lobes of a lobe", "lung lobe", ["lung", "lobe"]),  # not a phrase of complete words
+        ("lobe of the lung", "lung lobe", ["lobe", "lung"]),
+    ],
+    ids=["phrase", "start of a phrase", "words"],
+)
+def test_any_order_marks_phrase(value: str, text: str, marks: list[str]) -> None:
+    """Check that a phrase is marked where the value has it, and else each word."""
+    stage = derived_stage([(ex("x"), EntityType.CLASS)], annotation_values=[(ex("x"), LABEL, value, "en")])
+    with loaded(make_app(), stage) as client:
+        assert results(client, [("q", text), ANY_ORDER]).marks == marks
+
+
+def test_any_order_marks_synonym(client: TestClient) -> None:
+    """Check that a synonym's words are marked in the synonym, not in the name."""
+    page = results(client, [("q", "tissue cardiac"), ANY_ORDER])
+    assert [(hit.term, hit.name) for hit in page.hits] == [("cardiac muscle tissue", "heart muscle")]
+    assert page.marks == ["cardiac", "tissue"]
+
+
+def test_any_order_marks_id() -> None:
+    """Check that a match by CURIE is marked as a whole, from where it starts, though its words are elsewhere too."""
+    spaced = ex("wall-heart\u00a8wall")  # the character normalizes to a space
+    stage = derived_stage([(spaced, EntityType.CLASS)], names={spaced: ("x", None)}, curies=True)
+    with loaded(make_app(settings={"EXTRA_PREFIXES": {"ex": EX}}), stage) as client:
+        page = results(client, [("q", "wall-heart wall"), ANY_ORDER])
+    assert [hit.term for hit in page.hits] == ["ex:wall-heart\u00a8wall"]
+    assert page.marks == ["wall-heart\u00a8wall"]
+
+
+def test_any_order_switch(client: TestClient) -> None:
+    """Check that the results of several words offer either word order, each link keeping the filters, not the page."""
+    filters = [("type", "class"), ENTAILED]
+    typed = fetch(client, [("q", "heart muscle"), *filters, ("page", "2")]).text
+    any_order = fetch(client, [("q", "heart muscle"), *filters, ANY_ORDER]).text
+    rest = urllib.parse.urlencode(filters)
+    links = f"{SEARCH}?q=heart%20muscle&{rest}", f"{SEARCH}?q=heart%20muscle&match=any-order&{rest}"
+    assert word_order(typed) == [("As typed", links[0], True), ("Any", links[1], False)]
+    assert word_order(any_order) == [("As typed", links[0], False), ("Any", links[1], True)]
+    kept = '<input type="hidden" name="match" value="any-order" form="site-search">'
+    assert kept not in typed
+    assert kept in any_order
+
+
+@pytest.mark.parametrize("text", ["heart", "heart HEART", "", " ".join(f"w{n}" for n in range(MAX_CHUNKS + 1))])
+def test_no_word_order_to_choose(client: TestClient, text: str) -> None:
+    """Check that the word order isn't offered for one word, none, or too many."""
+    assert word_order(fetch(client, [("q", text)]).text) == []
+    if text:
+        assert "search-option-word-order" not in suggest(client, text).options
+
+
+def test_any_order_one_word(client: TestClient) -> None:
+    """Check that any order changes nothing for one word, which may be partly typed, but stays on."""
+    page = fetch(client, [("q", "musc"), ANY_ORDER]).text
+    assert [hit.name for hit in Hits(page).hits] == ["heart muscle"]
+    assert [current for _, _, current in word_order(page)] == [False, True]
+
+
+def test_any_order_no_matches(client: TestClient) -> None:
+    """Check what a search without matches suggests: any order, or if it was in any order, complete words."""
+    page = results(client, [("q", "muscle heart"), ENTAILED])
+    (link,) = [link for text, link in page.links if text == "Try the words in any order"]
+    assert [hit.name for hit in Hits(client.get(link).text).hits] == ["heart muscle"]
+    assert ENTAILED in urllib.parse.parse_qsl(urllib.parse.urlsplit(link).query)
+    assert "Try the words" not in fetch(client, [("q", "qqq")]).text
+    any_order = fetch(client, [("q", "musc heart"), ANY_ORDER]).text
+    assert "No matches. In any order, each word must be complete.</p>" in any_order
+    assert "Try the words" not in any_order
+
+
+def test_any_order_too_many_words(client: TestClient) -> None:
+    """Check that too many words in any order get a note, and can be searched for as typed."""
+    text = " ".join(f"w{n}" for n in range(MAX_CHUNKS + 1))
+    page = fetch(client, [("q", text), ANY_ORDER])
+    assert page.status_code == 200
+    assert f"A search in any order takes at most {MAX_CHUNKS} different words." in page.text
+    assert "No matches" not in page.text
+    assert [label for label, _, _ in word_order(page.text)] == ["As typed", "Any"]
+
+
+@pytest.mark.parametrize("error", [SearchBusyError, SearchTooLongError])
+def test_any_order_unavailable(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, error: type[SearchUnavailableError]
+) -> None:
+    """Check that a search that can't be answered now says so: the page with 503 and its form as asked."""
+    monkeypatch.setattr(client.app.state.search, "search", fail_with(error()))
+    chosen = [("q", "muscle heart"), ANY_ORDER, ("type", "class"), ("deprecated", "false")]
+    page = fetch(client, chosen)
+    assert (page.status_code, page.headers["Retry-After"], page.headers["Cache-Control"]) == (503, "5", "no-store")
+    assert str(error()) in page.text and "No matches" not in page.text
+    assert 'value="muscle heart"' in page.text and 'name="match" value="any-order"' in page.text
+    assert re.search(r'name="type" value="class" form="site-search" checked', page.text)
+    assert re.search(r'name="deprecated" value="false"[^>]* checked', page.text)
+    suggestions = fetch(client, [*chosen, ("suggest", "1")])
+    assert (suggestions.status_code, suggestions.headers["Cache-Control"]) == (200, "no-store")  # htmx shows only 200
+    assert f'aria-disabled="true" aria-selected="false">{error()}</li>' in suggestions.text
+    assert "All results…" in suggestions.text
+
+
+def test_any_order_past_last_page(client: TestClient) -> None:
+    """Check that a page past the last says that there are no more results, not that there are none."""
+    page = fetch(client, [("q", "heart muscle"), ANY_ORDER, ("page", "2")]).text
+    assert "No more results." in page and "No matches" not in page
+
+
+def test_any_order_paged(client: TestClient) -> None:
+    """Check that the pager keeps the word order."""
+    page = fetch(client, [("q", "item 001"), ANY_ORDER, ("page", "1")], follow_redirects=False)
+    assert page.headers["location"] == f"{SEARCH}?q=item%20001&match=any-order"
+
+
+def suggest_any_order(client: TestClient, text: str) -> str:
+    """Return the autocomplete fragment for a query's words in any order."""
+    response = client.get(SEARCH, params=[("q", text), ANY_ORDER, ("suggest", "1")])
+    assert response.status_code == 200
+    return response.text
+
+
+def test_suggestions_offer_word_order(client: TestClient) -> None:
+    """Check that the suggestions for several words, matches or none, offer the word order after "All results…"."""
+    last = ["search-option-all", "search-option-word-order"]
+    assert suggest(client, "muscle heart").options == ["search-option-none", *last]
+    assert suggest(client, "heart mus").options == ["search-option-0", *last]
+
+
+def test_suggestions_any_order(client: TestClient) -> None:
+    """Check that the suggestions are in any order if asked, as "All results…" then is."""
+    text = suggest_any_order(client, "muscle heart")
+    page = Hits(text)
+    assert [hit.name for hit in page.hits] == ["heart muscle"]
+    assert page.marks == ["heart", "muscle"]
+    assert (
+        '<span class="segment chosen" data-match="any-order">Any<span class="visually-hidden"> (chosen)</span></span>'
+        in text
+    )
+    assert ANY_ORDER in urllib.parse.parse_qsl(urllib.parse.urlsplit(page.links[-1][1]).query)
+
+
+def test_any_order_searched_once(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that the results page doesn't repeat the suggestions' search in any order, and shows what it would."""
+    params = [("q", "item item 001"), ANY_ORDER]
+    searched: list[str] = []
+    real = search.search
+
+    def spy(connection: sqlite3.Connection, query: SearchQuery, fixed: search.Fixed | None = None) -> SearchResults:
+        searched.append(query.text)
+        return real(connection, query, fixed)
+
+    monkeypatch.setattr(search, "search", spy)
+    suggested = Hits(client.get(SEARCH, params=[*params, ("suggest", "1")]).text)
+    page = Hits(client.get(suggested.links[-1][1]).text)
+    assert searched == ["item item 001"]
+    assert [hit.name for hit in page.hits] == [hit.name for hit in suggested.hits] == ["item 001"]
+
+
+def test_suggestions_any_order_limited(app: FastAPI, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that suggestions in any order show as many as others, though they search for a page of results."""
+    hit = SearchHit(IRI.trusted(ex("heart")), (EntityType.CLASS,), "heart muscle", IRI.trusted(LABEL), None, False, 0)
+
+    async def many(generation: int, query: SearchQuery) -> SearchResults:
+        return SearchResults((hit,) * query.limit, more=True, count=query.count_to)
+
+    monkeypatch.setattr(app.state.search, "search", many)
+    assert len(Hits(suggest_any_order(client, "muscle heart")).hits) == SEARCH_LIMIT
+
+
+def test_suggestions_any_order_notes(client: TestClient) -> None:
+    """Check what the suggestions in any order say without matches, and for too many words; one word is as typed."""
+    assert ">No matches. In any order, each word must be complete.</li>" in suggest_any_order(client, "heart mus")
+    many = suggest_any_order(client, " ".join(f"w{n}" for n in range(MAX_CHUNKS + 1)))
+    assert f">A search in any order takes at most {MAX_CHUNKS} different words.</li>" in many
+    one = Hits(suggest_any_order(client, "mus"))
+    assert one.options == ["search-option-0", "search-option-all", "search-option-word-order"]
 
 
 def test_common_value_note(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -789,6 +1027,7 @@ def test_common_value_note(monkeypatch: pytest.MonkeyPatch) -> None:
         default = client.get(SEARCH, params=[("q", "gc_id")])
         only_common = client.get(SEARCH, params=[("q", "gc_id:1"), ("property", XREF)])
         later = client.get(SEARCH, params=[("q", "gc_id"), ("property", XREF), ("page", "2")])
+        any_order = client.get(SEARCH, params=[("q", "gc_id:1 gc_id"), ("property", XREF), ANY_ORDER])
     assert response.status_code == 200
     notes = re.findall(r'<ul class="common-values">(.*?)</ul>', response.text, re.DOTALL)
     assert [" ".join(re.sub("<[^>]+>", "", note).split()) for note in notes] == [
@@ -799,6 +1038,7 @@ def test_common_value_note(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "No matches." in default.text
     assert "common-values" in only_common.text and "No matches." not in only_common.text  # it's found, if not listed
     assert "common-values" not in later.text  # with the first page only
+    assert "common-values" in any_order.text and "No matches" not in any_order.text
 
 
 def test_super_property_choice() -> None:

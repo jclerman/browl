@@ -102,6 +102,7 @@ User's. Each one is marked **v1** or **Later**.
 | **U-60** · Anyone, or any program, refused by the API can find out how to get access: a public page gives the API's address and docs, how to send a token, and the viewer's own next step. Every page's navigation bar, the API's docs and its refusals lead there. _(P-75)_ | v1 |
 | **U-61** · AI assistants can search and read the ontology through MCP, the Model Context Protocol, with read-only tools and the same access as the API (U-42, U-59). Without a token, an assistant can connect and learn how to get one. A public page documents the tools. _(P-76)_ | v1 |
 | **U-63** · A user can connect an AI assistant to the MCP endpoint (U-61) by signing in to browl and approving it, without handling a token: before using a tool, or when a tool first needs it. Users see their connected assistants, and can disconnect them. _(P-92)_ | v1 |
+| **U-65** · A search, on the site, by the API (U-42) or by an AI assistant (U-61), can find the names that have all its words in any order, so that "lung lobe" finds "lobe of lung". _(P-94)_ | v1 |
 | **U-66** · Everyone with access finds their API tokens and connected AI assistants (U-59, U-63) the same way, whether or not they're an admin: by the navigation bar's "API" link, then a tab. Admins also have the same page as a tab of the admin pages. _(P-95)_ | v1 |
 | **U-56** · The hierarchy trees and the hierarchy column can hide deprecated entities (U-46), at a visitor's choice. _(P-39 left it Later)_ | Later |
 | **U-57** · Search can be filtered by deprecation (U-46): only current entities, or only deprecated ones, on the Advanced search page, in the search box's suggestions and in the API. With a filter by type or deprecation, the page also lists entities without a search term. _(P-39's review, P-84)_ | v1 |
@@ -180,6 +181,10 @@ Tooling and code conventions are in [`CODING-STANDARDS.md`](CODING-STANDARDS.md)
    │  │ the OWLAPI parses the triples fetched for    │  │
    │  │ one panel; the worker converts them to nodes │  │
    │  └──────────────────────────────────────────────┘  │
+   │  ┌──────────────────────────────────────────────┐  │
+   │  │ search workers (SEARCH_WORKERS processes):   │  │
+   │  │ searches of several words in any order       │  │
+   │  └──────────────────────────────────────────────┘  │
    │  subprocesses: Jena's TDB2 loader, riot            │
    └──────┬───────────────────────┬─────────────────────┘
           │ SPARQL and admin      │ tool runs over a Unix
@@ -221,7 +226,8 @@ Tooling and code conventions are in [`CODING-STANDARDS.md`](CODING-STANDARDS.md)
   a subprocess, building the store for each load. _(Q7c)_ So does a Python process that builds the trie of names
   (2.5, The mentions' trie).
 - **One server worker process.** Concurrency comes from async request handling: SPARQL calls use an async HTTP client,
-  and OWLAPI calls run in render workers (Isolating page work, below). Before P-35 they ran on one thread of the web
+  OWLAPI calls run in render workers (Isolating page work, below), and the searches that are mostly Python in search
+  workers ([2.6](#26-search), Any order). Before P-35 they ran on one thread of the web
   process: parallel threads gave no extra throughput, because each render alternates Java and Python work, and
   Python's GIL serializes the Python part ([S-1 findings](../research/S-1/README.md)).
 - **Isolating page work** (N-6, P-35): a page's ontology content can be crafted, and in one worker process a slow
@@ -235,7 +241,8 @@ Tooling and code conventions are in [`CODING-STANDARDS.md`](CODING-STANDARDS.md)
     lines (linear in the reply, which is capped) and the frame's sections, whose order needs the derived database's
     names. That rendering stays in the web process by choice: it grows only with the reply, which the cap bounds, and
     moving it into the worker would mean reworking frames and templates to carry those names. The pool is browl's own
-    (`RenderPool`): `ProcessPoolExecutor` breaks the whole pool when one of its processes is killed. The app starts it
+    (`RenderPool`, on `browl.worker_pool.WorkerPool`, which the search workers' pool shares): `ProcessPoolExecutor`
+    breaks the whole pool when one of its processes is killed. The app starts it
     at startup, and waits until its workers are ready. A worker runs Python isolated (`python -I`), so neither the
     working directory nor `PYTHONPATH` is on its path, and on Linux the kernel kills it if the web process ends
     (`PR_SET_PDEATHSIG`), so one stuck in Java doesn't outlive it; the pool waits for every worker it killed when it
@@ -1844,6 +1851,52 @@ listing its types, as it has one page. A query matches the start of the whole va
 whitespace is ignored, in the query and in values, and a blank query finds nothing. A query also takes a limit and an
 offset, for paging, and says whether more results follow.
 
+**Any order** (U-65, P-94; `SearchQuery.match`). A query can ask for the values that have all its words, in any order.
+It's an option of the search box and the results page (2.9), of the JSON API's search and of the MCP tool, off by
+default.
+
+- **Chunks:** the text is split at whitespace alone, into at most 10 different _chunks_ (`MAX_CHUNKS`). Each matches as
+  a query's text does, its punctuation too: `CT-chest with-contrast` is the phrase `CT-chest` and the phrase
+  `with-contrast`, wherever each is. So "adult melanoma" finds "melanoma (adult)".
+- **Complete words:** unlike a query's text, no chunk matches only the start of a word, the last one neither: someone who
+  gives words in any order means whole words. So it completes no CURIE, either.
+- **One value** must have them all: words spread over an entity's label and synonyms don't count. A common value is
+  counted if it has them.
+- **Ranking:** exact matches first, and then the values with the text as a phrase, ranked as below. The rest follow, by
+  rules 3 to 8, with the whole value's length. Rule 2 doesn't apply, as the words are in several places.
+- **No index of its own.** The query counts each chunk's rows in `search_value`, up to a limit that grows until one has
+  fewer, then reads the rarest chunk's, looks for the others in each value, and sorts those that have them all. If the
+  exact matches and phrases fill the page and the count, it does none of this. A single chunk is only a phrase.
+- **Measured** ([P-94 findings](../research/P-94/README.md)): most queries take 0.05 to 0.35 s, and ten common words no
+  longer than two, as only the rarest's values are read. The slowest, 0.8 s, and 1.3 s on a first run, was "virus
+  influenza a" on NCBITaxon, which 112,729 of its entities match. That's over N-2's 100 ms, which is for the
+  autocomplete as typed; there, any order is the visitor's choice. A full-text index would be faster for common words,
+  but it would have to be built and kept for this option alone.
+- **Searched once** for the suggestions and the results page: suggestions in any order search for the page's first 50
+  results and their count, and the web process keeps the results (`SqliteSearch`, up to 200 searches and 8 MiB), so
+  "All results…" and Enter don't search again. They're keyed by the query and the generation, whose database never
+  changes. The suggestions take about 10 ms longer for it. Searches as typed aren't kept: their suggestions must be
+  fast for each key typed (N-2), so they search for 10 results, without a count.
+- **In worker processes** (`browl.search_pool`, `browl.search_worker`): such a search is mostly Python, which holds the
+  GIL, so in threads a few at once slowed each other far more than in proportion (4 took 7 to 10 s each), and filled the
+  thread pool that every other read uses. So those of several chunks run in _search workers_. Every other search stays
+  in the thread pool, as it's mostly SQLite, which releases the GIL.
+  - **How many:** one fewer than the CPUs that the process may use, from 1 to 3 (`SEARCH_WORKERS`), as each keeps a CPU
+    busy while it searches. The stack's other services need CPUs and memory too, so only the setting gives more. 3 are
+    enough for 12 clients searching without a pause on NCBITaxon, at 2 s each. The default sees a cpuset, but not a CPU
+    quota (`docker run --cpus`, Kubernetes' CPU limit). A worker takes about 40 MB, and about 100 MB after large
+    searches; one past 300 MB is replaced.
+  - **Waiting:** a search waits only if every worker is busy, and is refused only if that lasts `SEARCH_WAIT_S`. How many
+    wait isn't limited, as one that waits costs little.
+  - **Stopping:** `SEARCH_DEADLINE_S` ends a search that runs away; the slowest real one took 2.3 s on 2 CPUs. A search
+    whose client has gone, as when the next keystroke's replaces it, is dropped if it's waiting. If it's running, it's
+    stopped once it has run for 0.5 s (`FINISH_S`): stopping it means killing its worker, and starting another takes 0.2
+    to 0.5 s. Starlette doesn't cancel a request whose client has gone, so `while_connected` watches for that, for the
+    page, the suggestions, the API and the MCP endpoint.
+  - **The process** is as a render worker's (2.1, Isolating page work): JSON in frames, isolated Python, a scrubbed
+    environment and light imports. It opens the derived database for each search, with the checks the web process
+    makes, and closes it after, so it never keeps a deleted generation's file, and its disk space.
+
 **Normalization:** Unicode NFKD, accents removed, case folded, leading whitespace removed. The same function is used
 at index and query time. Runs of combining marks are cut to 30 first (`browl.names.MAX_MARKS`, as Unicode's Stream-Safe
 Text Format does), because normalizing takes quadratic time in a run's length and holds the GIL.
@@ -3405,11 +3458,11 @@ too (P-38), and the JSON API's (P-33).
   a 150 ms pause, each request replacing any still pending (`hx-sync="this:replace"`), so a superseded one is aborted
   and its answer never shown. Down and Up move the active option (`aria-activedescendant`; past either end, back to the
   box), Enter opens it, or with none active submits the form, and Escape closes the list until the text changes, then
-  clears the box. "No matches" is a disabled option; the last option is "All results…", the full results page for the
-  text. Every option but "No matches" is itself a link (`<a role="option">`), so a click or a modifier click follows it
-  as any link does, and it holds no control, which an option mustn't (P-55). A status region announces how many
-  suggestions there are. The fragment is asked for by a parameter, not by `HX-Request`, so each URL has one response,
-  for the page cache (2.10).
+  clears the box. "No matches" is a disabled option; the last row has "All results…", the full results page for the
+  text. After it, if the text has several words, an option switches their order (Word order, below). Every other option
+  but "No matches" is itself a link (`<a role="option">`), so a click or a modifier click follows it as any link does,
+  and it holds no control, which an option mustn't (P-55). A status region announces how many suggestions there are. The
+  fragment is asked for by a parameter, not by `HX-Request`, so each URL has one response, for the page cache (2.10).
 - **Comboboxes share** `static/combobox.js`: opening and closing the list, the active option with its ARIA, the arrow
   keys, Enter and Escape, the pointer, and the status text. The other is the tokens page's choice of a user
   ([2.11](#211-authentication-and-admins)). Each script fills its own list, and adds what only it does. Moving the
@@ -3455,6 +3508,21 @@ too (P-38), and the JSON API's (P-33).
     a checkbox does, so a URL says what the page shows, and one without it searches direct values only. It's on by
     default (`browl.pages.SEARCH_DEFAULTS`): the bar's "Advanced search" link has the parameter, and so has its form, as
     a hidden field, on every other page.
+  - **Word order** (U-65, P-94): a segmented control, "Word order: As typed | Any" (`match=any-order`; 2.6, Any order),
+    in the Results heading's row and among the suggestions, if the text has several words or any order is on. A hit's
+    mark is then the text as a phrase, if the value has it, else each word. One word matches as typed, even partly
+    typed. If any order finds nothing, a note says that each word must be complete, or that there are too many.
+    - **If it can't be answered now** (2.6, Any order), a message says that search is busy, or that it took too long: in
+      place of the results, on a page with status 503 that keeps the text and filters, or as the suggestions' disabled
+      option, with status 200, as htmx shows no other.
+    - **On the results page** its choices are links, so they work without JS, and keep the filters searched with. If
+      the text as typed finds nothing, the note that says so links to any order too.
+    - **Among the suggestions** it's an option, as a listbox can hold no other control, at the end of the row of "All
+      results…", so that a second word, which brings it, doesn't move that link. A click sets the choice clicked; only
+      the keyboard toggles. The pointer doesn't make it active, and a click leaves no option active, so Enter then
+      searches.
+    - **It lasts** as a hidden field of the bar's form: until the visitor leaves the page, but a results page in any
+      order keeps it for the next search. It isn't a filter, so it's never saved for other pages.
   - **Common values:** above the hits, the first page lists those that match (§2.6), each with its property and its
     count and share of each type, "too common to list"; the autocomplete doesn't.
   - **Paging:** `page=`, as the Usage tab is paged, as deep as search's `MAX_OFFSET` allows: 21 pages. Its pager is the
@@ -3732,7 +3800,7 @@ page from the cache or renders and keeps it:
   or whose table's state is no longer the key's, an individual whose types couldn't be read for its column, and a poll's
   page past the last, or a hash-IRI page's Individuals page past the last, which show the first, as the key has the page
   asked for. A page that's too large to show (`MAX_AXIOMS` and the like) is kept: it stays so until the next load.
-- **Search pages** aren't cached yet.
+- **Search pages** aren't cached yet, only the searches in any order that they show (2.6, Any order).
 - **Where it lives:** each app's own `LRUCache` (`browl.caches`), in `app.state.page_cache`: an `OrderedDict`, as no
   maintained package browl uses has an LRU with statistics, and `functools.lru_cache` can't serve here. uvicorn runs
   one process, and requests for one page at once each render it, as the render pool already shares their renders.
@@ -3991,7 +4059,7 @@ programs use the API:
 - **Logging.** Each creation and revocation is logged with who did it (an account, or the API token used), and the
   token's number, label, owner and issuer, never the token. The label is quoted with any quotes in it escaped, so it
   can't pass for another owner. `browl.logs` sets up logging for the app, whose own lines uvicorn wouldn't show from
-  INFO, and for the render workers and the sandbox.
+  INFO, and for the render and search workers and the sandbox.
 - **With `AUTH_DISABLED`**, everyone is an admin, and no tokens are made or revoked, whoever they're for. The API's
   token routes answer 409; its users routes work, as the users page does.
 - **Not included:** self-service sign-up, tokens that expire, permissions by route, a setting that seeds users who aren't
@@ -4118,6 +4186,8 @@ validated at startup (`browl/settings.py`). Lists and mappings are given as JSON
 | `RDF_MAX_BYTES` | `8000000` (P-65) | the most N-Triples an entity's RDF may come to; a larger one gets 500, naming the whole ontology's download. Raise `FUSEKI_HEAP` with it (2.8, An entity's RDF) |
 | `RENDER_WORKER_HEAP` | `64m` (P-35) | each render worker's JVM heap |
 | `RENDER_WORKER_MAX_RSS` | `300m` (P-35) | a render worker whose RSS passes it is replaced after its render; workers settle at about 210–230 MB |
+| `SEARCH_WORKERS` | one fewer than the CPUs the process may use, from `1` to `3` (P-94) | how many search workers (2.6, Any order); a CPU quota isn't seen |
+| `SEARCH_WAIT_S`, `SEARCH_DEADLINE_S` | `5`, `15` (P-94) | the longest a search of several words in any order waits for a free search worker, and then may take |
 | `FUSEKI_URL` | `http://fuseki:3030` | Fuseki's address on the Compose network |
 | `ROBOT_JAR` | `/opt/robot/robot.jar`, where the app image installs it | used both on the app's classpath and for reasoning subprocesses. With `SANDBOX_SOCKET`, the sandbox runs the command the app builds, so this path, and `JAVA_HOME`'s Java, must exist in the sandbox's image too; the app's image has both |
 | `JENA_HOME` | `/opt/jena`, where the app image installs it | Jena's command-line tools: the TDB2 loader, and `riot` to list imports and convert downloads (P-65) |
@@ -4185,7 +4255,7 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 
 | Path | Purpose |
 | --- | --- |
-| `search` | The full results page, `q=`, `type=` and `property=` (repeated), `sub_property_values=true`, `deprecated=true` or `false`, `page=`; with `suggest=1` (no `page=`), the autocomplete's fragment; both `noindex`. See [2.9](#29-page-layout), Search (P-20) |
+| `search` | The full results page, `q=`, `match=any-order`, `type=` and `property=` (repeated), `sub_property_values=true`, `deprecated=true` or `false`, `page=`; with `suggest=1` (no `page=`), the autocomplete's fragment; both `noindex`. See [2.9](#29-page-layout), Search (P-20) |
 | `tree/{hierarchy}` | Tree page, `hierarchy` one of `classes`, `object-properties`, `data-properties` and `annotation-properties` (the navigation bar links them). `open=` and `closed=` (repeated), `show=` (an entity to show and mark) and `place=` (P-78); a fragment: `node=`, `at=`, `offset=`, `show=` (marked `noindex`), also for the hierarchy column, whose `at=` gets its links, `siblings-of=` its entity's siblings, and `before=` the page before a page of them. See [2.9](#29-page-layout), Tree pages (P-18) and Hierarchy column (P-38) |
 | `individuals` | _(P-48)_ The list of named individuals (U-18), `page=` and `panel=1` as on the Usage tab; "None." if the ontology has none, as a tree page has. See [2.9](#29-page-layout), Navigation bar |
 | `iri?iri=…` | Fallback entity URLs (Q1b) |
@@ -4368,17 +4438,20 @@ Settled in P-33:
   its annotations (P-49) and its whole Manchester syntax, with full IRIs (`manchester`). A response that holds axioms
   has one map from each IRI they mention to its display name and page (`entities`, below). Other representations
   (e.g. OBOGraphs JSON) can be added later as further fields, without changing these.
-- **Search.** `match=exact|all`, default `exact`: a result's value is the whole query (after normalization, so
-  case-insensitively), on any searched property, so "chest" matches an entity whose synonym is "Chest", not one labeled
-  "chest wall", or the query is the entity's CURIE or IRI (2.6, CURIEs and IRIs), which comes first; `all` adds prefix
-  matches, CURIEs that start with the query, and CURIEs whose local part or prefix does, as the web search shows. The
-  web search is unchanged. `type=` and `property=` (repeated, at most `MAX_SEARCH_PROPERTIES`, 100, else 400) filter
-  as in U-10, and with no `property=` the same properties are searched as by the web search. `deprecated=true|false`
-  filters as on the entity lists (U-57). `q=` is required: `entities` lists entities without text. Any other parameter
-  is refused (400), as on the entity lists _(P-84)_. Each result gives the entity, with its CURIE and whether it's
-  undeclared (U-55), the value matched, the property it matched through (IRI and display name, e.g. `rdfs:label`, exact
-  synonym; none for a CURIE or IRI), what it matched by (`matched_by`: `value`, `curie` or `iri`) and whether the match
-  is exact. No autocomplete route.
+- **Search.** `match=exact|phrase|any-order`, default `exact`: a result's value is the whole query (after normalization,
+  so case-insensitively), on any searched property, so "chest" matches an entity whose synonym is "Chest", not one
+  labeled "chest wall", or the query is the entity's CURIE or IRI (2.6, CURIEs and IRIs), which comes first; `phrase`
+  adds prefix matches, whose last word may be partly typed, CURIEs that start with the query, and CURIEs whose local
+  part or prefix does, as the web search shows; `any-order` finds the query's words in any order, each complete (2.6,
+  Any order), and more than 10 are refused (400) _(P-94)_; if the search workers are busy for too long, or the search
+  takes too long, the answer is 503, with `Retry-After`. `all`, `phrase`'s name up to 0.4.0, is still accepted, as
+  deprecated. `type=` and `property=` (repeated, at most `MAX_SEARCH_PROPERTIES`, 100, else 400) filter as in U-10, and
+  with no `property=` the same properties are searched as by the web search. `deprecated=true|false` filters as on the
+  entity lists (U-57). `q=` is required: `entities` lists entities without text. Any other parameter is refused (400),
+  as on the entity lists _(P-84)_. Each result gives the entity, with its CURIE and whether it's undeclared (U-55), the
+  value matched, the property it matched through (IRI and display name, e.g. `rdfs:label`, exact synonym; none for a
+  CURIE or IRI), what it matched by (`matched_by`: `value`, `curie` or `iri`) and whether the match is exact. No
+  autocomplete route.
 - **Searchable properties** _(P-82)_. `search/properties` lists the properties `property=` accepts, each with its IRI,
   its name as in search's results, whether it's searched by default, and its own and its sub-properties' value counts.
   The ones with values are those the Advanced search page offers, in its order, from the same function
@@ -4452,8 +4525,8 @@ Settled in P-33:
   `browl.owl`'s (a snapshot test, `tests/data/api-openapi.json`, makes a change to the schema deliberate); they call the
   pages' own reads (`read_annotations_panel` and `read_axioms_panel` read the Overview's panels apart, `read_children`
   and `read_nodes` take a larger `group_names`, `read_usage_tab` and `read_member_page` a page size, `read_usage_tab`
-  also `per_subject` to page by subject, or `only` for one subject's usages, `SearchQuery.exact` stops before the prefix
-  matches). Details settled while building:
+  also `per_subject` to page by subject, or `only` for one subject's usages, `SearchQuery.match` can stop before the
+  prefix matches). Details settled while building:
   - A `curie` field's schema has a pattern and examples (`browl.rdf.Curie`), as JSON Schema has no format for CURIEs.
     The pattern can't tell one from an IRI, and checks what follows the colon only for the characters Turtle allows, as
     results' IRIs are checked (2.4, "IRIs"). Parameters named `iri` take only full IRIs; search's `q` takes CURIEs too.
@@ -4570,6 +4643,9 @@ the older ones that open with a handshake.
   - `get_entity` reads the header, annotations and axioms from one generation, and pages the last two together. If one of
     those couldn't be read, it gives the other, and says that the page is incomplete and to ask for it again.
   - Links are absolute because the request says so (`browl.pages.make_links_absolute`), where every link is made.
+  - `search` matches words in any order with `any_order` _(P-94)_, and a search of several words that finds nothing
+    without it says to try it, so that an assistant doesn't take "lung lobe" to be missing. One that the API would
+    answer with 503 is an error that says to try again.
   - An error says what to try next, and nothing of the server's internals: an unexpected one is only logged. An argument
     that a tool doesn't have is refused, as the API refuses an unknown parameter.
 - **Access.** It takes API tokens of any type, by the API's own check (`browl.api_tokens.token_access`), and the access
@@ -4745,6 +4821,7 @@ go into this document.
 | P-76 | An MCP endpoint for the read-only API: seven tools for AI assistants, with access by API token, and a public page that documents them (2.2, 2.11, 2.13) | U-61 | P-75, P-90 | Done | [#359](https://github.com/jclerman/browl/issues/359) |
 | P-92 | Connecting AI assistants to the MCP endpoint by signing in, with OAuth; the connected assistants on the API tokens page (2.11, 2.13) | U-63 | P-76 | Done | [#416](https://github.com/jclerman/browl/issues/416) |
 | P-95 | Tabs for the API section, so that every user finds their API tokens and connected AI assistants by the navigation bar; the tokens page at an address in the API section and one in the admin section, each keeping its own tabs (2.11, 2.13) | U-66 | P-92 | Done | [#421](https://github.com/jclerman/browl/issues/421) |
+| P-94 | Search can match words in any order, as an option of the search box, the results page, the JSON API's `search` and the MCP `search` tool, from the search index as it is (2.6, 2.9, 2.13) | U-65 | P-41, P-76 | Done | [#419](https://github.com/jclerman/browl/issues/419) |
 
 ### Phase 6: Hardening
 

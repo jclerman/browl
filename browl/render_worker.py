@@ -1,38 +1,28 @@
 """A render worker: a process with its own JVM that renders one panel's axioms at a time (P-35, DESIGN.md §2.1).
 
 The web process (`browl.render`) starts each worker as `python -m browl.render_worker ROBOT_JAR JVM_OPTION...`, with a
-scrubbed environment, and sends it requests on its standard input; each is a frame (`write_frame`) holding a
-`Request` as JSON. The worker answers each with a frame holding a `Reply` as JSON on its standard output, once it has
-sent `READY`. Anything else written to its standard output, such as the OWLAPI's logging, goes to its standard error.
+scrubbed environment, and sends it requests, each a `Request` as JSON, which it answers with a `Reply` as JSON
+(`browl.worker`).
 
 It imports only what parsing and converting need (`tests/test_worker_imports.py`), and builds no `Settings`, so it
 holds none of the app's secrets.
 """
 
 import logging
-import os
-import signal
 import sys
-from collections.abc import Sequence
-from typing import Annotated, BinaryIO, Literal
+from collections.abc import Callable, Sequence
+from typing import Annotated, Literal
 
 import jpype
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
-from browl import logs, owl
+from browl import owl, worker
 from browl.axioms import TooManyAxiomsError, entity_axioms
 from browl.owl import FirstErrorOnly
 from browl.owlapi import FragmentError
-from browl.prctl import die_with_parent
 from browl.usage_axioms import usage_axioms
 
 logger = logging.getLogger(__name__)
-
-READY = b"ready"
-"""The frame a worker sends once its JVM has started and rendered once, so its first page isn't slow."""
-
-FRAME_HEADER_BYTES = 4
-"""The length of a frame's header: its payload's length, big-endian."""
 
 _WARM_UP_NS = "urn:browl:warm-up:"
 _WARM_UP = (
@@ -138,35 +128,6 @@ def handle(request: Request) -> Reply:
         return FailedReply(too_many=True, message=str(error))
 
 
-def frame(payload: bytes) -> bytes:
-    """Return a frame: the payload's length (`FRAME_HEADER_BYTES`, big-endian), then the payload."""
-    return len(payload).to_bytes(FRAME_HEADER_BYTES) + payload
-
-
-def write_frame(stream: BinaryIO, payload: bytes) -> None:
-    """Write a frame (`frame`)."""
-    stream.write(frame(payload))
-    stream.flush()
-
-
-def read_frame(stream: BinaryIO) -> bytes | None:
-    """Read a frame (`write_frame`); return its payload, or None at the stream's end.
-
-    Raises:
-        EOFError: The stream ended within the frame.
-    """
-    header = stream.read(FRAME_HEADER_BYTES)
-    if not header:
-        return None
-    if len(header) < FRAME_HEADER_BYTES:
-        raise EOFError("the stream ended within a frame's header")
-    length = int.from_bytes(header)
-    payload = stream.read(length)
-    if len(payload) < length:
-        raise EOFError("the stream ended within a frame")
-    return payload
-
-
 def start_java(robot_jar: str, options: Sequence[str]) -> None:
     """Start the JVM with `robot.jar` on its class path, on the main thread, as JPype needs for a clean exit.
 
@@ -175,22 +136,12 @@ def start_java(robot_jar: str, options: Sequence[str]) -> None:
     jpype.startJVM(*options, classpath=[robot_jar], interrupt=False)
 
 
-def main(argv: Sequence[str]) -> None:
-    """Start the JVM, warm it up, say it's ready, and render requests until the standard input ends."""
-    die_with_parent(os.getppid())
-    logs.configure(others=logging.INFO)
-    signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl-C reaches the whole process group; the web process stops it
-    replies = os.fdopen(os.dup(sys.stdout.fileno()), "wb")
-    os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
-    robot_jar, *options = argv
+def prepare(robot_jar: str, options: Sequence[str]) -> Callable[[bytes], bytes]:
+    """Start the JVM, and render once, so the first page isn't slow; return what answers a request's JSON."""
     start_java(robot_jar, options)
     handle(OverviewRequest(ntriples=_WARM_UP, iri=f"{_WARM_UP_NS}E"))
-    write_frame(replies, READY)
-    requests = sys.stdin.buffer
-    while (frame := read_frame(requests)) is not None:
-        reply = handle(REQUEST.validate_json(frame))
-        write_frame(replies, REPLY.dump_json(reply))
+    return lambda request: REPLY.dump_json(handle(REQUEST.validate_json(request)))
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    worker.run(lambda: prepare(sys.argv[1], sys.argv[2:]))

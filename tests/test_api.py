@@ -82,7 +82,17 @@ from browl.pages import CONTENT_SECURITY_POLICY, MAX_NAME_CHARS, RETRY_AFTER_S, 
 from browl.precache.values import IAO, OBO_IN_OWL
 from browl.rdf import IRI, RDFS
 from browl.render import FailureKey
-from browl.search import MAX_OFFSET, CommonValue, SearchQuery, SearchResults
+from browl.search import (
+    MAX_CHUNKS,
+    MAX_OFFSET,
+    MAX_QUERY_CHARS,
+    CommonValue,
+    SearchBusyError,
+    SearchQuery,
+    SearchResults,
+    SearchTooLongError,
+    SearchUnavailableError,
+)
 from browl.swagger_ui import SWAGGER_UI_URL
 from browl.usage_tab import PAGE_USAGES, POLL_S, UsageGroup, UsageTab
 from browl.usages import OneSubject
@@ -90,6 +100,7 @@ from tests.helpers import (
     AUTH_ON,
     TestClient,
     derived_stage,
+    fail_with,
     make_app,
     no_value_annotations,
     sign_in_as,
@@ -1959,10 +1970,45 @@ def test_search_exact_by_default(client: TestClient) -> None:
     }
 
 
-def test_search_all(client: TestClient) -> None:
-    """Check that `match=all` adds prefix matches, after the exact ones."""
-    page = get(client, "search", q="heart", match="all")
+@pytest.mark.parametrize("match", ["phrase", "all"])
+def test_search_phrase(client: TestClient, match: str) -> None:
+    """Check that `match=phrase`, or its deprecated name, adds prefix matches, after the exact ones."""
+    page = get(client, "search", q="heart", match=match)
     assert [(each["name"], each["exact"]) for each in page["items"]] == [("Heart", True), ("Heart wall", False)]
+
+
+def test_search_any_order(client: TestClient) -> None:
+    """Check that `match=any-order` finds the words in another order, and that too many words are 400."""
+    assert get(client, "search", q="wall heart", match="phrase")["items"] == []
+    [result] = get(client, "search", q="wall heart", match="any-order")["items"]
+    assert (result["value"], result["exact"]) == ("Heart wall", False)
+    assert get(client, "search", q="wal heart", match="any-order")["items"] == []
+    words = " ".join(f"w{n}" for n in range(MAX_CHUNKS + 1))
+    assert f"at most {MAX_CHUNKS} different words" in error(client, "search", 400, q=words, match="any-order")
+
+
+@pytest.mark.parametrize("unavailable", [SearchBusyError(), SearchTooLongError()])
+def test_search_unavailable(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, unavailable: SearchUnavailableError
+) -> None:
+    """Check that a search that can't be answered now gets 503, with when to try again."""
+    monkeypatch.setattr(client.app.state.search, "search", fail_with(unavailable))
+    response = client.get(f"{API}/search", params={"q": "wall heart", "match": "any-order"})
+    assert (response.status_code, response.headers["Retry-After"]) == (503, "5")
+    assert response.json() == {"detail": str(unavailable)}
+
+
+def test_search_too_long_not_split(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that too long a query in any order is refused as that, before it's split into words, which takes time."""
+    split: list[str] = []
+
+    def spy(text: str) -> list[str]:
+        split.append(text)
+        return []
+
+    monkeypatch.setattr("browl.api_reads.chunks", spy)
+    assert "too long" in error(client, "search", 400, q="w " * MAX_QUERY_CHARS, match="any-order")
+    assert split == []
 
 
 def test_search_filters(client: TestClient) -> None:

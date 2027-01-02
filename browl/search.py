@@ -6,18 +6,21 @@ Only this module knows the search engine (N-5): pre-caching calls `BACKEND.index
 import heapq
 import itertools
 import sqlite3
+import sys
 import unicodedata
 from abc import ABC, abstractmethod
 from collections import Counter
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, closing
 from dataclasses import dataclass
+from functools import cache, cached_property, partial
 from operator import itemgetter
-from typing import TYPE_CHECKING, Annotated, Any, NamedTuple
+from typing import TYPE_CHECKING, Annotated, Any, Literal, NamedTuple, Self
 
-from pydantic import AfterValidator, Field
+from pydantic import AfterValidator, Field, model_validator
 from pydantic.dataclasses import dataclass as validated_dataclass
 
+from browl.caches import LRUCache
 from browl.derived import DerivedReader, PerGeneration, placeholders
 from browl.enums import EntityType, SearchMatchedBy
 from browl.names import LAST_CHAR, language_ranks, normalize, word_starts
@@ -25,6 +28,13 @@ from browl.rdf import IRI
 
 if TYPE_CHECKING:
     from browl.precache.core import PreCacheContext
+    from browl.search_pool import SearchPool
+
+type SearchMatch = Literal["exact", "phrase", "any-order"]
+"""How a query's text matches values (`SearchQuery.match`)."""
+
+RETRY_AFTER_S = 5
+"""The `Retry-After` of a search that can't be answered now (`SearchUnavailableError`), in seconds."""
 
 SEARCH_LIMIT = 10
 """How many results a query returns by default."""
@@ -40,6 +50,9 @@ MAX_COUNT = MAX_OFFSET + MAX_LIMIT + 1
 
 MAX_QUERY_CHARS = 1000
 """The longest query text."""
+
+MAX_CHUNKS = 10
+"""The most different chunks (`chunks`) a query in any order may have: each adds the seeks that count its matches."""
 
 COMMON_SHARE = 0.1
 """A name-like value on more than this share of the ontology's entities, and on at least `COMMON_MIN`, is _common_: too
@@ -66,6 +79,21 @@ def encodable(text: str) -> str:
     return text
 
 
+def chunks(text: str) -> list[str]:
+    """Return the chunks of a query in any order: its text, normalized, split at whitespace alone, each once.
+
+    Examples:
+        >>> chunks("CT-chest  with-contrast ct-chest")
+        ['ct-chest', 'with-contrast']
+    """
+    return list(dict.fromkeys(normalize(text).split()))
+
+
+def reorderable(wanted: Sequence[str]) -> bool:
+    """Return whether chunks can be searched for in any order: there are several, but not too many."""
+    return 1 < len(wanted) <= MAX_CHUNKS
+
+
 @validated_dataclass(frozen=True)
 class SearchQuery:
     """A search (U-10): values whose start or a word's matches the text (U-19), ignoring case and accents (U-11).
@@ -88,9 +116,12 @@ class SearchQuery:
             sub-properties' values, transitively, rank after its own (rule 5).
         deprecated: Whether the entities found are deprecated; None for either (U-57). It applies however they match,
             by their exact IRI too, and to the counts of common values.
-        exact: Whether only exact matches count, a value that is the whole text once normalized, or an entity's IRI
-            or CURIE, as the JSON API's `match=exact` asks (DESIGN.md §2.13); else prefix matches follow them, as the
-            web search shows.
+        match: How the text matches. Exact matches always come first: a value that is the whole text once normalized,
+            or an entity's IRI or CURIE.
+            - `exact`: those alone.
+            - `phrase`: then values that have the text as a phrase, whose last word may be only the start of one.
+            - `any-order`: then values that have all the text's chunks (`chunks`), at most `MAX_CHUNKS`, those that have
+              them as a phrase first. Each chunk matches as a phrase does, but only complete words, the last one too.
         limit: How many results to return.
         offset: How many of the best results to skip, for paging.
         count_to: How many results to count, at most, for `SearchResults.count`; 0 to count none, so a query reads
@@ -103,10 +134,22 @@ class SearchQuery:
     order: tuple[str, ...] = ()
     entailed: bool = True
     deprecated: bool | None = None
-    exact: bool = False
+    match: SearchMatch = "phrase"
     limit: Annotated[int, Field(ge=1, le=MAX_LIMIT)] = SEARCH_LIMIT
     offset: Annotated[int, Field(ge=0, le=MAX_OFFSET)] = 0
     count_to: Annotated[int, Field(ge=0, le=MAX_COUNT)] = 0
+
+    @model_validator(mode="after")
+    def _check_chunks(self) -> Self:
+        """Refuse a query in any order with too many chunks."""
+        if len(self.chunks) > MAX_CHUNKS:
+            raise ValueError(f"a query in any order has at most {MAX_CHUNKS} different words")
+        return self
+
+    @cached_property
+    def chunks(self) -> list[str]:
+        """Return its text's chunks (`chunks`), if it's in any order; else none."""
+        return chunks(self.text) if self.match == "any-order" else []
 
 
 @dataclass(frozen=True)
@@ -122,7 +165,8 @@ class SearchHit:
         language: That value's language tag, lowercased; None if it has none.
         exact: Whether the value is the whole query, rather than a prefix match.
         word_start: Where in the normalized value (`browl.names.normalize`) the match starts: 0 if the value starts with
-            the query, else the start of the later word that does (`word_starts`), or of a CURIE's local part.
+            the query, else the start of the later word that does (`word_starts`), or of a CURIE's local part. For
+            chunks matched apart (`SearchQuery.match`), the first one's start.
         by: What it matched by.
     """
 
@@ -203,16 +247,38 @@ class SearchResults:
     count: int | None = None
 
 
+class SearchUnavailableError(Exception):
+    """A search can't be answered now, though another could be; its message is for whoever searched."""
+
+
+class SearchBusyError(SearchUnavailableError):
+    """Too many searches are running."""
+
+    def __init__(self) -> None:
+        """Say so."""
+        super().__init__("Search is busy. Try again in a moment.")
+
+
+class SearchTooLongError(SearchUnavailableError):
+    """A search was stopped, as it took too long."""
+
+    def __init__(self) -> None:
+        """Say so."""
+        super().__init__("The search took too long. Try again, or use less common words.")
+
+
 class SearchBackend(ABC):
     """A search engine: indexes the annotation values during pre-caching, and answers queries (N-5).
 
     Args:
         reader: Reads the derived database.
+        pool: Runs the slow searches in worker processes; without one, they run where the others do.
     """
 
-    def __init__(self, reader: DerivedReader) -> None:
-        """Read through the reader."""
+    def __init__(self, reader: DerivedReader, pool: "SearchPool | None" = None) -> None:
+        """Read through the reader, and the pool if there's one."""
         self.reader = reader
+        self.pool = pool
 
     @staticmethod
     @abstractmethod
@@ -225,6 +291,7 @@ class SearchBackend(ABC):
 
         Raises:
             NotCurrentError: The generation's derived database isn't current.
+            SearchUnavailableError: It can't be answered now.
         """
 
     @abstractmethod
@@ -236,17 +303,37 @@ class SearchBackend(ABC):
         """
 
 
+KEPT_SEARCHES = 200
+"""How many searches in any order are kept (`SqliteSearch.search`), so that opening the results page doesn't repeat the
+suggestions' search."""
+
+KEPT_SEARCHES_BYTES = 8 * 1024 * 1024
+"""The most memory the searches kept take, about (`_results_size`); one takes at most an eighth of it."""
+
+
+def _results_size(key: object, results: SearchResults) -> int:
+    """Return about how many bytes a kept search takes: its strings, which may be long, and a little for each result."""
+    texts = [text for hit in results.hits for text in (hit.iri, hit.value)]
+    texts += [text for common in results.common for text in (common.property, common.value)]
+    return sum(sys.getsizeof(text) + 200 for text in texts)
+
+
 class SqliteSearch(SearchBackend):
     """Search over the derived database's `search_value` table, keyed in ranking order (DESIGN.md §2.6).
 
-    What every query reads alike (`_Fixed`) is read once per generation and kept for the newest: a generation's
-    derived database never changes once it's current, and only a current one is read.
+    What every query reads alike (`Fixed`) is read once per generation and kept for the newest: a generation's
+    derived database never changes once it's current, and only a current one is read. A query of several words in any
+    order runs in the pool, if there's one, as it's mostly Python; the others in the thread pool, as they're mostly
+    SQLite, which releases the GIL.
     """
 
-    def __init__(self, reader: DerivedReader) -> None:
-        """Read through the reader, with nothing kept yet."""
-        super().__init__(reader)
-        self._fixed = PerGeneration(_Fixed.read)
+    def __init__(self, reader: DerivedReader, pool: "SearchPool | None" = None) -> None:
+        """Read through the reader, and the pool if there's one, with nothing kept yet."""
+        super().__init__(reader, pool)
+        self._fixed = PerGeneration(Fixed.read)
+        self._kept: LRUCache[tuple[int, SearchQuery], SearchResults] = LRUCache(
+            KEPT_SEARCHES, KEPT_SEARCHES_BYTES, _results_size, KEPT_SEARCHES_BYTES // 8
+        )
 
     @staticmethod
     async def index(context: "PreCacheContext") -> None:
@@ -259,7 +346,22 @@ class SqliteSearch(SearchBackend):
         await context.db.run(fill_local_parts)
 
     async def search(self, generation: int, query: SearchQuery) -> SearchResults:
-        """Return a page of a query's results in a generation (`search`)."""
+        """Return a page of a query's results in a generation (`search`).
+
+        Those of several words in any order are kept for the same query again.
+        """
+        if len(query.chunks) < 2:
+            return await self._search(generation, query)
+        key = (generation, query)
+        results = self._kept.get(key)
+        if results is None:
+            search_in = self._search if self.pool is None else self.pool.search
+            results = await search_in(generation, query)
+            self._kept.put(key, results)
+        return results
+
+    async def _search(self, generation: int, query: SearchQuery) -> SearchResults:
+        """Search in the thread pool."""
         return await self.reader.read(
             generation, lambda connection: search(connection, query, self._fixed.get(generation, connection))
         )
@@ -518,8 +620,213 @@ _MATCHES = _Seek(
 )
 """A lane's values of a length whose key starts with a key, in rank order."""
 
+_CHUNK_SEEK = (
+    "WITH RECURSIVE lengths (length) AS (SELECT ? UNION ALL SELECT length + 1 FROM lengths WHERE length < ?)"
+    " SELECT {columns} FROM lengths CROSS JOIN search_value AS s{{index}}"
+    " WHERE s.type = ? AND s.property = ? AND s.language_rank = ? AND s.word = ? AND s.length = lengths.length"
+    " AND s.normalized >= ? AND s.normalized < ?{{deprecation}}"
+)
+"""A lane's values of any length whose key starts with a key, in no useful order: one seek per length."""
 
-def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | None" = None) -> SearchResults:
+_CHUNK_COUNT = _Seek(
+    f"SELECT count(*) FROM ({_CHUNK_SEEK.format(columns='1')} LIMIT ?)",
+    column="s.deprecated",
+    partial="search_value_deprecated",
+)
+"""How many values `_CHUNK_ROWS` gives, counting no further than a limit."""
+
+_CHUNK_ROWS = _Seek(
+    _CHUNK_SEEK.format(
+        columns="s.normalized, s.normalized_rest, s.value, s.value_rest, '', s.entity, s.language, s.word_start,"
+        " s.deprecated"
+    ),
+    column="s.deprecated",
+    partial="search_value_deprecated",
+)
+"""The values that may have a chunk, as `_rows` reads them, but without IRIs, as most values lack the other chunks."""
+
+_FIRST_COUNT = 1000
+"""How far each chunk's matches are counted at first, to find the rarest chunk (`_rarest`)."""
+
+
+def _spans(text: str, whole: bool) -> list[tuple[str, str]]:
+    """Return the ranges of keys, each from one up to another, that start with normalized text, in order.
+
+    With `whole`, they leave out the keys where an ASCII letter or digit continues the text's last word, so a common
+    start of words, such as "a", doesn't read them all. One that another character continues is left to `_ends_word`.
+
+    Examples:
+        >>> [(start, end) for start, end in _spans("a", whole=True)][:2]
+        [('a', 'a0'), ('a:', 'aa')]
+    """
+    key = text[:KEY_CHARS]
+    if not whole or len(text) >= KEY_CHARS or not text[-1].isalnum():
+        return [(key, key + LAST_CHAR)]
+    # The ASCII characters before, between and after the digits and the lowercase letters; folding leaves no capitals.
+    return [(key, key + "0"), (key + ":", key + "a"), (key + "{", key + LAST_CHAR)]
+
+
+def _ends_word(normalized: str, end: int) -> bool:
+    """Return whether a match that ends there in a normalized value ends with a complete word, or with no word."""
+    return end >= len(normalized) or not (normalized[end - 1].isalnum() and normalized[end].isalnum())
+
+
+def _chunk_start(normalized: str, chunk: str) -> int | None:
+    """Return where a normalized value first has a chunk as complete words; None if it doesn't.
+
+    As in the index, a chunk starts where the value does, or where a later word does (`word_starts`).
+
+    Examples:
+        >>> _chunk_start("lobes of lobe", "lobe"), _chunk_start("lobes", "lobe"), _chunk_start("x (adult)", "adult")
+        (9, None, 3)
+    """
+    start = normalized.find(chunk)
+    while 0 <= start < MAX_QUERY_CHARS:
+        starts = start == 0 or (chunk[0].isalnum() and not normalized[start - 1].isalnum())
+        if starts and _ends_word(normalized, start + len(chunk)):
+            return start
+        start = normalized.find(chunk, start + 1)
+    return None
+
+
+def _chunks_start(normalized: str, wanted: Sequence[str]) -> int | None:
+    """Return where the first of the chunks starts in a normalized value; None unless it has them all."""
+    first = len(normalized)
+    for chunk in wanted:
+        start = _chunk_start(normalized, chunk)
+        if start is None:
+            return None
+        first = min(first, start)
+    return first
+
+
+def chunk_matches(normalized: str, wanted: Sequence[str]) -> list[tuple[int, str]]:
+    """Return where a normalized value first has each of the chunks it has, and the text there, in order, to mark.
+
+    Chunks that overlap are one match.
+
+    Examples:
+        >>> chunk_matches("lobe of lung", ["lung", "lobe"]), chunk_matches("ct-chest", ["ct", "ct-chest"])
+        ([(0, 'lobe'), (8, 'lung')], [(0, 'ct-chest')])
+    """
+    found = sorted(
+        (start, start + len(chunk)) for chunk in wanted if (start := _chunk_start(normalized, chunk)) is not None
+    )
+    spans: list[tuple[int, int]] = []
+    for start, end in found:
+        if spans and start < spans[-1][1]:
+            spans[-1] = spans[-1][0], max(end, spans[-1][1])
+        else:
+            spans.append((start, end))
+    return [(start, normalized[start:end]) for start, end in spans]
+
+
+def _chunk_seeks(lanes: Sequence[_Lane], chunk: str) -> Iterator[tuple[_Lane, tuple[object, ...]]]:
+    """Yield the lanes that may have a chunk, with the parameters of each seek of them (`_CHUNK_SEEK`)."""
+    length = min(len(chunk), KEY_CHARS)
+    for lane in lanes:
+        if length <= lane.max_length:
+            for span in _spans(chunk, whole=True):
+                yield (
+                    lane,
+                    (length, lane.max_length, lane.type, lane.property, lane.language_rank, lane.word, *span),
+                )
+
+
+def _rarest(connection: sqlite3.Connection, lanes: Sequence[_Lane], wanted: Sequence[str], sql: str) -> str:
+    """Return the chunk with the fewest matches in the lanes.
+
+    Every chunk's are counted up to a limit, which grows until one has fewer, so counting reads few more of a common
+    chunk's matches than the rarest has.
+    """
+
+    def count(chunk: str, limit: int) -> int:
+        found = 0
+        for _, params in _chunk_seeks(lanes, chunk):
+            found += connection.execute(sql, (*params, limit - found)).fetchone()[0]
+            if found >= limit:
+                break
+        return found
+
+    limit = _FIRST_COUNT
+    while True:
+        counts = {chunk: count(chunk, limit) for chunk in wanted}
+        rarest = min(counts, key=counts.__getitem__)
+        if counts[rarest] < limit:
+            return rarest
+        limit *= 8
+
+
+class _LongValue(NamedTuple):
+    """A value that an index row may hold only the start of, with where its first chunk starts (`_chunks_start`)."""
+
+    value: str
+    language: str | None
+    normalized: str
+    word_start: int
+
+
+def _long_values(
+    connection: sqlite3.Connection, wanted: Sequence[str], entity: int, property_id: int
+) -> dict[str, list[_LongValue]]:
+    """Return an entity's values of a property that have all the chunks and fill a row's `value`, by what it holds.
+
+    A row can stand for several: values of languages that rank alike, with the same first `KEY_CHARS` characters
+    (`fill_index`).
+    """
+    found: dict[str, list[_LongValue]] = {}
+    rows = connection.execute(
+        "SELECT value, language FROM annotation_value WHERE entity = ? AND property = ? ORDER BY value, language",
+        (entity, property_id),
+    )
+    for value, language in rows:
+        if len(value) >= KEY_CHARS:
+            normalized = normalize(value)
+            start = _chunks_start(normalized, wanted)
+            if start is not None:
+                found.setdefault(value[:KEY_CHARS], []).append(_LongValue(value, language, normalized, start))
+    return found
+
+
+def _any_order_matches(
+    connection: sqlite3.Connection, lanes: Sequence[_Lane], wanted: Sequence[str], deprecated: bool | None
+) -> Generator[_Match]:
+    """Yield the values that have all the chunks, in any order, ranked by §2.6's rules 3 to 8.
+
+    It reads every value with the rarest chunk, looks for the others in each, and sorts those that have them: no index
+    has them in rank order. A value's length is the whole value's, wherever its chunks are, so rule 2 doesn't apply.
+    Each entity's long values are read once (`_long_values`), however many of their words are the rarest chunk.
+    """
+    rarest = _rarest(connection, lanes, wanted, _CHUNK_COUNT.filtered(deprecated))
+    sql = _CHUNK_ROWS.filtered(deprecated)
+    long_values = cache(partial(_long_values, connection, wanted))
+
+    def whole_values(row: _Match) -> Iterator[_Match]:
+        """Yield the values a row stands for that have all the chunks."""
+        if len(row.value) < KEY_CHARS:
+            normalized = normalize(row.value) if row.lane.word else row.normalized
+            start = _chunks_start(normalized, wanted)
+            if start is not None:
+                yield row._replace(normalized=normalized, word_start=start)
+        else:
+            for found in long_values(row.entity, row.lane.property).get(row.value[:KEY_CHARS], ()):
+                yield row._replace(**found._asdict())
+
+    ranked: dict[int, tuple[tuple[object, ...], _Match]] = {}
+    for lane, params in _chunk_seeks(lanes, rarest):
+        tier = lane.rank, lane.language_rank, lane.entailed
+        for row in _rows(connection.execute(sql, params), lane):
+            for match in whole_values(row):
+                other = match.language != row.language  # the row's first, for a value with both
+                rank = (*tier, len(match.normalized), *match.rank(), lane.type, match.entity, other)
+                if match.entity not in ranked or rank < ranked[match.entity][0]:
+                    ranked[match.entity] = rank, match
+    for _, match in sorted(ranked.values(), key=itemgetter(0)):
+        (iri,) = connection.execute("SELECT iri FROM entity WHERE id = ?", (match.entity,)).fetchone()
+        yield match._replace(iri=iri)
+
+
+def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "Fixed | None" = None) -> SearchResults:
     """Return a page of a query's results, ranked by §2.6, one per IRI with its best-matching value.
 
     Values rank by §2.6's rules, a word match as the normalized value from its word on. Values longer than `KEY_CHARS`
@@ -532,23 +839,29 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
     IRI ranks after those whose best match ties with its (rule 8), as the indexes store it (`search_value`,
     `search_local_part`).
 
+    A query in any order (`SearchQuery.match`) takes its chunks as a phrase first, the same way but matching
+    complete words alone, so it completes no CURIE; then come the values that have them in any order
+    (`_any_order_matches`). A single chunk is only a phrase.
+
     Args:
         connection: A connection to the derived database.
         query: The query.
-        fixed: What every query reads alike in the database, if it's been read (`_Fixed`); else it's read.
+        fixed: What every query reads alike in the database, if it's been read (`Fixed`); else it's read.
     """
     text = normalize(query.text)
+    any_order = query.match == "any-order"
+    if any_order:  # one chunk repeated is that chunk
+        text = " ".join(query.chunks if len(query.chunks) == 1 else text.split())
     empty_count = 0 if query.count_to else None
     if not text:
         return SearchResults((), more=False, count=empty_count)
     if fixed is None:
-        fixed = _Fixed.read(connection)
+        fixed = Fixed.read(connection)
     lanes, places, iris = _lanes(fixed, query)
     common = _common(fixed, query, text, places, iris) if query.offset == 0 else ()
     kinds = [kind for kind in EntityType if query.types is None or kind in query.types]
     typed = query.text.strip()
     curie = _curie(typed, fixed.prefixes)
-    completes = not query.text[-1].isspace()  # a CURIE has no whitespace, so text that ends in it completes none
     wanted = max(query.offset + query.limit + 1, query.count_to)  # one more, to tell whether there are more
     best: dict[str, tuple[_Match | _IdMatch, bool]] = {}
 
@@ -567,9 +880,11 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
 
     tiers = [list(group) for _, group in itertools.groupby(lanes, key=_Lane.tier)]
     key_length = min(len(text), KEY_CHARS)
+    # Only a single chunk starts enough longer words to be worth three seeks rather than one.
+    spans = _spans(text, whole=len(query.chunks) == 1)
 
     def matches(tier: list[_Lane], length: int) -> Generator[_Match]:
-        return _tier_matches(connection, tier, text[:KEY_CHARS], length, query.deprecated)
+        return _tier_matches(connection, tier, spans, length, query.deprecated)
 
     whole = [tier for tier in tiers if not tier[0].word]
     exact_matches = (match for tier in whole for match in matches(tier, key_length) if match.normalized == text)
@@ -582,22 +897,32 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
             for length in range(min(first, KEY_CHARS), max(lane.max_length for lane in tier) + 1):
                 with closing(matches(tier, length)) as found:
                     for match in found:
-                        if match.normalized.startswith(text) and (word or match.normalized != text):
+                        if (
+                            match.normalized.startswith(text)
+                            and (word or match.normalized != text)
+                            and (not any_order or _ends_word(match.normalized, len(text)))
+                        ):
                             yield match
 
     sources: list[tuple[Generator[_Match | _IdMatch], bool]] = [
         (_exact_ids(connection, typed, curie, kinds, query.deprecated), True),
         (exact_matches, True),
     ]
-    if not query.exact:
+    if query.match != "exact":
+        completes = not any_order and not query.text[-1].isspace()  # no CURIE has whitespace
         starts = [str(curie)] if curie and completes else []
         prefixed = _prefix_completions(typed, fixed.prefixes) if completes else []
+        local_parts = _local_part_matches(
+            connection, text, kinds, fixed.prefixes.local_starts, query.deprecated, whole=any_order
+        )
         sources += [
             (_curie_completions(connection, starts, kinds, query.deprecated), False),
             (prefix_matches(), False),
-            (_local_part_matches(connection, text, kinds, fixed.prefixes.local_starts, query.deprecated), False),
+            (local_parts, False),
             (_curie_completions(connection, prefixed, kinds, query.deprecated), False),
         ]
+    if len(query.chunks) > 1:
+        sources.append((_any_order_matches(connection, lanes, query.chunks, query.deprecated), False))
     for source, exact in sources:
         if take(source, exact):
             break
@@ -636,7 +961,7 @@ class _Curie(NamedTuple):
 
 @dataclass(frozen=True)
 class _Prefixes:
-    """The site's CURIE prefixes (`prefix`), as search matches their names; built once per generation (`_Fixed`).
+    """The site's CURIE prefixes (`prefix`), as search matches their names; built once per generation (`Fixed`).
 
     A name is matched in NFKC, as is the text, so `rdf` in full-width letters is `rdf`. Case counts, but a name the text
     matches only with case ignored is taken if no other name differs from it only in case: `go` matches `GO`, unless
@@ -797,6 +1122,7 @@ def _local_part_matches(
     kinds: Sequence[EntityType],
     starts: Mapping[str, int],
     deprecated: bool | None,
+    whole: bool = False,
 ) -> Generator[_IdMatch]:
     """Yield the entities the filters allow whose CURIE's local part starts with normalized text, by local part.
 
@@ -810,11 +1136,15 @@ def _local_part_matches(
         kinds: The types allowed.
         starts: Each prefix's name with where its CURIEs' local parts start (`_Prefixes.local_starts`).
         deprecated: Whether the entities are deprecated; None for either.
+        whole: Whether the text must end with a complete word of the local part.
     """
-    params = [(kind, text, text + LAST_CHAR) for kind in kinds]
+    spans = _spans(text, whole=True) if whole else [(text, text + LAST_CHAR)]
+    params = [(kind, *span) for kind in kinds for span in spans]
     sql = _LOCAL_PARTS.filtered(deprecated)
     with closing(_merged(connection, sql, params, key=itemgetter(0, 1))) as rows:
-        for _, _, curie, iri in rows:
+        for normalized, _, curie, iri in rows:
+            if whole and not (normalized.startswith(text) and _ends_word(normalized, len(text))):
+                continue
             yield _IdMatch(iri, curie, SearchMatchedBy.CURIE, starts[curie.partition(":")[0]])
 
 
@@ -854,7 +1184,7 @@ def _with_value(connection: sqlite3.Connection, match: _Match) -> _Match:
 
 
 @dataclass(frozen=True)
-class _Fixed:
+class Fixed:
     """What every query reads alike of a derived database, which never changes once built.
 
     Attributes:
@@ -873,7 +1203,7 @@ class _Fixed:
     prefixes: _Prefixes
 
     @classmethod
-    def read(cls, connection: sqlite3.Connection) -> "_Fixed":
+    def read(cls, connection: sqlite3.Connection) -> "Fixed":
         """Read it from the database.
 
         A property's count of its sub-properties' values counts only name-like ones', which a search of it reaches.
@@ -921,7 +1251,7 @@ def search_properties(connection: sqlite3.Connection, order: Sequence[str] = ())
     Those in the order come first, in it; then those searched by default; then the others; each group by label
     (`SearchProperty.label`), case ignored, then IRI.
     """
-    return [found for _, found in _walk(_Fixed.read(connection).properties, order)]
+    return [found for _, found in _walk(Fixed.read(connection).properties, order)]
 
 
 def _walk(properties: Iterable[tuple[int, SearchProperty]], order: Sequence[str]) -> list[tuple[int, SearchProperty]]:
@@ -939,7 +1269,7 @@ type _Places = dict[int, tuple[int, bool]]
 """Each property a query searches, by id, with its place in the walk: its rank, and whether it's entailed."""
 
 
-def _lanes(fixed: _Fixed, query: SearchQuery) -> tuple[list[_Lane], _Places, dict[int, IRI]]:
+def _lanes(fixed: Fixed, query: SearchQuery) -> tuple[list[_Lane], _Places, dict[int, IRI]]:
     """Return the lanes the query's filters allow, in tier order, and the properties it searches, with their IRIs.
 
     Each chosen property's lanes take its place in the walk; with entailed values, so do its sub-properties' lanes,
@@ -967,13 +1297,13 @@ def _lanes(fixed: _Fixed, query: SearchQuery) -> tuple[list[_Lane], _Places, dic
 
 
 def _common(
-    fixed: _Fixed, query: SearchQuery, text: str, places: _Places, iris: dict[int, IRI]
+    fixed: Fixed, query: SearchQuery, text: str, places: _Places, iris: dict[int, IRI]
 ) -> tuple[CommonValue, ...]:
     """Return the common values that match a normalized query, of the properties and types it searches.
 
-    They match as indexed values do, only exactly if the query asks that (`SearchQuery.exact`), from the start of the
-    value or of a later word, and rank exact first, then by the property's place, then by normalized value and value.
-    Only the entities the deprecation filter allows are counted, and a value on none of them isn't given.
+    They match as indexed values do, by the query's `SearchQuery.match`, and rank exact first, then by the property's
+    place, then by normalized value and value. Only the entities the deprecation filter allows are counted, and a value
+    on none of them isn't given.
     """
 
     def allowed(count: int, deprecated: int) -> int:
@@ -990,10 +1320,14 @@ def _common(
         counted = allowed(entities, deprecated_entities)
         if not counted:
             continue
-        if query.exact and normalized != text:
+        if query.match == "exact" and normalized != text:
             continue
-        starts = [0, *word_starts(normalized[:MAX_QUERY_CHARS])]
-        if any(normalized.startswith(text, start) for start in starts):
+        if query.match == "any-order":
+            matches = _chunks_start(normalized, query.chunks) is not None
+        else:
+            starts = [0, *word_starts(normalized[:MAX_QUERY_CHARS])]
+            matches = any(normalized.startswith(text, start) for start in starts)
+        if matches:
             found.setdefault((property_id, value), []).append((EntityType(kind), counted, allowed(*of_type)))
             keys[property_id, value] = normalized
     order = list(EntityType)
@@ -1013,9 +1347,13 @@ def _common(
 
 
 def _tier_matches(
-    connection: sqlite3.Connection, tier: list[_Lane], key: str, length: int, deprecated: bool | None
+    connection: sqlite3.Connection,
+    tier: list[_Lane],
+    spans: Sequence[tuple[str, str]],
+    length: int,
+    deprecated: bool | None,
 ) -> Generator[_Match]:
-    """Yield a tier's values of a key length whose key starts with the key, merging its lanes' in rank order.
+    """Yield a tier's values of a key length whose key is in one of the spans (`_spans`), merged in rank order.
 
     Each lane's rows are read as they're needed; its cursor is closed once they're all read, or the generator is
     closed. Equal ranks keep their lanes' order, by type, as `heapq.merge` is stable.
@@ -1026,12 +1364,12 @@ def _tier_matches(
         lanes = []
         for lane in tier:
             if length <= lane.max_length:
-                cursor = connection.execute(
-                    sql,
-                    (lane.type, lane.property, lane.language_rank, lane.word, length, key, key + LAST_CHAR),
-                )
-                cursors.callback(cursor.close)
-                lanes.append(_rows(cursor, lane))
+                for span in spans:
+                    cursor = connection.execute(
+                        sql, (lane.type, lane.property, lane.language_rank, lane.word, length, *span)
+                    )
+                    cursors.callback(cursor.close)
+                    lanes.append(_rows(cursor, lane))
         yield from heapq.merge(*lanes, key=_Match.rank)
 
 

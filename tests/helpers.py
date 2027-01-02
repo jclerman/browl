@@ -231,6 +231,7 @@ def make_app(
     oidc_transport: httpx2.AsyncBaseTransport | None = None,
     real_stages: bool = False,
     usage_tables: bool = False,
+    search_workers: bool = False,
     settings: Mapping[str, object] = {},
 ) -> FastAPI:
     """Return an app with `make_settings(settings)` and the transports given, rendering in the test process.
@@ -238,6 +239,7 @@ def make_app(
     Without a `fuseki_transport` or a `FUSEKI_URL` in `settings`, an app whose `FUSEKI_URL` is at `DEFAULT_FUSEKI_HOST`
     gets `empty_fuseki`'s (`tests.fuseki_guard`). Its renderer is a `LocalRenderer`. Its load jobs run no background
     stages, unless `real_stages`, when they run the app's own; it builds no usage tables unless `usage_tables`.
+    Searches in any order run in this process, unless `search_workers`.
     """
     app_settings = make_settings(settings)
     if (
@@ -253,7 +255,17 @@ def make_app(
         renderer=LocalRenderer(),
         stages=None if real_stages else {},
         usage_tables=usage_tables,
+        search_workers=search_workers,
     )
+
+
+def fail_with(error: Exception) -> Callable[..., object]:
+    """Return an async function that raises an error."""
+
+    async def fail(*args: object, **kwargs: object) -> object:
+        raise error
+
+    return fail
 
 
 def app_request(**state: object) -> Request:

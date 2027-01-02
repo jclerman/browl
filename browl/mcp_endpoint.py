@@ -30,7 +30,7 @@ from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, InputRequiredResult, TextContent, ToolAnnotations
 from pydantic_core import from_json
-from starlette.requests import Request
+from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse
 from starlette.types import Message, Receive, Scope, Send
 
@@ -156,6 +156,8 @@ class ToolServer(MCPServer[None]):
                     raise ToolError(_ADVICE.get(cause.reason, "{detail}").format(detail=cause.detail)) from error
                 case NotCurrentError() as cause:
                     raise ToolError(unavailable_detail(SiteState.LOADING)) from cause
+                case ClientDisconnect() as cause:
+                    raise ToolError("The client has gone.") from cause  # which no one reads
                 case cause:
                     raise UnexpectedToolError(_UNEXPECTED) from cause
 

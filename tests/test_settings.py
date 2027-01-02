@@ -7,8 +7,9 @@ from pathlib import Path
 import pytest
 from pydantic import HttpUrl, ValidationError
 
+import browl.settings
 from browl.enums import EntityType
-from browl.settings import UNTAGGED, Settings, confirm_unique, load_settings
+from browl.settings import UNTAGGED, Settings, confirm_unique, default_search_workers, load_settings
 
 AUTH = {
     "OIDC_CLIENT_ID": "client-id",
@@ -65,6 +66,9 @@ DEFAULTS = [
     ("mentions_max_chars", 100_000),
     ("render_worker_heap", "64m"),
     ("render_worker_max_rss", "300m"),
+    ("search_workers", default_search_workers()),
+    ("search_wait_s", 5.0),
+    ("search_deadline_s", 15.0),
     ("fuseki_url", HttpUrl("http://fuseki:3030")),
     ("robot_jar", Path("/opt/robot/robot.jar")),
     ("jena_home", Path("/opt/jena")),
@@ -125,6 +129,14 @@ def settings_with(settings_env: pytest.MonkeyPatch, **values: str) -> Settings:
 def test_every_default_is_tested() -> None:
     """Check that DEFAULTS lists every setting except the required BASE_URL."""
     assert {name for name, _ in DEFAULTS} == set(Settings.model_fields) - {"base_url"}
+
+
+@pytest.mark.parametrize(("cpus", "workers"), [(1, 1), (2, 1), (3, 2), (4, 3), (12, 3)])
+def test_default_search_workers(settings_env: pytest.MonkeyPatch, cpus: int, workers: int) -> None:
+    """Check that there's one search worker fewer than the CPUs the process may use, from 1 to 3."""
+    settings_env.setattr(browl.settings.sys, "platform", "linux")
+    settings_env.setattr(browl.settings.os, "sched_getaffinity", lambda pid: set(range(cpus)), raising=False)
+    assert load_settings().search_workers == workers
 
 
 @pytest.mark.parametrize(("attribute", "default"), DEFAULTS)
@@ -328,6 +340,11 @@ def test_only_uppercase_env_names_are_read(
         ("RENDER_DEADLINE_S", "0", "greater than 0"),
         ("RENDER_DEADLINE_S", "inf", "finite number"),
         ("RENDER_MAX_BYTES", "0", "greater than 0"),
+        ("SEARCH_WORKERS", "0", "greater than 0"),
+        ("SEARCH_WAIT_S", "0", "greater than 0"),
+        ("SEARCH_WAIT_S", "inf", "finite number"),
+        ("SEARCH_DEADLINE_S", "0", "greater than 0"),
+        ("SEARCH_DEADLINE_S", "inf", "finite number"),
         ("RDF_MAX_BYTES", "0", "greater than 0"),
         ("MENTIONS_MAX_CHARS", "0", "greater than 0"),
         ("REASONER_MAX_HEAP", "0g", HEAP_SIZE),

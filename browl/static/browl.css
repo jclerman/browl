@@ -603,7 +603,8 @@ code {
      as tall as without it. The chosen icon follows `data-theme`, set with the theme, rather than its radio, which is
      checked only once the switch is parsed.
    - Those of words (`.segmented-words`), whose chosen one follows its radio: a tree page's scale for its bars, and the
-     search page's filter by deprecation. */
+     search page's filter by deprecation. The word order, in the search box's list and on the search page, has no
+     radios: its choices are `.segment`s, one `.chosen`. */
 .segmented {
   display: none;
   margin: calc(-1 * var(--hairline)) 0;
@@ -617,12 +618,14 @@ code {
   display: inline-flex;
 }
 
-.search-filters .segmented {
+.search-filters .segmented,
+.word-order .segmented {
   display: inline-flex;
   background: var(--bg); /* so that the chosen one, on the card's surface, stands out in a card */
 }
 
-.segmented label {
+.segmented label,
+.segmented .segment {
   position: relative; /* holds its hidden radio, which would else lengthen what scrolls */
   display: inline-grid;
   place-items: center;
@@ -633,25 +636,29 @@ code {
   cursor: pointer;
 }
 
-.segmented-words label {
+.segmented-words label,
+.segmented-words .segment {
   width: auto;
   padding: 0 0.6em;
   font-size: var(--text-xs);
 }
 
-.search-filters .segmented label {
+.search-filters .segmented label,
+.word-order .segment {
   height: 1.375rem;
   font-size: var(--text-sm);
 }
 
-.segmented label:hover {
+.segmented label:hover,
+.segmented .segment:hover {
   color: var(--fg);
 }
 
 :root:not([data-theme]) .segmented label:has([value="auto"]),
 :root[data-theme="light"] .segmented label:has([value="light"]),
 :root[data-theme="dark"] .segmented label:has([value="dark"]),
-.segmented-words label:has(:checked) {
+.segmented-words label:has(:checked),
+.segmented-words .chosen {
   background: var(--surface);
   box-shadow: 0 0 0 1px var(--card-ring), var(--card-shadow);
   color: var(--accent);
@@ -667,7 +674,8 @@ code {
   :root:not([data-theme]) .segmented label:has([value="auto"]),
   :root[data-theme="light"] .segmented label:has([value="light"]),
   :root[data-theme="dark"] .segmented label:has([value="dark"]),
-  .segmented-words label:has(:checked) {
+  .segmented-words label:has(:checked),
+  .segmented-words .chosen {
     background: Highlight;
     color: HighlightText;
     forced-color-adjust: none;
@@ -3903,8 +3911,17 @@ a.pager-arrow:focus-visible,
   text-decoration-line: none;
 }
 
+/* The list's last row: the link to all results, then the word order, if it's offered, at the end, so that the link stays
+   put when a second word brings it. */
 .search-all {
+  display: flex;
+  flex-wrap: wrap;
   border-top: 1px solid var(--border);
+}
+
+.option-list .search-all > a {
+  flex: 1;
+  white-space: nowrap;
 }
 
 .search-all a {
@@ -4017,6 +4034,31 @@ a.pager-arrow:focus-visible,
 
 .saved-filters button {
   font-size: inherit;
+}
+
+/* How the query's words match (U-65): in the results' heading's row, and in the search box's list. */
+.word-order {
+  display: inline-flex;
+  gap: var(--sp-2);
+  align-items: baseline;
+  font-size: var(--text-sm);
+}
+
+.option-list .word-order {
+  padding: var(--sp-1) var(--sp-2);
+}
+
+/* The control alone is the option, not its label. */
+.option-list .word-order [role="option"] {
+  padding: 1px;
+}
+
+.option-list .word-order .chosen {
+  cursor: default; /* clicking it changes nothing */
+}
+
+.word-order a {
+  text-decoration: none;
 }
 
 /* A wide, tall enough window: the form in a column on the left and the results in a panel on the right, each

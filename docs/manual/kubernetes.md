@@ -374,6 +374,8 @@ Notes:
   own disk, so they count as the pod's ephemeral storage: if the node runs short of it, the pod can be evicted, which
   fails the load. A smaller ontology needs less of both ([Requirements](operator.md#requirements)). Converting a
   download to another format takes up to `CONVERSION_MAX_HEAP` more memory, which the request doesn't include.
+- If you give the app a CPU limit under 4, set `SEARCH_WORKERS` ([Settings](operator.md#settings)) to one fewer than it,
+  but at least 1: its default, at most 3, follows the node's CPUs, not the pod's limit.
 - Until the sandbox is up, a load that needs it (a reasoner, or an OWL Functional Syntax file or import) fails;
   browsing doesn't need it.
 - To move browl to another node, scale both Deployments to 0, move the label, and scale them back to 1.

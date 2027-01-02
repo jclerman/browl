@@ -1,8 +1,15 @@
-"""The requests this process is answering, which may still read a load that's no longer served (DESIGN.md §2.4)."""
+"""The requests this process is answering: which may still read a load no longer served, and whose client has gone.
+
+The first is for DESIGN.md §2.4, and the second for §2.6, Any order.
+"""
 
 import asyncio
 import logging
+from collections.abc import Coroutine
+from typing import Any
 
+from starlette.requests import ClientDisconnect, Request
+from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 logger = logging.getLogger(__name__)
@@ -66,3 +73,34 @@ class TrackRequests:
             await self.app(scope, receive, tracked)
         finally:
             requests.end(request)
+
+
+async def while_connected[T](request: Request, work: Coroutine[Any, Any, T]) -> T:
+    """Return what a coroutine returns, or cancel it if the request's client goes first, which Starlette doesn't do.
+
+    The request's body must have been read, if it has one.
+
+    Raises:
+        ClientDisconnect: The client has gone.
+    """
+
+    async def gone() -> None:
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+
+    working, watching = asyncio.create_task(work), asyncio.create_task(gone())
+    try:
+        await asyncio.wait({working, watching}, return_when=asyncio.FIRST_COMPLETED)
+        if working.done():
+            return working.result()
+        watching.result()  # raises what went wrong, if it couldn't watch
+        raise ClientDisconnect
+    finally:
+        working.cancel()
+        watching.cancel()
+        await asyncio.gather(working, watching, return_exceptions=True)
+
+
+async def client_gone(request: Request, error: Exception) -> Response:
+    """Answer a request whose client has gone, which no one reads (`while_connected`); 499 is nginx's status for it."""
+    return Response(status_code=499)

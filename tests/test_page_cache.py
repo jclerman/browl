@@ -3,7 +3,7 @@
 import asyncio
 import dataclasses
 import re
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -29,7 +29,7 @@ from browl.pages import NO_LINK, PANEL_HEADERS, OntologyLink, PageFrame
 from browl.rdf import IRI
 from browl.render import NoWorkerError
 from browl.usage_tab import UsageTab
-from tests.helpers import AUTH_ON, LOADED_AT, SEED_ADMIN, TestClient, make_app, session_cookie
+from tests.helpers import AUTH_ON, LOADED_AT, SEED_ADMIN, TestClient, fail_with, make_app, session_cookie
 from tests.test_lookup import ENTITIES, iri_link, run
 
 pytestmark = pytest.mark.usefixtures("data_dir")
@@ -242,15 +242,6 @@ def test_not_cached_status(client: TestClient, path: str) -> None:
     """Check that only 200s are cached."""
     assert client.get(path).status_code != 200
     assert info(client).currsize == 0
-
-
-def fail_with(error: Exception) -> Callable[..., object]:
-    """Return an async function that raises an error."""
-
-    async def fail(*args: object, **kwargs: object) -> object:
-        raise error
-
-    return fail
 
 
 @pytest.mark.parametrize(

@@ -1,7 +1,9 @@
 """Operator settings (DESIGN.md §2.12): defaults in code, overridden by environment variables."""
 
 import logging
+import os
 import re
+import sys
 from pathlib import Path
 
 from pydantic import AliasGenerator, Field, HttpUrl, SecretStr, ValidationInfo, field_validator
@@ -41,6 +43,25 @@ def size_bytes(size: str) -> int:
         314572800
     """
     return int(size[:-1]) * _SIZE_UNITS[size[-1].lower()]
+
+
+def usable_cpus() -> int:
+    """Return how many CPUs this process may run on: on Linux, those of its affinity, as a container's cpuset sets it.
+
+    A container's CPU quota (`docker run --cpus`, Kubernetes' CPU limit) isn't counted.
+    """
+    if sys.platform == "linux":
+        return len(os.sched_getaffinity(0))
+    return os.cpu_count() or 1
+
+
+MAX_DEFAULT_SEARCH_WORKERS = 3
+"""The most search workers by default, however many CPUs: each takes memory, and the stack's other services use CPUs."""
+
+
+def default_search_workers() -> int:
+    """Return `SEARCH_WORKERS`' default: one fewer than the CPUs, which leaves one for the rest, from 1 to 3."""
+    return min(max(1, usable_cpus() - 1), MAX_DEFAULT_SEARCH_WORKERS)
 
 
 def confirm_unique(values: list[str]) -> list[str]:
@@ -124,6 +145,12 @@ class Settings(BaseSettings):
         render_worker_heap: Each render worker's JVM heap.
         render_worker_max_rss: A render worker whose resident memory is past this, in `-Xmx` syntax, is replaced after
             its render.
+        search_workers: How many search workers answer searches of several words in any order, each a process
+            (`browl.search_pool`, DESIGN.md §2.6, Any order). By default, one fewer than the CPUs (`usable_cpus`), from
+            1 to `MAX_DEFAULT_SEARCH_WORKERS`.
+        search_wait_s: The longest such a search waits for a free search worker, in seconds.
+        search_deadline_s: The longest such a search may take once it has a worker, in seconds; past it, its worker is
+            killed and replaced.
         fuseki_url: Fuseki's address.
         robot_jar: Path to `robot.jar`, where the app image installs it.
         jena_home: Jena's command-line tools, where the app image installs them.
@@ -184,6 +211,9 @@ class Settings(BaseSettings):
     rdf_max_bytes: int = Field(default=8_000_000, gt=0)
     render_worker_heap: str = "64m"
     render_worker_max_rss: str = "300m"
+    search_workers: int = Field(default_factory=default_search_workers, gt=0)
+    search_wait_s: float = Field(default=5.0, gt=0, allow_inf_nan=False)
+    search_deadline_s: float = Field(default=15.0, gt=0, allow_inf_nan=False)
     fuseki_url: HttpUrl = HttpUrl("http://fuseki:3030")
     robot_jar: Path = Path("/opt/robot/robot.jar")
     jena_home: Path = Path("/opt/jena")

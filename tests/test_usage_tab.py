@@ -40,7 +40,7 @@ from browl.pager import PageLink, Pager
 from browl.precache.usage_table import PROPERTY_AXIOM_KINDS
 from browl.property_usages import NodeUsages, PropertyUsages, read_property_usages
 from browl.rdf import IRI, RDF, XSD_ANY_URI
-from browl.render import STRIKES, FailureKey, Reply, WorkerLostError
+from browl.render import OUT_OF_HEAP_STATUS, STRIKES, FailureKey, Reply
 from browl.settings import Settings
 from browl.usage_tab import (
     UsageGroup,
@@ -51,6 +51,7 @@ from browl.usage_tab import (
     usage_label,
 )
 from browl.usages import MAX_STREAMED_USAGES, OneSubject, Usage, UsageStore, read_usages
+from browl.worker_pool import WorkerLostError
 from tests.helpers import (
     LocalRenderer,
     TestClient,
@@ -772,7 +773,7 @@ def test_failure_keys(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> No
     class OutOfHeap(LocalRenderer):
         async def call(self, request: bytes) -> Reply:
             calls.append(request)
-            raise WorkerLostError("the worker ended with exit status 3", out_of_heap=True)
+            raise WorkerLostError("the worker ended with exit status 3", OUT_OF_HEAP_STATUS)
 
     monkeypatch.setattr(browl.usage_tab, "PAGE_USAGES", 1)
     renderer = OutOfHeap()
