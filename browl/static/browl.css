@@ -1218,7 +1218,7 @@ code {
   width: min(30ch, 100%);
 }
 
-/* The API tokens page's choice of what a new token is: a line for each. */
+/* The tokens page's choice of what a new token is: a line for each. */
 .token-choices {
   border: 0;
   margin: 0;
@@ -1257,7 +1257,7 @@ code {
   overflow-wrap: anywhere;
 }
 
-/* The API tokens page's new token, shown once: boxed, and wrapping anywhere, as it has no spaces. */
+/* The tokens page's new token, shown once: boxed, and wrapping anywhere, as it has no spaces. */
 .new-token {
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -4177,8 +4177,8 @@ a.pager-arrow:focus-visible,
   font-style: italic;
 }
 
-/* A table, one line per hit; on a narrow screen, each hit's cells wrap as one block. The users and API tokens
-   pages' tables share its look. */
+/* A table, one line per hit; on a narrow screen, each hit's cells wrap as one block. The users and tokens pages'
+   tables share its look. */
 .hits,
 .listing {
   border-collapse: collapse;
@@ -4248,7 +4248,7 @@ a.pager-arrow:focus-visible,
   }
 }
 
-/* The users and API tokens pages (A-7, A-14): a table like the hits', with a line under each row. A long address wraps
+/* The users and tokens pages (A-7, A-14): a table like the hits', with a line under each row. A long address wraps
    rather than widening the page. */
 .listing th,
 .listing td {

@@ -235,7 +235,7 @@ who added them and when.
 
 The tokens an admin issued to services and other users keep working when they stop being an admin or are removed. The
 page tells you how many there are before you confirm. If they may have kept a copy of one, revoke it on the **Tokens &
-Connections** tab, and issue another.
+Connections** page, and issue another.
 
 If you give up your own admin role, or remove yourself, the admin pages refuse you from your next request, and only
 another admin can undo it.
@@ -312,7 +312,7 @@ bytes, or null if `0`) and how many they take (`bytes`), the most one page takes
 page wasn't kept as larger than that (`rejected`; each request counts), and its largest page's bytes (`largest`, null if
 it's empty). A load, or the `DELETE` above, empties the page cache and sets its counts to 0.
 
-Tokens are created on the **Tokens & Connections** tab, by every user for themselves, and by admins for others too. The
+Tokens are created on the **Tokens & Connections** page, by every user for themselves, and by admins for others too. Its
 tab is under **API** in the navigation bar, for everyone with access, and under **Admin** too, for admins. It's the same
 page in both places. Each token has a type, which the page shows:
 
@@ -398,7 +398,7 @@ at once if many are waiting already; try again after the seconds in its `Retry-A
 ## Connected AI assistants
 
 Users can [connect an AI assistant by signing in](user.md#give-it-access-by-signing-in), instead of using a token. The
-**Tokens & Connections** tab lists the connected assistants below the tokens: you see everyone's, and can disconnect
+**Tokens & Connections** page lists the connected assistants below the tokens: you see everyone's, and can disconnect
 your own and those of users who aren't admins. Each is named by the site it's from, such as `claude.ai`.
 
 An assistant can only read the ontology, through the MCP server, whatever its user's role. Removing a user disconnects
@@ -409,19 +409,19 @@ their assistants at once.
 You can give someone a working token, without their having to sign in first:
 
 1. Add them on the **Users** page ([above](#managing-users)), if they aren't there yet.
-2. On the **Tokens & Connections** tab, choose **A user's, read-only**. Under it, choose the user: type part of their
+2. On the **Tokens & Connections** page, choose **A user's, read-only**. Under it, choose the user: type part of their
    address to narrow the list, whose best match is first, and press Enter to choose it. The list has only users who
    aren't admins.
 3. Give the token a label, which none of their other tokens has, and choose **Create**.
 4. Copy the token and send it to them. It isn't shown again, to you or to them.
 
-![The Tokens & Connections tab just after creating a token labeled laptop for user@example.org: the new token, browl_ and a UUID, in a box that says whose it is, that it's read-only, to copy it now as it isn't shown again, and to send it privately, above the list of tokens](screenshots/admin-tokens-created.png)
+![The Tokens & Connections page just after creating a token labeled laptop for user@example.org: the new token, browl_ and a UUID, in a box that says whose it is, that it's read-only, to copy it now as it isn't shown again, and to send it privately, above the list of tokens](screenshots/admin-tokens-created.png)
 
 **Send it safely.** Anyone who has the token can use it. Send it in a way that only they can read and that keeps no
 copy, such as a password manager's share or a one-time secret link, rather than in an email, a ticket or a shared
 channel. Don't keep a copy yourself. If it may have been seen, revoke it and create another.
 
-The token is theirs. They see it on their own **Tokens & Connections** tab, with your address as who issued it, and can
+The token is theirs. They see it on their own **Tokens & Connections** page, with your address as who issued it, and can
 revoke it. It counts among the 100 tokens they can have, and it's deleted when they're removed. It isn't affected if you
 leave. If they're made an admin, only they can revoke it from then on.
 
@@ -444,7 +444,7 @@ the admin pages for those. Creating a token for someone who isn't a user is refu
 `+` of an address as `%2B`.
 
 **If a read/write token leaks**, revoking it isn't enough: the users and tokens created with it go on working. Look on
-the **Users** and **Tokens & Connections** tabs for any that you don't recognize, and remove or revoke them. Those
+the **Users** and **Tokens & Connections** pages for any that you don't recognize, and remove or revoke them. Those
 created with your token are listed as added or issued by you.
 
 For example, this Python script adds a user, unless they have access already, creates a token for them, and prints it:

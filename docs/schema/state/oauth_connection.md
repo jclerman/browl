@@ -2,7 +2,7 @@
 
 ## Description
 
-The AI assistants connected by signing in (DESIGN.md 2.11, P-92), listed on the API tokens page. A connection's tokens are valid while its row is here, it's used at least every 30 days, and its account has a role. Only the tokens' digests are kept, never the tokens.
+The AI assistants connected by signing in (DESIGN.md 2.11, P-92), listed on the tokens page. A connection's tokens are valid while its row is here, it's used at least every 30 days, and its account has a role. Only the tokens' digests are kept, never the tokens.
 
 <details>
 <summary><strong>Table Definition</strong></summary>

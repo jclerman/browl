@@ -2883,9 +2883,10 @@ Every page has the same frame (U-27, U-28, U-29):
 - After a line, the bar has browl's own links (`browl.pages.frame_context`): "API" for everyone, to the API access page
   (2.11), so it's easy to find, and "Admin" for a signed-in admin, to the upload page. Each is marked as the current
   page on its pages, as the tree links are on theirs: "Admin" on every admin page, "API" on the API section's pages
-  (2.11, Sections) and the MCP tools page. The role is `request.state.role`, which `browl.auth.RoleMark` sets (2.11). At
-  the bar's end is a small "Sign in" link; once signed in, "Sign out" is in its place. With `AUTH_DISABLED`, everyone is
-  an admin, and the bar has neither. _(P-75)_
+  (2.11, Sections) and the MCP tools page. For a user who isn't an admin, "API" is also marked at `admin/tokens`, which
+  shows them the API section's tokens page. The role is `request.state.role`, which `browl.auth.RoleMark` sets (2.11).
+  At the bar's end is a small "Sign in" link; once signed in, "Sign out" is in its place. With `AUTH_DISABLED`, everyone
+  is an admin, and the bar has neither. _(P-75)_
   Pages have no footer: an entity page, filling the window, has no room for one.
 - _(#274)_ Before the sign-in or sign-out link, a small **theme switch**: automatic (the browser's setting), light or
   dark, a segmented control (`.segmented`, unrelated to the switches below): three icons in a pill (a half-filled
@@ -3881,8 +3882,8 @@ The **users page** (P-23, P-72; `browl.users_page`, `admin/users`) delivers A-7 
 - The admin pages link to each other by the admin section's tabs (below); the navigation bar's Admin link goes to the
   upload page.
 
-**Sections** _(P-95; U-66; `browl.pages.Section`, `_section_tabs.html`)_. browl's own pages are in two, each linked from
-the navigation bar, with its pages' tabs above their titles:
+**Sections** _(P-95; U-66; `browl.pages.SiteSection`, `_section_tabs.html`)_. The navigation bar links two sections of
+browl's own pages, API and Admin. Each section's pages have its tabs above their titles:
 
 | Who | API section | Admin section |
 | --- | --- | --- |

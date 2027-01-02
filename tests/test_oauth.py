@@ -952,7 +952,7 @@ def connection_of(site: Site, account: str) -> Connection:
 
 
 def test_disconnect(site: Site) -> None:
-    """Check who sees a connection on the API tokens page, and who may end it: as for tokens."""
+    """Check who sees a connection on the tokens page, and who may end it: as for tokens."""
     tokens = {account: site.connect(account) for account in (USER, OTHER, SEED_ADMIN)}
     ids = {account: connection_of(site, account).id for account in tokens}
 

@@ -676,7 +676,7 @@ def token_store(data_dir: Path) -> TokenStore:
 
 
 def create(client: TestClient, label: str = "laptop", access: TokenType = TokenType.READ_ONLY) -> str:
-    """Create a token on the API tokens page, returning it as the page shows it."""
+    """Create a token on the tokens page, returning it as the page shows it."""
     response = client.post(TOKENS, data={"label": label, "choice": access}, headers=SAME_SITE)
     assert response.status_code == 200, response.text
     token = response.text.split('<code class="token" dir="ltr">', 1)[1].split("<", 1)[0]

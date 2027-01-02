@@ -375,8 +375,8 @@ address too, and signing in with an account that hasn't been added opens it. To 
    ```
 
 An admin can also create a token for you, and send it to you. You then needn't sign in at all: use it as in step 4. It's
-yours like the others: it's on your **Tokens & Connections** tab, with who issued it, and you can revoke it there. If it
-reached you in a way others could have read, such as an email, create a token of your own and revoke that one. Admins
+yours like the others: it's on your **Tokens & Connections** page, with who issued it, and you can revoke it there. If
+it reached you in a way others could have read, such as an email, create a token of your own and revoke that one. Admins
 can see that you have a token, its label and when it was last used, but not the token itself, and can revoke it.
 
 Your tokens are read-only: they can use every route but those for admins. The page lists your tokens, with each one's
