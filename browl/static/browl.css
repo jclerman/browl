@@ -603,7 +603,8 @@ code {
      as tall as without it. The chosen icon follows `data-theme`, set with the theme, rather than its radio, which is
      checked only once the switch is parsed.
    - Those of words (`.segmented-words`), whose chosen one follows its radio: a tree page's scale for its bars, and the
-     search page's filter by deprecation. The search page's word order is of links, the chosen one `aria-current`. */
+     search page's filter by deprecation. The search box's and the
+     search page's word order has no radios: its choices are `.segment`s, one `.chosen`. */
 .segmented {
   display: none;
   margin: calc(-1 * var(--hairline)) 0;
@@ -624,7 +625,7 @@ code {
 }
 
 .segmented label,
-.segmented a {
+.segmented .segment {
   position: relative; /* holds its hidden radio, which would else lengthen what scrolls */
   display: inline-grid;
   place-items: center;
@@ -636,20 +637,20 @@ code {
 }
 
 .segmented-words label,
-.segmented-words a {
+.segmented-words .segment {
   width: auto;
   padding: 0 0.6em;
   font-size: var(--text-xs);
 }
 
 .search-filters .segmented label,
-.word-order .segmented a {
+.word-order .segment {
   height: 1.375rem;
   font-size: var(--text-sm);
 }
 
 .segmented label:hover,
-.segmented a:hover {
+.segmented .segment:hover {
   color: var(--fg);
 }
 
@@ -657,7 +658,7 @@ code {
 :root[data-theme="light"] .segmented label:has([value="light"]),
 :root[data-theme="dark"] .segmented label:has([value="dark"]),
 .segmented-words label:has(:checked),
-.segmented-words a[aria-current] {
+.segmented-words .chosen {
   background: var(--surface);
   box-shadow: 0 0 0 1px var(--card-ring), var(--card-shadow);
   color: var(--accent);
@@ -674,7 +675,7 @@ code {
   :root[data-theme="light"] .segmented label:has([value="light"]),
   :root[data-theme="dark"] .segmented label:has([value="dark"]),
   .segmented-words label:has(:checked),
-  .segmented-words a[aria-current] {
+  .segmented-words .chosen {
     background: Highlight;
     color: HighlightText;
     forced-color-adjust: none;
@@ -4030,12 +4031,16 @@ a.pager-arrow:focus-visible,
   font-size: inherit;
 }
 
-/* In the results' heading's row: how the query's words match (U-65). */
+/* How the query's words match (U-65): in the results' heading's row, and in the search box's list. */
 .word-order {
   display: inline-flex;
   gap: var(--sp-2);
   align-items: baseline;
   font-size: var(--text-sm);
+}
+
+.option-list .word-order {
+  display: flex;
 }
 
 .word-order a {

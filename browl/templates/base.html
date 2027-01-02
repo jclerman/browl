@@ -61,7 +61,7 @@
                    maxlength="{{ frame.max_query_chars }}" value="{{ search_text | default('') }}" hx-include="[form='site-search']" aria-keyshortcuts="/"
                    autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false"
                    aria-controls="site-search-list" hx-get="{{ frame.suggest }}"
-                   hx-trigger="input changed delay:150ms" hx-target="#site-search-list"
+                   hx-trigger="input changed delay:150ms, word-order" hx-target="#site-search-list"
                    hx-swap="innerHTML" hx-sync="this:replace">
             <kbd class="search-key" aria-hidden="true">/</kbd>
           </span>

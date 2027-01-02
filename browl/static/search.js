@@ -41,6 +41,9 @@
   // What the row's last save or clear did, if the note must say so: said until the row's buttons are used again, a
   // filter changes, or the settings are applied again (another tab's change, the back-forward cache).
   let said;
+  // The word order's option, if a key just switched it: active again once the new suggestions come, so the keyboard
+  // stays on it. Not after a click, so that Enter then searches.
+  let orderSwitched;
 
   // Settings, each stored as JSON under its `browl.…` key. A setting's value is its fallback if none is stored, if
   // what is isn't JSON, or if storage fails, e.g. blocked; storing it then fails silently.
@@ -71,21 +74,54 @@
     }
   }
 
-  // Every option is a link. The last, "All results…" and the same in any order, aren't suggestions.
+  // Every option is a link, but the word order's. That and the last, "All results…", aren't suggestions.
   const suggestions = window.browl.combobox({
     box,
     list,
     status: document.getElementById("site-search-status"),
     noun: "suggestion",
     counted: (option) => !option.closest(".search-all"),
-    choose: (option) => window.location.assign(option.href),
+    none: () => document.getElementById("search-option-none").textContent, // says why, in any order
+    choose: (option, click) => (option.href ? window.location.assign(option.href) : switchOrder(option, click)),
   });
   box.addEventListener("focus", suggestions.open);
   document.addEventListener("htmx:afterSwap", (event) => {
     if (event.detail.target === list) {
       suggestions.refreshed();
+      if (orderSwitched && !list.hidden) {
+        suggestions.activate(orderSwitched);
+      }
+      orderSwitched = undefined;
     }
   });
+  box.addEventListener("input", () => {
+    orderSwitched = undefined;
+  });
+
+  // Switch the word order (U-65) and ask for the suggestions again: a hidden field of the form, as the results page's
+  // is, so the suggestions, "All results…" and Enter all use it. It lasts as long as the page. Clicking the choice
+  // that's on changes nothing.
+  function switchOrder(option, click) {
+    if (click?.target.closest(".chosen")) {
+      return;
+    }
+    const fields = document.querySelectorAll(`input[form="${FORM}"][name="match"]`);
+    for (const field of fields) {
+      field.remove();
+    }
+    if (!fields.length) {
+      addField("match", "any-order");
+    }
+    orderSwitched = click ? undefined : option.id;
+    box.dispatchEvent(new Event("word-order")); // the box's `hx-trigger`
+  }
+
+  function addField(name, value, className = "") {
+    const field = document.createElement("input");
+    Object.assign(field, { type: "hidden", name, value, className });
+    field.setAttribute("form", FORM); // for `hx-include`
+    document.getElementById(FORM).append(field);
+  }
 
   // Escape, once the list is closed, clears the box.
   box.addEventListener("keydown", (event) => {
@@ -164,13 +200,10 @@
       field.remove();
     }
     const saved = savedFilters();
-    const own = document.querySelector(`input[form="${FORM}"][name]:not(.bar-filter)`) !== null;
+    const own = document.querySelector(`input[form="${FORM}"][name]:not(.bar-filter, [name="match"])`) !== null;
     const used = saved ?? DEFAULTS;
     for (const [name, value] of own ? [] : used) {
-      const field = document.createElement("input");
-      Object.assign(field, { type: "hidden", name, value, className: "bar-filter" });
-      field.setAttribute("form", FORM); // for `hx-include`
-      form.append(field);
+      addField(name, value, "bar-filter");
     }
     document.getElementById(FILTERS.indicator).hidden = own || saved === null;
     const path = form.getAttribute("action");

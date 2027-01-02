@@ -155,13 +155,21 @@ class SearchRequest:
 
     @property
     def reordered(self) -> bool:
-        """Return whether its results are those with its words in any order. The autocomplete's never are (§2.6)."""
-        return self.any_order and self.reorderable and not self.suggest
+        """Return whether its results are those with its words in any order."""
+        return self.any_order and self.reorderable
+
+    @property
+    def offers_order(self) -> bool:
+        """Return whether to offer a choice of word order.
+
+        It's offered while any order is on even if the text has one word, as it stays on for the next text.
+        """
+        return not self.blank and (self.reorderable or self.any_order)
 
     @property
     def too_many_words(self) -> bool:
         """Return whether it asks for more words in any order than a search takes, so it isn't searched for."""
-        return self.any_order and len(self.words) > MAX_CHUNKS and not self.suggest
+        return self.any_order and len(self.words) > MAX_CHUNKS
 
     @property
     def blank(self) -> bool:
@@ -774,19 +782,19 @@ async def search_page(request: Request) -> Response:
         return not_found(request)
     listing = found if isinstance(found, Listing) else None
     hits = found.hits if isinstance(found, Listing) else found
+    order: dict[str, object] = {
+        "offers_order": asked.offers_order,
+        "any_order": asked.any_order,
+        "reordered": asked.reordered,
+        "max_words": MAX_CHUNKS if asked.too_many_words else None,
+    }
+    if asked.suggest:
+        context = {"hits": hits, "blank": False, "all_results": first, **order}
+        return templates.TemplateResponse(request, "search_suggestions.html", context, headers=PANEL_HEADERS)
     # The same search, as typed and with its words in any order.
     as_typed, any_order = (
         href(request, with_query(page_path, _params(replace(asked, any_order=choice)))) for choice in (False, True)
     )
-    if asked.suggest:
-        context = {
-            "hits": hits,
-            "blank": False,
-            # On a results page set to any order, whose box searches so, that's the only choice.
-            "all_results": None if asked.any_order and asked.reorderable else first,
-            "any_order": any_order if asked.reorderable else None,
-        }
-        return templates.TemplateResponse(request, "search_suggestions.html", context, headers=PANEL_HEADERS)
     pages, more = _pages(results.count) if listing is None else (listing.pages, False)
     # None past the last page, which has no more results.
     pager = None
@@ -811,14 +819,9 @@ async def search_page(request: Request) -> Response:
         "properties": choices,
         "entailed": asked.entailed,
         "deprecated": _DEPRECATED_VALUES[asked.deprecated],
-        # Shown while it's on even if the text has one word, as it stays on for the next search.
-        "word_orders": [("As typed", as_typed, not asked.any_order), ("Any", any_order, asked.any_order)]
-        if not asked.blank and (asked.reorderable or asked.any_order)
-        else None,
-        "any_order": asked.any_order,
-        "reordered": asked.reordered,
+        **order,
+        "word_orders": [("As typed", as_typed, not asked.any_order), ("Any", any_order, asked.any_order)],
         "try_any_order": any_order if asked.reorderable and not asked.any_order else None,
-        "max_words": MAX_CHUNKS if asked.too_many_words else None,
         "max_query_chars": MAX_QUERY_CHARS,
     }
     return templates.TemplateResponse(request, "search.html", context)

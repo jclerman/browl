@@ -10,8 +10,9 @@
   //   status: The status region that announces how many options there are.
   //   noun: What they are, in the singular.
   //   counted: Whether an option is one of those announced.
-  //   choose: Called with the active option, on Enter, and with one clicked, unless it's a link.
-  function combobox({ box, list, status, noun, counted = () => true, choose }) {
+  //   none: What to announce if there are none.
+  //   choose: Called with the active option, on Enter, and with one clicked, unless it's a link, and the click.
+  function combobox({ box, list, status, noun, counted = () => true, none = () => "No matches", choose }) {
     // Whether Escape closed the list since the box's text last changed: options that come later mustn't reopen it.
     let dismissed = false;
 
@@ -35,7 +36,7 @@
         return "";
       }
       const count = options().filter(counted).length;
-      return count ? `${count} ${noun}${count === 1 ? "" : "s"}` : "No matches";
+      return count ? `${count} ${noun}${count === 1 ? "" : "s"}` : none();
     }
 
     // Open the list, if it has options.
@@ -117,7 +118,7 @@
     list.addEventListener("click", (event) => {
       const option = event.target.closest(ENABLED);
       if (option && !option.href) {
-        choose(option);
+        choose(option, event);
       }
     });
 
@@ -130,7 +131,9 @@
       }
     });
 
-    return { open, refreshed, close, activateFirst: () => setActive(options()[0]) };
+    const activate = (id) => setActive(options().find((option) => option.id === id));
+
+    return { open, refreshed, close, activate, activateFirst: () => setActive(options()[0]) };
   }
 
   Object.assign(window.browl, { combobox });

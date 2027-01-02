@@ -10,6 +10,12 @@
   <bdi class="hit-name">{% call struck(hit.link.deprecated) %}{{ marked(hit.name) }}{% endcall %}</bdi>
 </span>
 {%- endmacro %}
+{# What a search that found nothing says, if it was in any order, why (`SearchRequest.reordered`, `too_many_words`). #}
+{% macro no_matches(reordered, max_words) -%}
+{% if max_words is not none %}A search in any order takes at most {{ max_words }} different words.
+{%- elif reordered %}No matches. In any order, each word must be complete.
+{%- else %}No matches{% endif %}
+{%- endmacro %}
 {# The autocomplete's option. #}
 {% macro hit_row(hit) -%}
 {{ hit_text(hit) }}

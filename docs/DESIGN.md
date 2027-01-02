@@ -1846,7 +1846,8 @@ whitespace is ignored, in the query and in values, and a blank query finds nothi
 offset, for paging, and says whether more results follow.
 
 **Any order** (U-65, P-94; `SearchQuery.any_order`). A query can ask for the values that have all its words, in any
-order. It's an option of the results page (2.9), of the JSON API's search and of the MCP tool, off by default.
+order. It's an option of the search box and the results page (2.9), of the JSON API's search and of the MCP tool, off by
+default.
 
 - **Chunks:** the text is split at whitespace alone, into at most 10 different _chunks_ (`MAX_CHUNKS`). Each matches as
   a query's text does, its punctuation too: `CT-chest with-contrast` is the phrase `CT-chest` and the phrase
@@ -1863,8 +1864,8 @@ order. It's an option of the results page (2.9), of the JSON API's search and of
 - **Measured** ([P-94 findings](../research/P-94/README.md)): most queries take 0.05 to 0.35 s, and ten common words no
   longer than two, as only the rarest's values are read. The slowest, 0.8 s, and 1.3 s on a first run, was "virus
   influenza a" on NCBITaxon, which 112,729 of its entities match. That's over N-2's 100 ms, which is for the
-  autocomplete, and this isn't offered there. A full-text index would be faster for common words, but it would have to be
-  built and kept for this option alone.
+  autocomplete as typed; there, any order is the visitor's choice. A full-text index would be faster for common words,
+  but it would have to be built and kept for this option alone.
 
 **Normalization:** Unicode NFKD, accents removed, case folded, leading whitespace removed. The same function is used
 at index and query time. Runs of combining marks are cut to 30 first (`browl.names.MAX_MARKS`, as Unicode's Stream-Safe
@@ -3428,11 +3429,10 @@ too (P-38), and the JSON API's (P-33).
   and its answer never shown. Down and Up move the active option (`aria-activedescendant`; past either end, back to the
   box), Enter opens it, or with none active submits the form, and Escape closes the list until the text changes, then
   clears the box. "No matches" is a disabled option; the last option is "All results…", the full results page for the
-  text, and after it, if the text has several words, "All results, words in any order…" (below). Every option but "No
-  matches" is itself a link (`<a role="option">`), so a click or a modifier click follows it
-  as any link does, and it holds no control, which an option mustn't (P-55). A status region announces how many
-  suggestions there are. The fragment is asked for by a parameter, not by `HX-Request`, so each URL has one response,
-  for the page cache (2.10).
+  text. Before it, if the text has several words, an option switches their order (Word order, below). Every other option
+  but "No matches" is itself a link (`<a role="option">`), so a click or a modifier click follows it as any link does,
+  and it holds no control, which an option mustn't (P-55). A status region announces how many suggestions there are. The
+  fragment is asked for by a parameter, not by `HX-Request`, so each URL has one response, for the page cache (2.10).
 - **Comboboxes share** `static/combobox.js`: opening and closing the list, the active option with its ARIA, the arrow
   keys, Enter and Escape, the pointer, and the status text. The other is the tokens page's choice of a user
   ([2.11](#211-authentication-and-admins)). Each script fills its own list, and adds what only it does. Moving the
@@ -3479,14 +3479,18 @@ too (P-38), and the JSON API's (P-33).
     default (`browl.pages.SEARCH_DEFAULTS`): the bar's "Advanced search" link has the parameter, and so has its form, as
     a hidden field, on every other page.
   - **Word order** (U-65, P-94): `match=any-order` finds the text's words in any order (2.6, Any order), and marks each.
-    The Results heading's row has a segmented control, "Word order: As typed | Any", only if the text has several words,
-    as it means nothing for one, or if it's on. Its choices are links, so they work without JS, and keep the filters
-    searched with. A search without matches offers it too. On, it's a hidden field of the bar's form, so the next search
-    from the page keeps it; it isn't a filter, so it's never saved for other pages. One word matches as typed, even
-    partly typed; more than 10 get a note instead of results. The suggestions are always as typed, as any order is too
-    slow for them (N-2) and needs complete words, so they'd vanish in the middle of each. On a page where it's on, their
-    last option is only the one in any order. There's no switch in the bar, where it would take room on every page and
-    seem to change the suggestions.
+    A segmented control, "Word order: As typed | Any", is in the Results heading's row and among the suggestions, only
+    if the text has several words, as it means nothing for one, or if it's on. One word matches as typed, even partly
+    typed; more than 10 get a note instead of results.
+    - **On the results page** its choices are links, so they work without JS, and keep the filters searched with. A
+      search without matches offers it too.
+    - **Among the suggestions** it's an option, as a listbox can hold no other control, and choosing it switches the
+      order and asks for the suggestions again. They, "All results…" and Enter then use it. So no search is run both
+      ways to say what the other order would find.
+    - **It lasts** as a hidden field of the bar's form: until the visitor leaves the page, but a results page in any
+      order keeps it for the next search. It isn't a filter, so it's never saved for other pages.
+    - **Each word must be complete**, so while the last is being typed there may be no suggestions, and they say why.
+    - **Speed:** suggestions in any order can take longer than N-2's 100 ms (2.6), which is for those as typed.
   - **Common values:** above the hits, the first page lists those that match (§2.6), each with its property and its
     count and share of each type, "too common to list"; the autocomplete doesn't.
   - **Paging:** `page=`, as the Usage tab is paged, as deep as search's `MAX_OFFSET` allows: 21 pages. Its pager is the
@@ -4780,7 +4784,7 @@ go into this document.
 | P-76 | An MCP endpoint for the read-only API: seven tools for AI assistants, with access by API token, and a public page that documents them (2.2, 2.11, 2.13) | U-61 | P-75, P-90 | Done | [#359](https://github.com/jclerman/browl/issues/359) |
 | P-92 | Connecting AI assistants to the MCP endpoint by signing in, with OAuth; the connected assistants on the API tokens page (2.11, 2.13) | U-63 | P-76 | Done | [#416](https://github.com/jclerman/browl/issues/416) |
 | P-95 | Tabs for the API section, so that every user finds their API tokens and connected AI assistants by the navigation bar; the tokens page at an address in the API section and one in the admin section, each keeping its own tabs (2.11, 2.13) | U-66 | P-92 | Done | [#421](https://github.com/jclerman/browl/issues/421) |
-| P-94 | Search can match words in any order, as an option of the results page, the JSON API's `search` and the MCP `search` tool, from the search index as it is (2.6, 2.9, 2.13) | U-65 | P-41, P-76 | Done | [#419](https://github.com/jclerman/browl/issues/419) |
+| P-94 | Search can match words in any order, as an option of the search box, the results page, the JSON API's `search` and the MCP `search` tool, from the search index as it is (2.6, 2.9, 2.13) | U-65 | P-41, P-76 | Done | [#419](https://github.com/jclerman/browl/issues/419) |
 
 ### Phase 6: Hardening
 

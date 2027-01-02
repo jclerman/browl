@@ -802,7 +802,7 @@ def test_split_later(text: str, matches: list[tuple[int, str]], split: Marked) -
 def word_order(text: str) -> list[tuple[str, str, bool]]:
     """Return the results page's choices of word order, if any: each one's label, link, and whether it's chosen."""
     nav = re.search(r'<nav class="word-order".*?</nav>', text, re.DOTALL)
-    links = re.findall(r'<a href="([^"]*)" rel="nofollow"( aria-current="true")?>([^<]*)</a>', nav[0]) if nav else []
+    links = re.findall(r'href="([^"]*)" rel="nofollow"( aria-current="true")?>([^<]*)</a>', nav[0]) if nav else []
     return [(label, html.unescape(href), bool(current)) for href, current, label in links]
 
 
@@ -833,7 +833,7 @@ def test_no_word_order_to_choose(client: TestClient, text: str) -> None:
     """Check that the word order isn't offered for one word, none, or too many."""
     assert word_order(fetch(client, [("q", text)]).text) == []
     if text:
-        assert "search-option-any-order" not in suggest(client, text).options
+        assert "search-option-word-order" not in suggest(client, text).options
 
 
 def test_any_order_one_word(client: TestClient) -> None:
@@ -871,24 +871,37 @@ def test_any_order_paged(client: TestClient) -> None:
     assert page.headers["location"] == f"{SEARCH}?q=item%20001&match=any-order"
 
 
-def test_suggestions_offer_any_order(client: TestClient) -> None:
-    """Check that the suggestions for several words, matches or none, end with a link to them in any order."""
-    page = suggest(client, "muscle heart")
-    assert page.options == ["search-option-none", "search-option-all", "search-option-any-order"]
-    text, link = page.links[-1]
-    assert text == "All results, words in any order…"
-    assert urllib.parse.parse_qsl(urllib.parse.urlsplit(link).query) == [("q", "muscle heart"), ANY_ORDER]
-    assert suggest(client, "heart mus").options == ["search-option-0", "search-option-all", "search-option-any-order"]
+def suggest_any_order(client: TestClient, text: str) -> str:
+    """Return the autocomplete fragment for a query's words in any order."""
+    response = client.get(SEARCH, params=[("q", text), ANY_ORDER, ("suggest", "1")])
+    assert response.status_code == 200
+    return response.text
 
 
-def test_suggestions_as_typed(client: TestClient) -> None:
-    """Check that on a results page in any order, the suggestions are as typed, and their last link is in any order."""
-    text = client.get(SEARCH, params=[("q", "heart mus"), ANY_ORDER, ("suggest", "1")]).text
-    assert Hits(text).options == ["search-option-0", "search-option-any-order"]
-    assert Hits(text).marks == ["heart mus"]
-    one = Hits(client.get(SEARCH, params=[("q", "mus"), ANY_ORDER, ("suggest", "1")]).text)
-    assert one.options == ["search-option-0", "search-option-all"]
-    assert ANY_ORDER in urllib.parse.parse_qsl(urllib.parse.urlsplit(one.links[-1][1]).query)
+def test_suggestions_offer_word_order(client: TestClient) -> None:
+    """Check that the suggestions for several words, matches or none, offer the word order before "All results…"."""
+    last = ["search-option-word-order", "search-option-all"]
+    assert suggest(client, "muscle heart").options == ["search-option-none", *last]
+    assert suggest(client, "heart mus").options == ["search-option-0", *last]
+
+
+def test_suggestions_any_order(client: TestClient) -> None:
+    """Check that the suggestions are in any order if asked, as "All results…" then is."""
+    text = suggest_any_order(client, "muscle heart")
+    page = Hits(text)
+    assert [hit.name for hit in page.hits] == ["heart muscle"]
+    assert page.marks == ["heart", "muscle"]
+    assert '<span class="segment chosen">Any<span class="visually-hidden"> (chosen)</span></span>' in text
+    assert ANY_ORDER in urllib.parse.parse_qsl(urllib.parse.urlsplit(page.links[-1][1]).query)
+
+
+def test_suggestions_any_order_notes(client: TestClient) -> None:
+    """Check what the suggestions in any order say without matches, and for too many words; one word is as typed."""
+    assert ">No matches. In any order, each word must be complete.</li>" in suggest_any_order(client, "heart mus")
+    many = suggest_any_order(client, " ".join(f"w{n}" for n in range(MAX_CHUNKS + 1)))
+    assert f">A search in any order takes at most {MAX_CHUNKS} different words.</li>" in many
+    one = Hits(suggest_any_order(client, "mus"))
+    assert one.options == ["search-option-0", "search-option-word-order", "search-option-all"]
 
 
 def test_common_value_note(monkeypatch: pytest.MonkeyPatch) -> None:

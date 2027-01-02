@@ -1,24 +1,28 @@
 {# The navigation bar's autocomplete: the listbox's options (`browl.search_page`, `static/search.js`). Empty for a
    blank query, which closes the list. Each option is its link, not an item holding one: an option mustn't hold a
    control (axe's nested-interactive, P-55). #}
-{% from "search_hits.html" import hit_row %}
+{% from "search_hits.html" import hit_row, no_matches %}
 {%- if not blank -%}
 {% for hit in hits %}
 <li role="none">
   <a role="option" id="search-option-{{ loop.index0 }}" aria-selected="false" class="hit" href="{{ hit.link.href }}" tabindex="-1">{{ hit_row(hit) }}</a>
 </li>
 {% else %}
-<li role="option" id="search-option-none" class="option-none" aria-disabled="true" aria-selected="false">No matches</li>
+<li role="option" id="search-option-none" class="option-none" aria-disabled="true" aria-selected="false">{{ no_matches(reordered, max_words) }}</li>
 {% endfor %}
-{% if all_results is not none %}
+{# The word order, for a text of several words (U-65): an option, as a listbox holds nothing else, that switches it
+   (`static/search.js`). The results page has the same control (`search.html`). #}
+{% if offers_order %}
+<li role="option" id="search-option-word-order" class="search-all word-order" aria-selected="false">
+  <span>Word order:</span>
+  <span class="segmented segmented-words">
+    {% for label, chosen in (("As typed", not any_order), ("Any", any_order)) %}
+    <span class="segment{% if chosen %} chosen{% endif %}">{{ label }}{% if chosen %}<span class="visually-hidden"> (chosen)</span>{% endif %}</span>
+    {% endfor %}
+  </span>
+</li>
+{% endif %}
 <li role="none" class="search-all">
   <a role="option" id="search-option-all" aria-selected="false" href="{{ all_results }}" tabindex="-1">All results…</a>
 </li>
-{% endif %}
-{# For a text of several words (U-65). The suggestions themselves are always as typed. #}
-{% if any_order is not none %}
-<li role="none" class="search-all">
-  <a role="option" id="search-option-any-order" aria-selected="false" href="{{ any_order }}" tabindex="-1">All results, words in any order…</a>
-</li>
-{% endif %}
 {%- endif -%}
