@@ -131,9 +131,9 @@ def test_every_default_is_tested() -> None:
     assert {name for name, _ in DEFAULTS} == set(Settings.model_fields) - {"base_url"}
 
 
-@pytest.mark.parametrize(("cpus", "workers"), [(1, 1), (2, 1), (3, 2), (12, 11)])
+@pytest.mark.parametrize(("cpus", "workers"), [(1, 1), (2, 1), (3, 2), (4, 3), (12, 3)])
 def test_default_search_workers(settings_env: pytest.MonkeyPatch, cpus: int, workers: int) -> None:
-    """Check that there's one search worker fewer than the CPUs the process may use, but at least one."""
+    """Check that there's one search worker fewer than the CPUs the process may use, from 1 to 3."""
     settings_env.setattr(browl.settings.sys, "platform", "linux")
     settings_env.setattr(browl.settings.os, "sched_getaffinity", lambda pid: set(range(cpus)), raising=False)
     assert load_settings().search_workers == workers

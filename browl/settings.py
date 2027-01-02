@@ -55,9 +55,13 @@ def usable_cpus() -> int:
     return os.cpu_count() or 1
 
 
+MAX_DEFAULT_SEARCH_WORKERS = 3
+"""The most search workers by default, however many CPUs: each takes memory, and the stack's other services use CPUs."""
+
+
 def default_search_workers() -> int:
-    """Return `SEARCH_WORKERS`' default: one fewer than the CPUs, which leaves one for the rest, but at least one."""
-    return max(1, usable_cpus() - 1)
+    """Return `SEARCH_WORKERS`' default: one fewer than the CPUs, which leaves one for the rest, from 1 to 3."""
+    return min(max(1, usable_cpus() - 1), MAX_DEFAULT_SEARCH_WORKERS)
 
 
 def confirm_unique(values: list[str]) -> list[str]:
@@ -142,8 +146,8 @@ class Settings(BaseSettings):
         render_worker_max_rss: A render worker whose resident memory is past this, in `-Xmx` syntax, is replaced after
             its render.
         search_workers: How many search workers answer searches of several words in any order, each a process
-            (`browl.search_pool`, DESIGN.md §2.6, Any order). By default, one fewer than the CPUs (`usable_cpus`), at
-            least one.
+            (`browl.search_pool`, DESIGN.md §2.6, Any order). By default, one fewer than the CPUs (`usable_cpus`), from
+            1 to `MAX_DEFAULT_SEARCH_WORKERS`.
         search_wait_s: The longest such a search waits for a free search worker, in seconds.
         search_deadline_s: The longest such a search may take once it has a worker, in seconds; past it, its worker is
             killed and replaced.

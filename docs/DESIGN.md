@@ -1876,9 +1876,11 @@ default.
   GIL, so in threads a few at once slowed each other far more than in proportion (4 took 7 to 10 s each), and filled the
   thread pool that every other read uses. So those of several chunks run in _search workers_. Every other search stays
   in the thread pool, as it's mostly SQLite, which releases the GIL.
-  - **How many:** one fewer than the CPUs that the process may use, at least one (`SEARCH_WORKERS`), as each keeps a CPU
-    busy while it searches. The default sees a cpuset, but not a CPU quota (`docker run --cpus`, Kubernetes' CPU limit).
-    A worker takes about 40 MB, and about 100 MB after large searches; one past 300 MB is replaced.
+  - **How many:** one fewer than the CPUs that the process may use, from 1 to 3 (`SEARCH_WORKERS`), as each keeps a CPU
+    busy while it searches. The stack's other services need CPUs and memory too, so only the setting gives more. 3 are
+    enough for 12 clients searching without a pause on NCBITaxon, at 2 s each. The default sees a cpuset, but not a CPU
+    quota (`docker run --cpus`, Kubernetes' CPU limit). A worker takes about 40 MB, and about 100 MB after large
+    searches; one past 300 MB is replaced.
   - **Waiting:** a search waits only if every worker is busy, and is refused only if that lasts `SEARCH_WAIT_S`. How many
     wait isn't limited, as one that waits costs little.
   - **Stopping:** `SEARCH_DEADLINE_S` ends a search that runs away; the slowest real one took 2.3 s on 2 CPUs. A search
@@ -4179,7 +4181,7 @@ validated at startup (`browl/settings.py`). Lists and mappings are given as JSON
 | `RDF_MAX_BYTES` | `8000000` (P-65) | the most N-Triples an entity's RDF may come to; a larger one gets 500, naming the whole ontology's download. Raise `FUSEKI_HEAP` with it (2.8, An entity's RDF) |
 | `RENDER_WORKER_HEAP` | `64m` (P-35) | each render worker's JVM heap |
 | `RENDER_WORKER_MAX_RSS` | `300m` (P-35) | a render worker whose RSS passes it is replaced after its render; workers settle at about 210–230 MB |
-| `SEARCH_WORKERS` | one fewer than the CPUs the process may use, at least `1` (P-94) | how many search workers (2.6, Any order); a CPU quota isn't seen |
+| `SEARCH_WORKERS` | one fewer than the CPUs the process may use, from `1` to `3` (P-94) | how many search workers (2.6, Any order); a CPU quota isn't seen |
 | `SEARCH_WAIT_S`, `SEARCH_DEADLINE_S` | `5`, `15` (P-94) | the longest a search of several words in any order waits for a free search worker, and then may take |
 | `FUSEKI_URL` | `http://fuseki:3030` | Fuseki's address on the Compose network |
 | `ROBOT_JAR` | `/opt/robot/robot.jar`, where the app image installs it | used both on the app's classpath and for reasoning subprocesses. With `SANDBOX_SOCKET`, the sandbox runs the command the app builds, so this path, and `JAVA_HOME`'s Java, must exist in the sandbox's image too; the app's image has both |

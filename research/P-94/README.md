@@ -60,11 +60,12 @@ PYTHONPATH=$PWD poetry run python research/P-94/pool.py DERIVED_DB
 | | 4 | 0.5 | 9.6, 9.8 s | 0.6 | 7.5, 7.8 s |
 | Pool | 1 | 1.6 | 0.5, 1.2 s | 1.2 | 0.6, 2.0 s |
 | | 2 | 3.4 | 0.5, 1.1 s | 1.8 | 1.0, 2.0 s |
-| | 4 | 7.6 | 0.5, 1.2 s | 1.9 | 1.8, 2.3 s |
-| | 12 | 12.5 | 0.8, 2.0 s | 1.8 | 4.6, 6.0 s |
+| | 4 | 5.0 | 0.5, 1.6 s | 1.9 | 1.8, 2.3 s |
+| | 12 | 5.5 | 2.0, 3.0 s | 1.8 | 4.6, 6.0 s |
 
-- **Workers:** 11 on the Mac and 1 on 2 CPUs, the default. With 12 clients on 2 CPUs, 2 searches were refused after 5 s;
-  none was otherwise. With 6 clients, a search in threads took 27 s on the Mac.
+- **Workers:** 3 on the Mac and 1 on 2 CPUs, the default. With 11 on the Mac, 4 clients had 7.6 searches/s and 12 had
+  12.5, at 0.5 and 0.8 s: more workers help, if `SEARCH_WORKERS` allows them. With 12 clients on 2 CPUs, 2 searches were
+  refused after 5 s; none was otherwise. With 6 clients, a search in threads took 27 s on the Mac.
 - **Beside them,** an as-typed search took 6 to 12 ms at the median in threads on the Mac (at most 235), and 1 to 3 ms
   with the pool (at most 49). On 2 CPUs it took 3 to 7 ms (at most 96), and 1 to 2 ms (at most 24). It had a free thread
   each time; once searches in any order took all 6 threads that 2 CPUs give, it would wait for one of them.
@@ -73,4 +74,4 @@ PYTHONPATH=$PWD poetry run python research/P-94/pool.py DERIVED_DB
   opens it for each search.
 - **Memory:** 40 MB for a new worker, and 70 to 97 MB after these searches.
 - **Replacing a worker** took 0.18 s on the Mac (at most 0.29), and 0.43 s on 2 CPUs (at most 0.46).
-- **A CPU quota isn't seen:** `--cpus 2` on 12 CPUs gives 11 workers by default.
+- **A CPU quota isn't seen:** `--cpus 2` on 12 CPUs gives as many workers as 12 CPUs do.
