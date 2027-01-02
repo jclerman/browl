@@ -28,7 +28,8 @@ from browl.links import EntityLink
 from browl.loading import dataset_name
 from browl.overview import ReadAnnotations, ReadAxioms
 from browl.rdf import IRI, OWL, RDF, RDFS, RDFSyntaxError
-from browl.render import FailureKey, Reply, WorkerLostError
+from browl.render import FailureKey, Reply
+from browl.worker_pool import WorkerLostError
 from tests.helpers import (
     LocalRenderer,
     TestClient,

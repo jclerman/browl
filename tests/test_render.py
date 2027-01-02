@@ -17,22 +17,18 @@ from pydantic import TypeAdapter, ValidationError
 
 import browl.axioms
 import browl.render
+import browl.worker_pool
 from browl import owl
 from browl.enums import EntityKind, RenderPanel
 from browl.rdf import IRI
 from browl.render import (
     STRIKES,
-    WORKER_ENVIRONMENT,
     FailureKey,
     FailureRecord,
     NoWorkerError,
     Renderer,
     RenderFailedError,
     RenderPool,
-    WorkerLostError,
-    WorkerStartError,
-    process_rss,
-    worker_environment,
 )
 from browl.render_worker import (
     REPLY,
@@ -43,10 +39,16 @@ from browl.render_worker import (
     Reply,
     Request,
     UsageReply,
-    frame,
-    read_frame,
 )
 from browl.settings import size_bytes
+from browl.worker import frame, read_frame
+from browl.worker_pool import (
+    WORKER_ENVIRONMENT,
+    WorkerLostError,
+    WorkerStartError,
+    process_rss,
+    worker_environment,
+)
 from tests.helpers import until
 
 pytestmark = pytest.mark.anyio
@@ -212,7 +214,7 @@ async def test_renders(started: list[RenderPool], robot_jar: Path, monkeypatch: 
             spawned.append(kwargs["env"])
         return await spawn(*args, **kwargs)
 
-    monkeypatch.setattr(browl.render.asyncio, "create_subprocess_exec", spy)
+    monkeypatch.setattr(browl.worker_pool.asyncio, "create_subprocess_exec", spy)
     pool = await start(started, pool_of(robot_jar))
     [env] = spawned
     assert set(env) <= set(WORKER_ENVIRONMENT) and "not-for-workers" not in env.values()
@@ -227,7 +229,7 @@ async def test_renders(started: list[RenderPool], robot_jar: Path, monkeypatch: 
     [axiom] = await pool.entity_axioms(KEY, SMALL, f"{NS}A")
     assert isinstance(axiom, owl.SubClassOf) and axiom.manchester == f"<{NS}A> SubClassOf <{NS}B>"
     subject, subjects = subclasses(2)
-    monkeypatch.setattr(browl.render, "THREAD_VALIDATION_BYTES", 0)  # validated in a thread, as a large reply is
+    monkeypatch.setattr(browl.worker_pool, "THREAD_VALIDATION_BYTES", 0)  # validated in a thread, as a large reply is
     by_subject, general = await pool.usage_axioms(
         KEY._replace(panel=RenderPanel.USAGE), subject, b"", f"{NS}A", subjects
     )
@@ -391,7 +393,7 @@ async def test_start_fails(started: list[RenderPool], tmp_path: Path) -> None:
     """Check that the pool doesn't start if a worker doesn't, as when robot.jar isn't a jar."""
     jar = tmp_path / "robot.jar"
     jar.write_text("not a jar")
-    with pytest.raises(browl.render.WorkerStartError, match="didn't start"):
+    with pytest.raises(WorkerStartError, match="didn't start"):
         await start(started, pool_of(jar, size=2))
 
 
@@ -482,7 +484,7 @@ async def test_failed_reply_logged_safely() -> None:
         await renderer.entity_axioms(KEY, SMALL, f"{NS}A")
     message = str(error.value)
     assert "\n" not in message and message.startswith("'bad\\nINFO forged")
-    assert len(message) < browl.render.MAX_LOGGED_CHARS + 10
+    assert len(message) < browl.worker_pool.MAX_LOGGED_CHARS + 10
 
 
 def test_invalid_reply_message() -> None:
@@ -495,7 +497,7 @@ def test_invalid_reply_message() -> None:
     with pytest.raises(ValidationError) as nested_error:
         REPLY.validate_json(nested)
     assert nested_error.value.error_count() < 5
-    message = browl.render._invalid(error.value)
+    message = browl.worker_pool._invalid(error.value)
     assert message.startswith("the worker's reply isn't valid (1 errors), at 'overview.axioms.0'")
     assert len(message) < 200
 
@@ -535,7 +537,7 @@ async def test_invalid_reply_logged_short(tmp_path: Path, monkeypatch: pytest.Mo
     pool = pool_of(tmp_path / "robot.jar")
     monkeypatch.setattr(pool, "_start_worker", asyncio.Event().wait)  # no replacement starts
     payload = b'{"kind":"overview","axioms":[' + b",".join([b"1"] * 500_000) + b"]}"
-    # FakeWorker isn't a _Worker: a _Worker's process must be a real subprocess (asyncio.subprocess.Process).
+    # FakeWorker isn't a Worker: a Worker's process must be a real subprocess (asyncio.subprocess.Process).
     pool._free.put_nowait(FakeWorker(payload))  # type: ignore[arg-type]
     try:
         with pytest.raises(WorkerLostError) as error:
@@ -548,12 +550,12 @@ async def test_invalid_reply_logged_short(tmp_path: Path, monkeypatch: pytest.Mo
 
 async def test_process_rss_proc(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Check that where there's a `/proc`, a process's RSS is read from it, and is None once the process has ended."""
-    monkeypatch.setattr(browl.render, "_PROC", tmp_path)
+    monkeypatch.setattr(browl.worker_pool, "_PROC", tmp_path)
 
     async def no_ps(*args: object, **kwargs: object) -> None:
         raise AssertionError("ps was run")
 
-    monkeypatch.setattr(browl.render.asyncio, "create_subprocess_exec", no_ps)
+    monkeypatch.setattr(browl.worker_pool.asyncio, "create_subprocess_exec", no_ps)
     (tmp_path / "12").mkdir()
     (tmp_path / "12" / "status").write_text("Name:\tpython\nVmRSS:\t  2048 kB\n")
     assert await process_rss(12) == 2048 * 1024
@@ -562,21 +564,21 @@ async def test_process_rss_proc(monkeypatch: pytest.MonkeyPatch, tmp_path: Path)
 
 async def test_process_rss_ps(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Check that without `/proc`, `ps` reads a process's RSS, and that `ps` missing or slow gives None."""
-    monkeypatch.setattr(browl.render, "_PROC", tmp_path / "none")
+    monkeypatch.setattr(browl.worker_pool, "_PROC", tmp_path / "none")
     assert await process_rss(os.getpid()) is not None
     spawn = asyncio.create_subprocess_exec
 
     async def slow(*args: Any, **kwargs: Any) -> asyncio.subprocess.Process:
         return await spawn(sys.executable, "-c", "import time; time.sleep(60)", **kwargs)
 
-    monkeypatch.setattr(browl.render, "PS_TIMEOUT_S", 0.1)
-    monkeypatch.setattr(browl.render.asyncio, "create_subprocess_exec", slow)
+    monkeypatch.setattr(browl.worker_pool, "PS_TIMEOUT_S", 0.1)
+    monkeypatch.setattr(browl.worker_pool.asyncio, "create_subprocess_exec", slow)
     assert await process_rss(os.getpid()) is None
 
     async def missing(*args: object, **kwargs: object) -> None:
         raise FileNotFoundError("ps")
 
-    monkeypatch.setattr(browl.render.asyncio, "create_subprocess_exec", missing)
+    monkeypatch.setattr(browl.worker_pool.asyncio, "create_subprocess_exec", missing)
     assert await process_rss(os.getpid()) is None
 
 
@@ -618,7 +620,7 @@ async def test_restart_retries(started: list[RenderPool], robot_jar: Path, monke
             raise WorkerStartError("no luck")
         return await real()
 
-    monkeypatch.setattr(browl.render, "RESTART_DELAY_S", 0.01)
+    monkeypatch.setattr(browl.worker_pool, "RESTART_DELAY_S", 0.01)
     monkeypatch.setattr(pool, "_start_worker", flaky)
     worker = pool._free.get_nowait()  # as `call` takes it
     pool._replace(worker)
@@ -683,13 +685,13 @@ async def test_start_worker_fails(
         spawned.append(await spawn(*args, **kwargs))
         return spawned[-1]
 
-    monkeypatch.setattr(browl.render.asyncio, "create_subprocess_exec", spy)
+    monkeypatch.setattr(browl.worker_pool.asyncio, "create_subprocess_exec", spy)
     if failure == "not-ready":
-        monkeypatch.setattr(browl.render, "READY", b"howdy")
+        monkeypatch.setattr(browl.worker_pool, "READY", b"howdy")
         with pytest.raises(WorkerStartError, match="didn't say it was ready"):
             await pool._start_worker()
     elif failure == "timeout":
-        monkeypatch.setattr(browl.render, "START_TIMEOUT_S", 0.01)
+        monkeypatch.setattr(browl.worker_pool, "START_TIMEOUT_S", 0.01)
         with pytest.raises(WorkerStartError, match="didn't start"):
             await pool._start_worker()
     else:

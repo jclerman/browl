@@ -33,20 +33,21 @@ ALLOWED_BROWL = frozenset(
         "browl.iris",  # by browl.rdf (standard library only)
         "browl.jobtypes",  # by browl.precache.core
         "browl.language_tags",  # by browl.rdf and browl.settings
-        "browl.logs",  # by browl.render_worker (standard library only)
+        "browl.logs",  # by browl.worker (standard library only)
         "browl.names",  # by browl.owl
         "browl.nesting",
         "browl.owl",
         "browl.owlapi",
         "browl.precache",  # the package of browl.precache.core, which imports none of its modules
         "browl.precache.core",  # by browl.axioms (`logged_iri` and the queries) and browl.usage_axioms (`logged_iri`)
-        "browl.prctl",  # by browl.render_worker, to die with the web process (`die_with_parent`)
+        "browl.prctl",  # by browl.worker, to die with the web process (`die_with_parent`)
         "browl.rdf",
         "browl.render_worker",
         "browl.routes",  # by browl.settings, for RESERVED_PREFIX's default (standard library only)
         "browl.settings",  # by browl.names
         "browl.tasks",
         "browl.usage_axioms",
+        "browl.worker",  # by browl.render_worker
     }
 )
 """The browl modules a worker imports."""

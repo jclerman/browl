@@ -1,4 +1,4 @@
-"""Linux's `prctl(2)`, for what the web process and its render workers ask of the kernel (DESIGN.md §2.1).
+"""Linux's `prctl(2)`, for what the web process and its workers ask of the kernel (DESIGN.md §2.1).
 
 On other systems, such as macOS in development, each function does nothing.
 """
