@@ -3911,12 +3911,17 @@ a.pager-arrow:focus-visible,
   text-decoration-line: none;
 }
 
+/* The list's last row: the link to all results, then the word order, if it's offered, at the end, so that the link stays
+   put when a second word brings it. */
 .search-all {
+  display: flex;
+  flex-wrap: wrap;
   border-top: 1px solid var(--border);
 }
 
-.search-all + .search-all {
-  border-top: 0;
+.option-list .search-all > a {
+  flex: 1;
+  white-space: nowrap;
 }
 
 .search-all a {
@@ -4040,11 +4045,10 @@ a.pager-arrow:focus-visible,
 }
 
 .option-list .word-order {
-  display: flex;
   padding: var(--sp-1) var(--sp-2);
 }
 
-/* The control alone is the option, not its line. */
+/* The control alone is the option, not its label. */
 .option-list .word-order [role="option"] {
   padding: 1px;
 }

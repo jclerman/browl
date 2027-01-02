@@ -12140,8 +12140,7 @@ def test_search_any_order(page: Page, searchable: LiveServer) -> None:
     hits = page.locator("table.hits a.hit")
     options = page.locator("#site-search-list [role=option]")
     box = typed(page, searchable, "muscle heart")
-    expect(options).to_have_text(["No matches", re.compile("As typed.*Any", re.DOTALL), "All results…"])
-    box.press("ArrowUp")
+    expect(options).to_have_text(["No matches", "All results…", re.compile("As typed.*Any", re.DOTALL)])
     box.press("ArrowUp")
     box.press("Enter")
     expect(options.first).to_contain_text("heart muscle")
@@ -12188,22 +12187,33 @@ def test_search_word_order_clicked(page: Page, searchable: LiveServer) -> None:
     assert "match=" not in page.url
 
 
-def test_search_word_order_line_inert(page: Page, searchable: LiveServer) -> None:
-    """Check that the word order's line does nothing but for its control, which the pointer doesn't make active."""
-    box = typed(page, searchable, "muscle heart")
-    options = page.locator("#site-search-list [role=option]")
-    line = page.locator("#site-search-list .word-order")
-    expect(line).to_be_visible()
-    area = line.bounding_box()
-    assert area is not None
-    for x in (20, area["width"] - 20):  # its label, and the space after the control
-        line.hover(position={"x": x, "y": area["height"] / 2})
-        line.click(position={"x": x, "y": area["height"] / 2})
+def test_search_word_order_row(page: Page, searchable: LiveServer) -> None:
+    """Check that the word order shares a row with "All results…", which stays put, and that only its control acts.
+
+    The pointer doesn't make the control active, so Enter then opens all results.
+    """
+    box = typed(page, searchable, "muscle")
+    all_results = page.locator("#search-option-all")
+    expect(page.locator("#search-option-0")).to_be_visible()
+    alone = all_results.bounding_box()
+    box.fill("muscle heart")
+    order = page.locator("#site-search-list .word-order")
+    expect(order).to_be_visible()
+    area, beside = order.bounding_box(), all_results.bounding_box()
+    assert alone is not None and area is not None and beside is not None
+    assert area["x"] >= beside["x"] + beside["width"] - 1
+    assert beside["y"] < area["y"] + area["height"] and area["y"] < beside["y"] + beside["height"]
+    assert (beside["x"], beside["height"]) == pytest.approx((alone["x"], area["height"]), abs=1)
+    order.hover(position={"x": 20, "y": area["height"] / 2})  # its label
+    order.click(position={"x": 20, "y": area["height"] / 2})
     page.locator("#search-option-word-order").hover()
     expect(box).not_to_have_attribute("aria-activedescendant", re.compile(""))
     expect(page.get_by_role("option", name="Word order: As typed (chosen) Any")).to_be_visible()
-    expect(options.first).to_have_text("No matches")
+    expect(page.locator("#search-option-none")).to_have_text("No matches")
     expect(box).to_be_focused()
+    box.press("Enter")
+    expect(page).to_have_url(re.compile(r"/_browl/search\?q=muscle\+heart&"))
+    assert "match=" not in page.url
 
 
 def test_search_word_order_with_saved_filters(page: Page, searchable: LiveServer) -> None:

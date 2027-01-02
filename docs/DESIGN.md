@@ -3428,8 +3428,8 @@ too (P-38), and the JSON API's (P-33).
   a 150 ms pause, each request replacing any still pending (`hx-sync="this:replace"`), so a superseded one is aborted
   and its answer never shown. Down and Up move the active option (`aria-activedescendant`; past either end, back to the
   box), Enter opens it, or with none active submits the form, and Escape closes the list until the text changes, then
-  clears the box. "No matches" is a disabled option; the last option is "All results…", the full results page for the
-  text. Before it, if the text has several words, an option switches their order (Word order, below). Every other option
+  clears the box. "No matches" is a disabled option; the last row has "All results…", the full results page for the
+  text. After it, if the text has several words, an option switches their order (Word order, below). Every other option
   but "No matches" is itself a link (`<a role="option">`), so a click or a modifier click follows it as any link does,
   and it holds no control, which an option mustn't (P-55). A status region announces how many suggestions there are. The
   fragment is asked for by a parameter, not by `HX-Request`, so each URL has one response, for the page cache (2.10).
@@ -3484,10 +3484,11 @@ too (P-38), and the JSON API's (P-33).
     typed; more than 10 get a note instead of results.
     - **On the results page** its choices are links, so they work without JS, and keep the filters searched with. A
       search without matches offers it too.
-    - **Among the suggestions** the control is an option, as a listbox can hold no other, and choosing it switches the
-      order and asks for the suggestions again. The rest of its line does nothing, and the pointer doesn't make it
-      active, so Enter then still searches. They, "All results…" and Enter then use it. So no search is run both
-      ways to say what the other order would find.
+    - **Among the suggestions** it shares the last row with "All results…", at the row's end, so that a second word,
+      which brings it, doesn't move the link. It's an option, as a listbox can hold no other control, and choosing it
+      switches the order and asks for the suggestions again. They, "All results…" and Enter then use it. So no search is
+      run both ways to say what the other order would find. Its label does nothing, and the pointer doesn't make it
+      active, so Enter then still searches.
     - **It lasts** as a hidden field of the bar's form: until the visitor leaves the page, but a results page in any
       order keeps it for the next search. It isn't a filter, so it's never saved for other pages.
     - **Each word must be complete**, so while the last is being typed there may be no suggestions, and they say why.

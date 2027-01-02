@@ -879,8 +879,8 @@ def suggest_any_order(client: TestClient, text: str) -> str:
 
 
 def test_suggestions_offer_word_order(client: TestClient) -> None:
-    """Check that the suggestions for several words, matches or none, offer the word order before "All results…"."""
-    last = ["search-option-word-order", "search-option-all"]
+    """Check that the suggestions for several words, matches or none, offer the word order after "All results…"."""
+    last = ["search-option-all", "search-option-word-order"]
     assert suggest(client, "muscle heart").options == ["search-option-none", *last]
     assert suggest(client, "heart mus").options == ["search-option-0", *last]
 
@@ -901,7 +901,7 @@ def test_suggestions_any_order_notes(client: TestClient) -> None:
     many = suggest_any_order(client, " ".join(f"w{n}" for n in range(MAX_CHUNKS + 1)))
     assert f">A search in any order takes at most {MAX_CHUNKS} different words.</li>" in many
     one = Hits(suggest_any_order(client, "mus"))
-    assert one.options == ["search-option-0", "search-option-word-order", "search-option-all"]
+    assert one.options == ["search-option-0", "search-option-all", "search-option-word-order"]
 
 
 def test_common_value_note(monkeypatch: pytest.MonkeyPatch) -> None:
