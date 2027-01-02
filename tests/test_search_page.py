@@ -825,6 +825,39 @@ def test_any_order_results(client: TestClient) -> None:
     assert page.marks == ["heart", "muscle"]
 
 
+@pytest.mark.parametrize(
+    ("value", "text", "marks"),
+    [
+        ("lung of the lung lobe", "lung  lobe", ["lung lobe"]),
+        ("lung lobes of a lobe", "lung lobe", ["lung", "lobe"]),  # not a phrase of complete words
+        ("lobe of the lung", "lung lobe", ["lobe", "lung"]),
+    ],
+    ids=["phrase", "start of a phrase", "words"],
+)
+def test_any_order_marks_phrase(value: str, text: str, marks: list[str]) -> None:
+    """Check that a phrase is marked where the value has it, and else each word."""
+    stage = derived_stage([(ex("x"), EntityType.CLASS)], annotation_values=[(ex("x"), LABEL, value, "en")])
+    with loaded(make_app(), stage) as client:
+        assert results(client, [("q", text), ANY_ORDER]).marks == marks
+
+
+def test_any_order_marks_synonym(client: TestClient) -> None:
+    """Check that a synonym's words are marked in the synonym, not in the name."""
+    page = results(client, [("q", "tissue cardiac"), ANY_ORDER])
+    assert [(hit.term, hit.name) for hit in page.hits] == [("cardiac muscle tissue", "heart muscle")]
+    assert page.marks == ["cardiac", "tissue"]
+
+
+def test_any_order_marks_id() -> None:
+    """Check that a match by CURIE is marked as a whole, from where it starts, though its words are elsewhere too."""
+    spaced = ex("wall-heart\u00a8wall")  # the character normalizes to a space
+    stage = derived_stage([(spaced, EntityType.CLASS)], names={spaced: ("x", None)}, curies=True)
+    with loaded(make_app(settings={"EXTRA_PREFIXES": {"ex": EX}}), stage) as client:
+        page = results(client, [("q", "wall-heart wall"), ANY_ORDER])
+    assert [hit.term for hit in page.hits] == ["ex:wall-heart\u00a8wall"]
+    assert page.marks == ["wall-heart\u00a8wall"]
+
+
 def test_any_order_switch(client: TestClient) -> None:
     """Check that the results of several words offer either word order, each link keeping the filters, not the page."""
     filters = [("type", "class"), ENTAILED]
@@ -874,6 +907,12 @@ def test_any_order_too_many_words(client: TestClient) -> None:
     assert f"A search in any order takes at most {MAX_CHUNKS} different words." in page.text
     assert "No matches" not in page.text
     assert [label for label, _, _ in word_order(page.text)] == ["As typed", "Any"]
+
+
+def test_any_order_past_last_page(client: TestClient) -> None:
+    """Check that a page past the last says that there are no more results, not that there are none."""
+    page = fetch(client, [("q", "heart muscle"), ANY_ORDER, ("page", "2")]).text
+    assert "No more results." in page and "No matches" not in page
 
 
 def test_any_order_paged(client: TestClient) -> None:
@@ -927,6 +966,7 @@ def test_common_value_note(monkeypatch: pytest.MonkeyPatch) -> None:
         default = client.get(SEARCH, params=[("q", "gc_id")])
         only_common = client.get(SEARCH, params=[("q", "gc_id:1"), ("property", XREF)])
         later = client.get(SEARCH, params=[("q", "gc_id"), ("property", XREF), ("page", "2")])
+        any_order = client.get(SEARCH, params=[("q", "gc_id:1 gc_id"), ("property", XREF), ANY_ORDER])
     assert response.status_code == 200
     notes = re.findall(r'<ul class="common-values">(.*?)</ul>', response.text, re.DOTALL)
     assert [" ".join(re.sub("<[^>]+>", "", note).split()) for note in notes] == [
@@ -937,6 +977,7 @@ def test_common_value_note(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "No matches." in default.text
     assert "common-values" in only_common.text and "No matches." not in only_common.text  # it's found, if not listed
     assert "common-values" not in later.text  # with the first page only
+    assert "common-values" in any_order.text and "No matches" not in any_order.text
 
 
 def test_super_property_choice() -> None:

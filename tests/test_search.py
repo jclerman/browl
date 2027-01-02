@@ -14,7 +14,7 @@ from browl import search as search_module
 from browl.derived import SCHEMA, DerivedReader
 from browl.enums import EntityType, SearchMatchedBy
 from browl.fuseki import END_VARIABLE
-from browl.names import name_property_iris
+from browl.names import name_property_iris, normalize
 from browl.precache.core import Hook, PreCacheContext, hook
 from browl.precache.deprecated import deprecated as deprecated_hook
 from browl.precache.entities import entities
@@ -1697,3 +1697,98 @@ async def test_any_order_rarest_chunk_read(data_dir: Path, monkeypatch: pytest.M
     monkeypatch.setattr(search_module, "_chunks_start", spy)
     assert found(settings, "common rare", match="any-order") == ["r0", "r1", "r2"]
     assert sorted(read) == [f"rare {n} common" for n in range(3)]
+
+
+@pytest.mark.parametrize("tags", [("en", "en"), ("de", "fr")], ids=["one language", "languages that rank alike"])
+async def test_any_order_similar_long_values(data_dir: Path, tags: tuple[str, str]) -> None:
+    """Check that either of two values that the index can't tell apart is found, whichever word comes first."""
+    settings = make_settings({"LANGUAGE_RANKING": ["en"]})
+    start = "alpha " + "y " * 200
+    values = {end: (f"{start}{end}", tag) for end, tag in zip(("gamma", "zeta"), tags, strict=True)}
+    await build(settings, [("x", LABEL, LABEL, f'"{value}"@{tag}') for value, tag in values.values()])
+    for end, expected in values.items():
+        for text in (f"{end} alpha", f"alpha {end}"):
+            hits = find(settings, text, match="any-order").hits
+            assert [(hit.value, hit.language) for hit in hits] == [expected]
+
+
+async def test_any_order_long_values_read_once(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a long value is normalized once, however often it has the rarest word."""
+    settings = make_settings()
+    long = ["lung " * 60 + end for end in ("lobe", "node")]
+    await build(settings, [("x", LABEL, LABEL, f'"{value}"@en') for value in long])
+    asked = query(settings, "lobe lung", match="any-order")
+    normalized: list[str] = []
+
+    def spy(text: str) -> str:
+        normalized.append(text)
+        return normalize(text)
+
+    monkeypatch.setattr(search_module, "_rarest", lambda *_: "lung")
+    monkeypatch.setattr(search_module, "normalize", spy)
+    with closing(connect(settings, 1, HOOKS_USED)) as connection:
+        assert [hit.value for hit in search(connection, asked).hits] == long[:1]
+    assert sorted(text for text in normalized if text in long) == long
+
+
+@pytest.mark.parametrize(
+    ("first", "last"),
+    [
+        ((LABEL, LABEL, '"lobe of the lung"@de'), (PREF_LABEL, PREF_LABEL, '"lobe of lung"@en')),
+        ((LABEL, SUB, '"lobe of the lung"@en'), (LABEL, LABEL, '"lobe of lung"@de')),
+        ((LABEL, LABEL, '"lobe of the lung"@en'), (LABEL, SUB, '"lobe of lung"@en')),
+        ((LABEL, LABEL, '"lobe z lung"@en'), (LABEL, LABEL, '"lobe of lung"@en')),
+        ((LABEL, LABEL, '"lobe a lung"@en'), (LABEL, LABEL, '"lobe b lung"@en')),
+        ((LABEL, LABEL, '"Lobe a lung"@en'), (LABEL, LABEL, '"lobe a lung"@en')),
+        ((LABEL, LABEL, '"lobe a lung"@en'), (LABEL, LABEL, '"lobe a lung"@en')),
+    ],
+    ids=["property", "language", "direct", "length", "normalized value", "value", "deprecated"],
+)
+async def test_any_order_rule_order(data_dir: Path, first: tuple[str, str, str], last: tuple[str, str, str]) -> None:
+    """Check that matches in any order rank by rules 3 to 8, each before those after it."""
+    settings = make_settings({"NAME_PROPERTIES": ["rdfs:label", "skos:prefLabel"], "LANGUAGE_RANKING": ["en"]})
+    await build(settings, [("a", *last), ("b", *first)], deprecated=["a"])
+    assert found(settings, "lung lobe", match="any-order") == ["b", "a"]
+
+
+async def test_any_order_paging_across_sources(data_dir: Path) -> None:
+    """Check that pages run on from exact matches through phrases into other orders, with each entity once."""
+    settings = make_settings()
+    values = [("exact", LABEL, LABEL, '"lung lobe"@en')]
+    phrases = ["lung lobe of someone", "lung lobe of somebody", "a lung lobe", "the lung lobe"]  # not by length
+    values += [(f"phrase{n}", LABEL, LABEL, f'"{phrase}"@en') for n, phrase in enumerate(phrases)]
+    values += [(f"other{n}", LABEL, LABEL, f'"lobe {n} of lung"@en') for n in range(4)]
+    values += [(name, LABEL, LABEL, '"lobe of lung"@en') for name in ("exact", "phrase1", "phrase3")]  # match both ways
+    await build(settings, values)
+    pages = [
+        find(settings, "lung lobe", match="any-order", limit=2, offset=offset, count_to=MAX_COUNT)
+        for offset in range(0, 10, 2)
+    ]
+    names = [hit.iri.removeprefix(EX) for page in pages for hit in page.hits]
+    assert names == ["exact", *(f"phrase{n}" for n in range(4)), *(f"other{n}" for n in range(4))]
+    assert [(page.more, page.count) for page in pages] == [(True, 9)] * 4 + [(False, 9)]
+
+
+async def test_any_order_after_local_parts(data_dir: Path) -> None:
+    """Check that an entity whose CURIE has the text as a phrase comes before those with its words in another order.
+
+    The CURIE's space is a character that normalizes to one.
+    """
+    settings = make_settings()
+    spaced = "lung\u00a8lobe"
+    entities = [(f"{EX}{name}", "Class") for name in ("words", spaced)]
+    await build_ids(settings, entities, [(f"{EX}words", '"lobe of lung"@en')], {"ex": EX})
+    assert found(settings, "lung lobe", match="any-order") == [spaced, "words"]
+
+
+async def test_any_order_extra_spaces(data_dir: Path) -> None:
+    """Check that the text's extra spaces don't keep an exact match or a phrase from coming first."""
+    settings = make_settings()
+    values = {"exact": "lung lobe", "phrase": "the long name of a lung lobe", "other": "lobe of lung"}
+    await build(settings, [(name, LABEL, LABEL, f'"{value}"@en') for name, value in values.items()])
+    hits = find(settings, " lung \t  lobe ", match="any-order").hits
+    assert [(hit.iri.removeprefix(EX), hit.exact) for hit in hits] == [
+        ("exact", True),
+        ("phrase", False),
+        ("other", False),
+    ]

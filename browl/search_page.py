@@ -394,14 +394,13 @@ def _marked(before: str, kept: str, after: str, matches: Sequence[tuple[int, str
 
 
 def _hit_matches(hit: SearchHit, query: str, words: Sequence[str]) -> list[tuple[int, str]]:
-    """Return a hit's matches, to mark (`_split`): the query's, or each word's, if any are given and the value has them.
-
-    A CURIE or IRI matches the query as a whole.
-    """
-    found = []
-    if words and hit.by is SearchMatchedBy.VALUE:
-        found = chunk_matches(normalize(hit.value[:_WORD_SCAN]), words)
-    return found or [(hit.word_start, query)]
+    """Return a hit's matches, to mark (`_split`): the query's, or if words are given, their phrase's, else each's."""
+    if words:
+        normalized = normalize(hit.value[:_WORD_SCAN])
+        phrase = " ".join(query.split())  # as the search collapses it
+        if found := chunk_matches(normalized, [phrase]) or chunk_matches(normalized, words):
+            return found
+    return [(hit.word_start, query)]
 
 
 class EntityId(NamedTuple):

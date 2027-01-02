@@ -12,6 +12,7 @@ from collections import Counter
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, closing
 from dataclasses import dataclass
+from functools import cache, cached_property, partial
 from operator import itemgetter
 from typing import TYPE_CHECKING, Annotated, Any, Literal, NamedTuple, Self
 
@@ -130,9 +131,14 @@ class SearchQuery:
     @model_validator(mode="after")
     def _check_chunks(self) -> Self:
         """Refuse a query in any order with too many chunks."""
-        if self.match == "any-order" and len(chunks(self.text)) > MAX_CHUNKS:
+        if len(self.chunks) > MAX_CHUNKS:
             raise ValueError(f"a query in any order has at most {MAX_CHUNKS} different words")
         return self
+
+    @cached_property
+    def chunks(self) -> list[str]:
+        """Return its text's chunks (`chunks`), if it's in any order; else none."""
+        return chunks(self.text) if self.match == "any-order" else []
 
 
 @dataclass(frozen=True)
@@ -562,13 +568,13 @@ _CHUNK_COUNT = _Seek(
 
 _CHUNK_ROWS = _Seek(
     _CHUNK_SEEK.format(
-        columns="s.normalized, s.normalized_rest, s.value, s.value_rest, s.entity, s.language, s.word_start,"
+        columns="s.normalized, s.normalized_rest, s.value, s.value_rest, '', s.entity, s.language, s.word_start,"
         " s.deprecated"
     ),
     column="s.deprecated",
     partial="search_value_deprecated",
 )
-"""The values that may have a chunk. Their entities' IRIs are left out, as most values lack the other chunks."""
+"""The values that may have a chunk, as `_rows` reads them, but without IRIs, as most values lack the other chunks."""
 
 _FIRST_COUNT = 1000
 """How far each chunk's matches are counted at first, to find the rarest chunk (`_rarest`)."""
@@ -682,6 +688,37 @@ def _rarest(connection: sqlite3.Connection, lanes: Sequence[_Lane], wanted: Sequ
         limit *= 8
 
 
+class _LongValue(NamedTuple):
+    """A value that an index row may hold only the start of, with where its first chunk starts (`_chunks_start`)."""
+
+    value: str
+    language: str | None
+    normalized: str
+    word_start: int
+
+
+def _long_values(
+    connection: sqlite3.Connection, wanted: Sequence[str], entity: int, property_id: int
+) -> dict[str, list[_LongValue]]:
+    """Return an entity's values of a property that have all the chunks and fill a row's `value`, by what it holds.
+
+    A row can stand for several: values of languages that rank alike, with the same first `KEY_CHARS` characters
+    (`fill_index`).
+    """
+    found: dict[str, list[_LongValue]] = {}
+    rows = connection.execute(
+        "SELECT value, language FROM annotation_value WHERE entity = ? AND property = ? ORDER BY value, language",
+        (entity, property_id),
+    )
+    for value, language in rows:
+        if len(value) >= KEY_CHARS:
+            normalized = normalize(value)
+            start = _chunks_start(normalized, wanted)
+            if start is not None:
+                found.setdefault(value[:KEY_CHARS], []).append(_LongValue(value, language, normalized, start))
+    return found
+
+
 def _any_order_matches(
     connection: sqlite3.Connection, lanes: Sequence[_Lane], wanted: Sequence[str], deprecated: bool | None
 ) -> Generator[_Match]:
@@ -689,25 +726,32 @@ def _any_order_matches(
 
     It reads every value with the rarest chunk, looks for the others in each, and sorts those that have them: no index
     has them in rank order. A value's length is the whole value's, wherever its chunks are, so rule 2 doesn't apply.
+    Each entity's long values are read once (`_long_values`), however many of their words are the rarest chunk.
     """
     rarest = _rarest(connection, lanes, wanted, _CHUNK_COUNT.filtered(deprecated))
     sql = _CHUNK_ROWS.filtered(deprecated)
+    long_values = cache(partial(_long_values, connection, wanted))
+
+    def whole_values(row: _Match) -> Iterator[_Match]:
+        """Yield the values a row stands for that have all the chunks."""
+        if len(row.value) < KEY_CHARS:
+            normalized = normalize(row.value) if row.lane.word else row.normalized
+            start = _chunks_start(normalized, wanted)
+            if start is not None:
+                yield row._replace(normalized=normalized, word_start=start)
+        else:
+            for found in long_values(row.entity, row.lane.property).get(row.value[:KEY_CHARS], ()):
+                yield row._replace(**found._asdict())
+
     ranked: dict[int, tuple[tuple[object, ...], _Match]] = {}
     for lane, params in _chunk_seeks(lanes, rarest):
-        for key, key_rest, value, value_rest, entity, language, word_start, old in connection.execute(sql, params):
-            match = _Match(
-                key + (key_rest or ""), value + (value_rest or ""), "", entity, language, word_start, lane, bool(old)
-            )
-            if lane.word and len(value) == KEY_CHARS:
-                match = _with_value(connection, match)
-            normalized = normalize(match.value)
-            start = _chunks_start(normalized, wanted)
-            if start is None:
-                continue
-            match = match._replace(normalized=normalized, word_start=start)
-            rank = (lane.rank, lane.language_rank, lane.entailed, len(normalized), *match.rank(), lane.type, entity)
-            if entity not in ranked or rank < ranked[entity][0]:
-                ranked[entity] = rank, match
+        tier = lane.rank, lane.language_rank, lane.entailed
+        for row in _rows(connection.execute(sql, params), lane):
+            for match in whole_values(row):
+                other = match.language != row.language  # the row's first, for a value with both
+                rank = (*tier, len(match.normalized), *match.rank(), lane.type, match.entity, other)
+                if match.entity not in ranked or rank < ranked[match.entity][0]:
+                    ranked[match.entity] = rank, match
     for _, match in sorted(ranked.values(), key=itemgetter(0)):
         (iri,) = connection.execute("SELECT iri FROM entity WHERE id = ?", (match.entity,)).fetchone()
         yield match._replace(iri=iri)
@@ -737,9 +781,8 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
     """
     text = normalize(query.text)
     any_order = query.match == "any-order"
-    wanted_chunks = chunks(query.text) if any_order else []
     if any_order:  # one chunk repeated is that chunk
-        text = " ".join(wanted_chunks if len(wanted_chunks) == 1 else text.split())
+        text = " ".join(query.chunks if len(query.chunks) == 1 else text.split())
     empty_count = 0 if query.count_to else None
     if not text:
         return SearchResults((), more=False, count=empty_count)
@@ -750,7 +793,6 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
     kinds = [kind for kind in EntityType if query.types is None or kind in query.types]
     typed = query.text.strip()
     curie = _curie(typed, fixed.prefixes)
-    completes = not query.text[-1].isspace()  # a CURIE has no whitespace, so text that ends in it completes none
     wanted = max(query.offset + query.limit + 1, query.count_to)  # one more, to tell whether there are more
     best: dict[str, tuple[_Match | _IdMatch, bool]] = {}
 
@@ -770,7 +812,7 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
     tiers = [list(group) for _, group in itertools.groupby(lanes, key=_Lane.tier)]
     key_length = min(len(text), KEY_CHARS)
     # Only a single chunk starts enough longer words to be worth three seeks rather than one.
-    spans = _spans(text, whole=len(wanted_chunks) == 1)
+    spans = _spans(text, whole=len(query.chunks) == 1)
 
     def matches(tier: list[_Lane], length: int) -> Generator[_Match]:
         return _tier_matches(connection, tier, spans, length, query.deprecated)
@@ -797,23 +839,21 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
         (_exact_ids(connection, typed, curie, kinds, query.deprecated), True),
         (exact_matches, True),
     ]
-    if any_order:
-        local_starts = fixed.prefixes.local_starts
-        sources += [
-            (prefix_matches(), False),
-            (_local_part_matches(connection, text, kinds, local_starts, query.deprecated, whole=True), False),
-        ]
-        if len(wanted_chunks) > 1:
-            sources.append((_any_order_matches(connection, lanes, wanted_chunks, query.deprecated), False))
-    elif query.match != "exact":
+    if query.match != "exact":
+        completes = not any_order and not query.text[-1].isspace()  # no CURIE has whitespace
         starts = [str(curie)] if curie and completes else []
         prefixed = _prefix_completions(typed, fixed.prefixes) if completes else []
+        local_parts = _local_part_matches(
+            connection, text, kinds, fixed.prefixes.local_starts, query.deprecated, whole=any_order
+        )
         sources += [
             (_curie_completions(connection, starts, kinds, query.deprecated), False),
             (prefix_matches(), False),
-            (_local_part_matches(connection, text, kinds, fixed.prefixes.local_starts, query.deprecated), False),
+            (local_parts, False),
             (_curie_completions(connection, prefixed, kinds, query.deprecated), False),
         ]
+    if len(query.chunks) > 1:
+        sources.append((_any_order_matches(connection, lanes, query.chunks, query.deprecated), False))
     for source, exact in sources:
         if take(source, exact):
             break
@@ -1029,7 +1069,7 @@ def _local_part_matches(
         deprecated: Whether the entities are deprecated; None for either.
         whole: Whether the text must end with a complete word of the local part.
     """
-    spans = _spans(text, whole) if whole else [(text, text + LAST_CHAR)]
+    spans = _spans(text, whole=True) if whole else [(text, text + LAST_CHAR)]
     params = [(kind, *span) for kind in kinds for span in spans]
     sql = _LOCAL_PARTS.filtered(deprecated)
     with closing(_merged(connection, sql, params, key=itemgetter(0, 1))) as rows:
@@ -1214,7 +1254,7 @@ def _common(
         if query.match == "exact" and normalized != text:
             continue
         if query.match == "any-order":
-            matches = _chunks_start(normalized, chunks(query.text)) is not None
+            matches = _chunks_start(normalized, query.chunks) is not None
         else:
             starts = [0, *word_starts(normalized[:MAX_QUERY_CHARS])]
             matches = any(normalized.startswith(text, start) for start in starts)
