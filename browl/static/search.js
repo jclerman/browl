@@ -74,7 +74,7 @@
     }
   }
 
-  // Every option is a link, but the word order's. That and the last, "All results…", aren't suggestions.
+  // Every option is a link, but the word order's. That and "All results…" aren't suggestions.
   const suggestions = window.browl.combobox({
     box,
     list,
@@ -100,18 +100,26 @@
   });
 
   // Switch the word order (U-65) and ask for the suggestions again: a hidden field of the form, as the results page's
-  // is, so the suggestions, "All results…" and Enter all use it. It lasts as long as the page. Clicking the choice
-  // that's on changes nothing.
+  // is, so the suggestions, "All results…" and Enter all use it. It lasts as long as the page. A click sets the choice
+  // clicked, and a key the other one. The control shows it at once, not when the suggestions come, so that it always
+  // shows what the next search uses.
   function switchOrder(option, click) {
-    if (click?.target.closest(".chosen")) {
+    if (click) {
+      suggestions.activate(null); // an option the pointer passed on its way, or Enter would open it, not search
+    }
+    const chosen = option.querySelector(".chosen");
+    const choice = click ? click.target.closest(".segment") : option.querySelector(".segment:not(.chosen)");
+    if (!choice || choice === chosen) {
       return;
     }
-    const fields = document.querySelectorAll(`input[form="${FORM}"][name="match"]`);
-    for (const field of fields) {
+    chosen.classList.remove("chosen");
+    choice.classList.add("chosen");
+    choice.append(chosen.querySelector(".visually-hidden")); // "(chosen)"
+    for (const field of document.querySelectorAll(`input[form="${FORM}"][name="match"]`)) {
       field.remove();
     }
-    if (!fields.length) {
-      addField("match", "any-order");
+    if (choice.dataset.match) {
+      addField("match", choice.dataset.match);
     }
     orderSwitched = click ? undefined : option.id;
     box.dispatchEvent(new Event("word-order")); // the box's `hx-trigger`
@@ -266,7 +274,7 @@
     const focused = document.activeElement;
     if (row && (!row.contains(focused) || focused.hidden || focused.disabled)) {
       const next = [...row.querySelectorAll("button")].find((button) => !button.hidden && !button.disabled);
-      (next ?? document.querySelector(`input[form="${FORM}"][name]`))?.focus();
+      (next ?? document.querySelector(`input[form="${FORM}"][name]:not([type="hidden"])`))?.focus();
     }
   }
 

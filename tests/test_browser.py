@@ -12229,6 +12229,138 @@ def test_search_word_order_with_saved_filters(page: Page, searchable: LiveServer
     expect(page.locator("input[form=site-search][name=match]")).to_have_value("any-order")
 
 
+def word_choice(page: Page, name: str) -> Locator:
+    """Return one of the choices of the suggestions' word order."""
+    return page.locator("#search-option-word-order .segment", has_text=name)
+
+
+def hold_any_order(page: Page) -> list[Route]:
+    """Hold the requests for suggestions in any order, and return the list they're added to."""
+    held: list[Route] = []
+    page.route(
+        SUGGEST, lambda route: held.append(route) if "match=any-order" in route.request.url else route.continue_()
+    )
+    return held
+
+
+def test_search_word_order_clicked_twice(page: Page, searchable: LiveServer) -> None:
+    """Check that the control shows the order clicked at once, and that a click on it again changes nothing.
+
+    If the request then fails, the control still shows the order that Enter uses.
+    """
+    box = typed(page, searchable, "muscle heart")
+    held = hold_any_order(page)
+    word_choice(page, "Any").click()
+    page_until(page, lambda: bool(held), "the request in any order")
+    expect(page.get_by_role("option", name="Word order: As typed Any (chosen)")).to_be_visible()
+    word_choice(page, "Any").click()
+    expect(page.locator("#search-option-word-order .chosen")).to_contain_text("Any")
+    expect(page.locator("input[form=site-search][name=match]")).to_have_value("any-order")
+    assert len(held) == 1
+    held[0].abort()
+    box.press("Enter")
+    page.wait_for_url(re.compile(r"[?&]match=any-order(&|$)"))
+
+
+def test_search_word_order_click_clears_active(page: Page, searchable: LiveServer) -> None:
+    """Check that after a click on the word order, Enter searches, even if the pointer passed over a suggestion."""
+    box = typed(page, searchable, "heart mus")
+    page.locator("#search-option-0").hover()
+    expect(box).to_have_attribute("aria-activedescendant", "search-option-0")
+    held = hold_any_order(page)
+    word_choice(page, "Any").click()
+    page_until(page, lambda: bool(held), "the request in any order")
+    expect(box).not_to_have_attribute("aria-activedescendant", re.compile(""))
+    box.press("Enter")
+    page.wait_for_url(re.compile(r"/_browl/search\?.*match=any-order"))
+
+
+def test_search_word_order_typed_on(page: Page, searchable: LiveServer) -> None:
+    """Check that typing on after switching the word order by keyboard leaves no option active, so Enter searches."""
+    box = typed(page, searchable, "muscle hear")
+    expect(page.locator("#search-option-word-order")).to_be_visible()
+    held: list[Route] = []
+    first = re.compile(r"[?&]q=muscle(\+|%20)hear&")
+    page.route(SUGGEST, lambda route: held.append(route) if first.search(route.request.url) else route.continue_())
+    box.press("ArrowUp")
+    box.press("Enter")
+    page_until(page, lambda: bool(held), "the request in any order")
+    box.press("t")
+    expect(page.locator("#search-option-0")).to_contain_text("heart muscle")
+    expect(box).not_to_have_attribute("aria-activedescendant", re.compile(""))
+    box.press("Enter")
+    page.wait_for_url(re.compile(r"/_browl/search\?"))
+    assert query_of(page.url)["match"] == ["any-order"]
+
+
+def test_search_word_order_elsewhere(page: Page, searchable: LiveServer) -> None:
+    """Check the word order on a page other than the search page, with saved filters, which it keeps.
+
+    It outlasts the filters' being applied again, as when the page comes from the back-forward cache.
+    """
+    store_filters(page, searchable, SYNONYM_FILTER)
+    page.goto(searchable.url + TREE)
+    box = search_box(page)
+    box.fill("tissue cardiac")
+    expect(page.locator("#search-option-none")).to_be_visible()
+    with page.expect_request(SUGGEST) as suggested:
+        word_choice(page, "Any").click()
+    expected = {"q": ["tissue cardiac"], "match": ["any-order"], "property": [SYNONYM], SUB_VALUES: ["true"]}
+    assert query_of(suggested.value.url) == {**expected, "suggest": ["1"]}
+    expect(page.locator("#search-option-0")).to_contain_text("cardiac muscle tissue")
+    page.evaluate(PERSISTED)
+    expect_applied(page, SYNONYM_FILTER)
+    box.press("Enter")
+    page.wait_for_url(re.compile(r"/_browl/search\?"))
+    assert query_of(page.url) == expected
+
+
+def test_saved_filters_show_keeps_word_order(page: Page, searchable: LiveServer) -> None:
+    """Check that "Show" keeps the query's word order with the saved filters."""
+    store_filters(page, searchable, SYNONYM_FILTER)
+    page.goto(f"{searchable.url}/_browl/search?q=muscle+heart&match=any-order&type=class")
+    show = saved_row(page).get_by_role("link", name="Show")
+    expect(show).to_be_visible()
+    assert query_of(show.get_attribute("href") or "") == {
+        "q": ["muscle heart"],
+        "match": ["any-order"],
+        "property": [SYNONYM],
+        SUB_VALUES: ["true"],
+    }
+
+
+def test_saved_filters_cleared_after_word_order(page: Page, searchable: LiveServer) -> None:
+    """Check that "Clear" moves the focus to the first filter, not to the word order's hidden field."""
+    store_filters(page, searchable, SYNONYM_FILTER)
+    box = typed(page, searchable, "muscle heart")
+    word_choice(page, "Any").click()
+    expect(page.locator("#search-option-0")).to_contain_text("heart muscle")
+    box.press("Escape")
+    row_button(page, CLEAR).click()
+    expect_row(page, NONE, [APPLY])
+    expect(page.locator("input[name=type]").first).to_be_focused()
+
+
+@NO_JS
+def test_search_any_order_no_js(page: Page, searchable: LiveServer) -> None:
+    """Check that, without JS, the results page's links switch the word order, which the next search keeps."""
+    page.goto(f"{searchable.url}/_browl/search?q=muscle+heart&{SUB_VALUES}=true")
+    hits = page.locator("table.hits a.hit")
+    expect(hits).to_have_count(0)
+    order = page.get_by_role("navigation", name="Word order")
+    order.get_by_role("link", name="Any", exact=True).click()
+    expect(hits).to_have_text(["heart muscle"])
+    box = page.locator("#site-search-box")
+    box.fill("tissue cardiac")
+    box.press("Enter")
+    page.wait_for_url(re.compile(r"[?&]q=tissue"))
+    assert query_of(page.url)["match"] == ["any-order"]
+    expect(hits).to_have_count(1)
+    order.get_by_role("link", name="As typed").click()
+    expect(hits).to_have_count(0)
+    assert "match" not in query_of(page.url)
+
+
 def test_search_only_latest_shown(page: Page, searchable: LiveServer) -> None:
     """Check that a slow response for earlier text never replaces the suggestions for the text typed since."""
     held: list[Route] = []

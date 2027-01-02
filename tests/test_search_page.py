@@ -941,7 +941,10 @@ def test_suggestions_any_order(client: TestClient) -> None:
     page = Hits(text)
     assert [hit.name for hit in page.hits] == ["heart muscle"]
     assert page.marks == ["heart", "muscle"]
-    assert '<span class="segment chosen">Any<span class="visually-hidden"> (chosen)</span></span>' in text
+    assert (
+        '<span class="segment chosen" data-match="any-order">Any<span class="visually-hidden"> (chosen)</span></span>'
+        in text
+    )
     assert ANY_ORDER in urllib.parse.parse_qsl(urllib.parse.urlsplit(page.links[-1][1]).query)
 
 

@@ -1,17 +1,18 @@
 {# The navigation bar's autocomplete: the listbox's options (`browl.search_page`, `static/search.js`). Empty for a
    blank query, which closes the list. Each option is its link, not an item holding one: an option mustn't hold a
    control (axe's nested-interactive, P-55). #}
-{% from "search_hits.html" import hit_row, no_matches %}
+{% from "search_hits.html" import hit_row, nothing_found %}
 {%- if not blank -%}
 {% for hit in hits %}
 <li role="none">
   <a role="option" id="search-option-{{ loop.index0 }}" aria-selected="false" class="hit" href="{{ hit.link.href }}" tabindex="-1">{{ hit_row(hit) }}</a>
 </li>
 {% else %}
-<li role="option" id="search-option-none" class="option-none" aria-disabled="true" aria-selected="false">{{ no_matches(reordered, max_words) }}</li>
+<li role="option" id="search-option-none" class="option-none" aria-disabled="true" aria-selected="false">{{ nothing_found(reordered, max_words) }}</li>
 {% endfor %}
-{# The last row: the full results, and for a text of several words, the word order (U-65): an option, as a listbox holds
-   nothing else, that switches it (`static/search.js`). The results page has the same control (`search.html`). #}
+{# The last row: the full results, and for a text of several words, or while any order is on, the word order (U-65): an
+   option, as a listbox holds nothing else, that switches it (`static/search.js`). The results page has the same control
+   (`search.html`). #}
 <li role="none" class="search-all">
   <a role="option" id="search-option-all" aria-selected="false" href="{{ all_results }}" tabindex="-1">All results…</a>
   {% if offers_order %}
@@ -19,8 +20,8 @@
     <span id="search-word-order-label" aria-hidden="true">Word order:</span>
     <span role="option" id="search-option-word-order" class="segmented segmented-words" aria-selected="false"
           aria-labelledby="search-word-order-label search-option-word-order">
-      {% for label, chosen in (("As typed", not any_order), ("Any", any_order)) %}
-      <span class="segment{% if chosen %} chosen{% endif %}">{{ label }}{% if chosen %}<span class="visually-hidden"> (chosen)</span>{% endif %}</span>
+      {% for order in word_orders %}
+      <span class="segment{% if order.chosen %} chosen{% endif %}" data-match="{{ order.match }}">{{ order.label }}{% if order.chosen %}<span class="visually-hidden"> (chosen)</span>{% endif %}</span>
       {% endfor %}
     </span>
   </span>

@@ -71,8 +71,11 @@ DEPRECATED_PARAM = "deprecated"
 MATCH_PARAM = "match"
 """The query parameter that says how the text matches (`browl.search.SearchQuery.match`), one of `_MATCHES`."""
 
-_MATCHES: tuple[SearchMatch, ...] = ("phrase", "any-order")
-"""What `match=` may give: as typed, the default, or the words in any order (U-65)."""
+_MATCHES: dict[SearchMatch, str] = {"phrase": "As typed", "any-order": "Any"}
+"""What `match=` may give, the default first, with each one's label as a word order (U-65)."""
+
+_DEFAULT_MATCH = next(iter(_MATCHES))
+"""What `match=` is if it isn't given; links leave it out."""
 
 PAGE_SIZE = 50
 """How many results the full results page shows at once."""
@@ -270,7 +273,7 @@ def read_request(request: Request) -> SearchRequest | None:
     deprecated = single[DEPRECATED_PARAM] or "any"
     if deprecated not in _DEPRECATED:
         return None
-    match = next((each for each in _MATCHES if each == (single[MATCH_PARAM] or _MATCHES[0])), None)
+    match = next((each for each in _MATCHES if each == (single[MATCH_PARAM] or _DEFAULT_MATCH)), None)
     if match is None:
         return None
     page = read_page(request)
@@ -677,7 +680,7 @@ def named_hit(hits: Sequence[SearchHit]) -> int | None:
 def _params(asked: SearchRequest) -> list[tuple[str, str]]:
     """Return a search URL's parameters for the same query and filters, without the page; without `q=` if it's empty."""
     params = [(QUERY_PARAM, asked.text)] if asked.text else []
-    if asked.match != _MATCHES[0]:
+    if asked.match != _DEFAULT_MATCH:
         params.append((MATCH_PARAM, asked.match))
     params += [(TYPE_PARAM, kind.value) for kind in asked.types]
     params += [(PROPERTY_PARAM, iri) for iri in asked.properties]
@@ -686,6 +689,35 @@ def _params(asked: SearchRequest) -> list[tuple[str, str]]:
     if asked.deprecated is not None:
         params.append((DEPRECATED_PARAM, _DEPRECATED_VALUES[asked.deprecated]))
     return params
+
+
+class WordOrder(NamedTuple):
+    """A choice of word order (U-65), as the results page and the suggestions offer it.
+
+    Attributes:
+        label: Its label.
+        match: Its `match=`; empty for the default, which links leave out.
+        link: The link to the same search, in this order.
+        chosen: Whether it's the search's own.
+    """
+
+    label: str
+    match: str
+    link: str
+    chosen: bool
+
+
+def _word_orders(request: Request, asked: SearchRequest, page_path: str) -> list[WordOrder]:
+    """Return the choices of word order for a search, given the search page's path."""
+    return [
+        WordOrder(
+            label,
+            "" if match == _DEFAULT_MATCH else match,
+            href(request, with_query(page_path, _params(replace(asked, match=match)))),
+            match == asked.match,
+        )
+        for match, label in _MATCHES.items()
+    ]
 
 
 def _type_columns(checked: Sequence[EntityType]) -> list[list[tuple[str, str, bool]]]:
@@ -787,19 +819,16 @@ async def search_page(request: Request) -> Response:
         return not_found(request)
     listing = found if isinstance(found, Listing) else None
     hits = found.hits if isinstance(found, Listing) else found
+    orders = _word_orders(request, asked, page_path)
     order: dict[str, object] = {
         "offers_order": asked.offers_order,
-        "any_order": asked.any_order,
+        "word_orders": orders,
         "reordered": asked.reordered,
         "max_words": MAX_CHUNKS if asked.too_many_words else None,
     }
     if asked.suggest:
         context = {"hits": hits, "blank": False, "all_results": first, **order}
         return templates.TemplateResponse(request, "search_suggestions.html", context, headers=PANEL_HEADERS)
-    # The same search, as typed and with its words in any order.
-    as_typed, any_order = (
-        href(request, with_query(page_path, _params(replace(asked, match=match)))) for match in _MATCHES
-    )
     pages, more = _pages(results.count) if listing is None else (listing.pages, False)
     # None past the last page, which has no more results.
     pager = None
@@ -825,8 +854,8 @@ async def search_page(request: Request) -> Response:
         "entailed": asked.entailed,
         "deprecated": _DEPRECATED_VALUES[asked.deprecated],
         **order,
-        "word_orders": [("As typed", as_typed, not asked.any_order), ("Any", any_order, asked.any_order)],
-        "try_any_order": any_order if asked.reorderable and not asked.any_order else None,
+        "any_order": next(each for each in orders if each.match == "any-order"),
+        "try_any_order": asked.reorderable and not asked.any_order and not asked.offset,
         "max_query_chars": MAX_QUERY_CHARS,
     }
     return templates.TemplateResponse(request, "search.html", context)

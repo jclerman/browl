@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "pager.html" import pager_nav %}
-{% from "search_hits.html" import hit_text, no_matches %}
+{% from "search_hits.html" import hit_text, nothing_found %}
 {% block title %}{% if blank %}Search{% else %}Search: {{ text | isolate }}{% endif %}{% endblock %}
 {% block search_defaults %}{% endblock %}
 {% block content %}
@@ -79,19 +79,19 @@
   <section class="search-results" aria-labelledby="results-heading">
     <div class="results-head">
       <h2 id="results-heading">Results</h2>
-      {# For a text of several words (U-65): links, so it works without JS, and keeps the filters searched with. The
-         hidden field keeps it on for the next search from the box. #}
+      {# For a text of several words, or while any order is on (U-65): links, so it works without JS, and keeps the
+         filters searched with. The hidden field keeps it on for the next search from the box. #}
       {% if offers_order %}
       <nav class="word-order" aria-label="Word order">
         <span aria-hidden="true">Word order:</span>
         <span class="segmented segmented-words">
-          {% for label, link, current in word_orders %}
-          <a class="segment{% if current %} chosen{% endif %}" href="{{ link }}" rel="nofollow"{% if current %} aria-current="true"{% endif %}>{{ label }}</a>
+          {% for order in word_orders %}
+          <a class="segment{% if order.chosen %} chosen{% endif %}" href="{{ order.link }}" rel="nofollow"{% if order.chosen %} aria-current="true"{% endif %}>{{ order.label }}</a>
           {% endfor %}
         </span>
       </nav>
       {% endif %}
-      {% if any_order %}<input type="hidden" name="match" value="any-order" form="site-search">{% endif %}
+      {% if any_order.chosen %}<input type="hidden" name="match" value="{{ any_order.match }}" form="site-search">{% endif %}
       {% if hits %}
       <p class="note">Showing {{ "{:,}".format(offset + 1) }}–{{ "{:,}".format(offset + hits | length) }} of
         {% if more %}more than {{ "{:,}".format(shown_cap) }}{% else %}{{ "{:,}".format(count) }}{% endif %}</p>
@@ -131,12 +131,10 @@
         {% endfor %}
       </tbody>
     </table>
-    {% elif max_words is not none or (reordered and not offset and not common) %}
-    <p class="note">{{ no_matches(reordered, max_words) }}</p>
     {% elif not common %}
-    <p class="note">{% if listed %}No entities.{% elif offset %}No more results.{% else %}No matches.
-      {%- if try_any_order is not none %} <a href="{{ try_any_order }}" rel="nofollow">Try the words in any order</a>
-      {%- endif %}{% endif %}</p>
+    <p class="note">{{ nothing_found(reordered, max_words, listed, offset, ".") }}
+      {%- if try_any_order %} <a href="{{ any_order.link }}" rel="nofollow">Try the words in any order</a>
+      {%- endif %}</p>
     {% endif %}
     {% endif %}
     </div>

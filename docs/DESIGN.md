@@ -3478,21 +3478,18 @@ too (P-38), and the JSON API's (P-33).
     a checkbox does, so a URL says what the page shows, and one without it searches direct values only. It's on by
     default (`browl.pages.SEARCH_DEFAULTS`): the bar's "Advanced search" link has the parameter, and so has its form, as
     a hidden field, on every other page.
-  - **Word order** (U-65, P-94): `match=any-order` finds the text's words in any order (2.6, Any order), and marks each.
-    A segmented control, "Word order: As typed | Any", is in the Results heading's row and among the suggestions, only
-    if the text has several words, as it means nothing for one, or if it's on. One word matches as typed, even partly
-    typed; more than 10 get a note instead of results.
-    - **On the results page** its choices are links, so they work without JS, and keep the filters searched with. A
-      search without matches offers it too.
-    - **Among the suggestions** it shares the last row with "All results…", at the row's end, so that a second word,
-      which brings it, doesn't move the link. It's an option, as a listbox can hold no other control, and choosing it
-      switches the order and asks for the suggestions again. They, "All results…" and Enter then use it. So no search is
-      run both ways to say what the other order would find. Its label does nothing, and the pointer doesn't make it
-      active, so Enter then still searches.
+  - **Word order** (U-65, P-94): a segmented control, "Word order: As typed | Any" (`match=any-order`; 2.6, Any order),
+    in the Results heading's row and among the suggestions, if the text has several words or any order is on. A hit's
+    mark is then the text as a phrase, if the value has it, else each word. One word matches as typed, even partly
+    typed. If any order finds nothing, a note says that each word must be complete, or that there are too many.
+    - **On the results page** its choices are links, so they work without JS, and keep the filters searched with. If
+      the text as typed finds nothing, the note that says so links to any order too.
+    - **Among the suggestions** it's an option, as a listbox can hold no other control, at the end of the row of "All
+      results…", so that a second word, which brings it, doesn't move that link. A click sets the choice clicked; only
+      the keyboard toggles. The pointer doesn't make it active, and a click leaves no option active, so Enter then
+      searches.
     - **It lasts** as a hidden field of the bar's form: until the visitor leaves the page, but a results page in any
       order keeps it for the next search. It isn't a filter, so it's never saved for other pages.
-    - **Each word must be complete**, so while the last is being typed there may be no suggestions, and they say why.
-    - **Speed:** suggestions in any order can take longer than N-2's 100 ms (2.6), which is for those as typed.
   - **Common values:** above the hits, the first page lists those that match (§2.6), each with its property and its
     count and share of each type, "too common to list"; the autocomplete doesn't.
   - **Paging:** `page=`, as the Usage tab is paged, as deep as search's `MAX_OFFSET` allows: 21 pages. Its pager is the

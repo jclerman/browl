@@ -603,8 +603,8 @@ code {
      as tall as without it. The chosen icon follows `data-theme`, set with the theme, rather than its radio, which is
      checked only once the switch is parsed.
    - Those of words (`.segmented-words`), whose chosen one follows its radio: a tree page's scale for its bars, and the
-     search page's filter by deprecation. The search box's and the
-     search page's word order has no radios: its choices are `.segment`s, one `.chosen`. */
+     search page's filter by deprecation. The word order, in the search box's list and on the search page, has no
+     radios: its choices are `.segment`s, one `.chosen`. */
 .segmented {
   display: none;
   margin: calc(-1 * var(--hairline)) 0;

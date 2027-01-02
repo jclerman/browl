@@ -132,6 +132,7 @@
       }
     });
 
+    // Make the option with an id active; none, if there's no such option.
     const activate = (id) => setActive(options().find((option) => option.id === id));
 
     return { open, refreshed, close, activate, activateFirst: () => setActive(options()[0]) };
