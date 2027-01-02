@@ -1,4 +1,4 @@
-"""Tests for the tokens admins manage for users: on the API tokens page, and with users through the API (P-73, A-16).
+"""Tests for the tokens admins manage for users: on the tokens page, and with users through the API (P-73, A-16).
 
 `tests/test_api_users.py` tests users' own tokens and service tokens, and `tests/test_auth.py` who may use which route.
 """
@@ -368,6 +368,7 @@ def test_role_lost_during_request(
     response = client.post(path, content=body(), headers=SAME_SITE | {"Content-Type": kind})
     assert response.status_code == (404 if path == REVOKE and not removed else 403)
     assert is_api or ("<h1>API tokens and MCP connections</h1>" in response.text) != removed
+    assert is_api or removed or '<nav class="section-tabs" aria-label="API">' in response.text
     assert everything(store) == [row]
     assert "someone&#39;s" not in response.text and "token-owner" not in response.text
     assert VISITOR not in [each.email for each in store.accounts.listed()]

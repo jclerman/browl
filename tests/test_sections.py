@@ -120,14 +120,29 @@ def test_no_access_no_tabs(client: TestClient, data_dir: Path, email: str | None
 
 @BOTH
 def test_no_access_refused(client: TestClient, data_dir: Path, tokens: str) -> None:
-    """Check that the tokens page refuses an account with no role, and lets it sign in with another, back to there."""
+    """Check that the tokens page refuses an account with no role, and lets it sign in with another, back to there.
+
+    So do its forms, which return to the page.
+    """
     sign_in_as(client, data_dir, VISITOR)
-    response = client.get(tokens)
-    assert response.status_code == 403
+    forms = [post(client, f"{tokens}{action}", id="1", label="x") for action in ("", "/revoke", "/disconnect")]
+    for response in (client.get(tokens), *forms):
+        assert response.status_code == 403
+        assert tabs(response.text) is None
+        [link] = [each for each in Elements(response.text).tagged("a") if each.words == "Sign in"]
+        query = parse_qs(urlsplit(str(link.attrs["href"])).query)
+        assert query == {"switch": ["1"], "next": [tokens]}, response.url
+
+
+@pytest.mark.parametrize("email", [None, ADMIN])
+def test_mcp_tools_no_tabs(client: TestClient, data_dir: Path, email: str | None) -> None:
+    """Check that the MCP tools page has no tabs, though the bar marks "API" there."""
+    if email is not None:
+        sign_in_as(client, data_dir, email)
+    response = client.get("/_browl/mcp-tools")
+    assert response.status_code == 200
     assert tabs(response.text) is None
-    [link] = [each for each in Elements(response.text).tagged("a") if each.words == "Sign in"]
-    query = parse_qs(urlsplit(str(link.attrs["href"])).query)
-    assert query == {"switch": ["1"], "next": [tokens]}
+    assert bar(response.text)[1] == ["API"]
 
 
 def test_user_tabs(client: TestClient, data_dir: Path) -> None:
