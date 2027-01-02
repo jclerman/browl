@@ -26,6 +26,7 @@ from browl.precache.values import annotation_values
 from browl.rdf import IRI
 from browl.search import (
     KEY_CHARS,
+    MAX_CHUNKS,
     MAX_COUNT,
     MAX_LIMIT,
     MAX_OFFSET,
@@ -118,6 +119,7 @@ class Filters(TypedDict, total=False):
     entailed: bool
     deprecated: bool | None
     exact: bool
+    any_order: bool
     limit: int
     offset: int
     count_to: int
@@ -743,6 +745,8 @@ async def test_cursors_closed_per_length(data_dir: Path, monkeypatch: pytest.Mon
         {"count_to": MAX_COUNT + 1},
         {"text": "x" * (MAX_QUERY_CHARS + 1)},
         {"text": "a\ud800"},
+        {"exact": True, "any_order": True},
+        {"text": " ".join(f"w{n}" for n in range(MAX_CHUNKS + 1)), "any_order": True},
     ],
     ids=[
         "no results",
@@ -753,6 +757,8 @@ async def test_cursors_closed_per_length(data_dir: Path, monkeypatch: pytest.Mon
         "count too high",
         "text too long",
         "lone surrogate",
+        "exact in any order",
+        "too many chunks",
     ],
 )
 def test_query_checked(fields: dict[str, object]) -> None:
@@ -1540,3 +1546,151 @@ async def test_common_value_on_none_deprecated(data_dir: Path, monkeypatch: pyte
     settings = make_settings()
     await build_common(settings, monkeypatch)
     assert find(settings, "gc", properties=frozenset({XREF_IRI}), deprecated=True).common == ()
+
+
+# Any order (P-94).
+
+
+@pytest.mark.parametrize(
+    ("value", "text", "matches"),
+    [
+        ("lobe of lung", "lung lobe", True),
+        ("Lobe of Lúng", "LUNG löbe", True),
+        ("lobe of lung", "  lung \t lobe ", True),
+        ("lobe of lung", "lung lob", False),  # each word is complete, the last one too
+        ("lobe of lung", "lun lobe", False),
+        ("lobe of lung", "lung kidney", False),
+        ("lobe of lung", "lobe of lu", False),  # as a phrase too
+        ("lobe of lung", "lung lung", True),  # a repeated word counts once
+        ("lobe of lung", "lung lobe lung", True),
+        ("lobe of lung", "lung", True),
+        ("lobe of lung", "lun", False),
+        ("lobes of lung lobe", "lung lobe", True),  # a word that only starts another before it
+        ("melanoma (adult)", "adult melanoma", True),
+        ("melanoma (adult)", "melanoma (adult)", True),
+        ("with-contrast CT-chest", "CT-chest with-contrast", True),
+        ("contrast with CT chest", "CT-chest with-contrast", False),  # only whitespace splits the text
+        ("chest-CT with-contrast", "CT-chest with-contrast", False),
+        ("with-contrasts CT-chest", "CT-chest with-contrast", False),
+        ("strain sp.nov", "sp. strain", True),  # text that ends in punctuation ends no word
+        ("naïveté of cell", "cell naïve", False),
+        ("клетка крови", "крови клетка", True),
+        ("клетка крови", "кров клетка", False),  # not an ASCII letter after it
+        ("a\u03b1 b", "b a", False),
+        ("x" * 300 + " lung", "lung " + "x" * 300, True),
+        ("x" * 301 + " lung", "lung " + "x" * 300, False),
+        ("lung " + "y " * 200 + "lobe", "lobe lung", True),  # past what the index's key holds
+    ],
+)
+async def test_any_order_match(data_dir: Path, value: str, text: str, matches: bool) -> None:
+    """Check which values have all of a text's chunks, each of complete words, in any order."""
+    settings = make_settings()
+    await build(settings, [("a", LABEL, LABEL, f'"{value}"@en'), ("b", LABEL, LABEL, '"other"@en')])
+    hits = find(settings, text, any_order=True).hits
+    assert [(hit.iri, hit.value) for hit in hits] == ([(f"{EX}a", value)] if matches else [])
+
+
+async def test_any_order_off_by_default(data_dir: Path) -> None:
+    """Check that a search finds only the phrase unless it asks for any order."""
+    settings = make_settings()
+    await build(settings, [("a", LABEL, LABEL, '"lobe of lung"@en')])
+    assert found(settings, "lung lobe") == []
+
+
+async def test_any_order_one_value(data_dir: Path) -> None:
+    """Check that the chunks must all be in one value, not spread over an entity's."""
+    settings = make_settings()
+    values = [
+        ("a", LABEL, LABEL, '"lobe"@en'),
+        ("a", LABEL, LABEL, '"lung"@en'),
+        ("b", LABEL, LABEL, '"lobe, lung"@en'),
+    ]
+    await build(settings, values)
+    assert found(settings, "lung lobe", any_order=True) == ["b"]
+
+
+async def test_any_order_ranking(data_dir: Path) -> None:
+    """Check that exact matches come first, then phrases, then the rest, shorter first, each entity once."""
+    settings = make_settings()
+    values = {
+        "long": "lobe of the left lung",
+        "short": "lobe of lung",
+        "phrase": "the very long name of a lung lobe",
+        "start": "lung lobe of someone",
+        "exact": "Lung lobe",
+    }
+    rows = [(name, LABEL, LABEL, f'"{value}"@en') for name, value in values.items()]
+    await build(settings, [*rows, ("short", LABEL, LABEL, '"lobe of a lung"@en')], deprecated=["short"])
+    hits = find(settings, "lung lobe", any_order=True, count_to=MAX_COUNT)
+    assert [hit.iri.removeprefix(EX) for hit in hits.hits] == ["exact", "start", "phrase", "short", "long"]
+    assert [hit.exact for hit in hits.hits] == [True, False, False, False, False]
+    assert (hits.hits[3].value, hits.hits[3].word_start, hits.count) == ("lobe of lung", 0, 5)
+
+
+async def test_any_order_filters_and_paging(data_dir: Path) -> None:
+    """Check that the filters, paging and counting apply to matches in any order as to others."""
+    settings = make_settings()
+    values = [(f"c{n}", LABEL, LABEL, f'"lobe {n} of lung"@en') for n in range(6)]
+    values += [("p", LABEL, LABEL, '"lobe p of lung"@en'), ("x", XREF, XREF, '"lobe x of lung"')]
+    declared = [(name, "ObjectProperty" if name == "p" else "Class") for name, *_ in values]
+    await build(settings, values, declared, deprecated=["c1", "c3"])
+
+    def names(filters: Filters) -> list[str]:
+        merged: Filters = {**filters, "any_order": True}
+        return found(settings, "lung lobe", **merged)
+
+    labels: Filters = {"properties": frozenset({RDFS_LABEL})}
+    classes: Filters = {**labels, "types": frozenset({EntityType.CLASS})}
+    every = names(labels)
+    assert every == ["c0", "c1", "c2", "c3", "c4", "c5", "p"]
+    assert names({**labels, "types": frozenset({EntityType.OBJECT_PROPERTY})}) == ["p"]
+    assert names({"properties": frozenset({XREF_IRI})}) == ["x"]
+    assert names({**classes, "deprecated": True}) == ["c1", "c3"]
+    assert names({**classes, "deprecated": False}) == ["c0", "c2", "c4", "c5"]
+    pages = [names({**labels, "limit": 3, "offset": offset}) for offset in (0, 3, 6)]
+    assert [name for page in pages for name in page] == every
+    counted = find(
+        settings, "lung lobe", any_order=True, properties=frozenset({RDFS_LABEL}), limit=2, count_to=MAX_COUNT
+    )
+    assert (len(counted.hits), counted.more, counted.count) == (2, True, 7)
+
+
+async def test_any_order_ids(data_dir: Path) -> None:
+    """Check that a CURIE, an IRI and a whole local part are found, and that none is completed."""
+    settings = make_settings()
+    await build_hearts(settings)
+    assert id_hits(settings, "ex:heart", any_order=True)[0] == (f"{EX}heart", "ex:heart", SearchMatchedBy.CURIE, True)
+    assert id_hits(settings, f"{EX}heart", any_order=True)[0][2] == SearchMatchedBy.IRI
+    assert id_hits(settings, "heartwall", any_order=True) == [
+        (f"{EX}heartwall", "ex:heartwall", SearchMatchedBy.CURIE, False)
+    ]
+    assert id_hits(settings, "heartwal", any_order=True) == []
+    assert id_hits(settings, "ex:heartw", any_order=True) == []
+
+
+async def test_any_order_common_value(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a common value is counted if it has the chunks, as complete words."""
+    settings = make_settings()
+    await build_common(settings, monkeypatch)
+    xref: Filters = {"properties": frozenset({XREF_IRI}), "any_order": True}
+    assert [common.value for common in find(settings, "1 GC_ID:1", **xref).common] == ["GC_ID:1"]
+    assert find(settings, "1 GC_I", **xref).common == ()
+
+
+async def test_any_order_rarest_chunk_read(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that only the rarest chunk's values are read, also once every count has passed its first limit."""
+    monkeypatch.setattr(search_module, "_FIRST_COUNT", 2)
+    settings = make_settings()
+    values = [(f"c{n}", LABEL, LABEL, f'"common {n}"@en') for n in range(40)]
+    values += [(f"r{n}", LABEL, LABEL, f'"rare {n} common"@en') for n in range(3)]
+    await build(settings, values)
+    read: list[str] = []
+    checked = search_module._chunks_start
+
+    def spy(normalized: str, wanted: Sequence[str]) -> int | None:
+        read.append(normalized)
+        return checked(normalized, wanted)
+
+    monkeypatch.setattr(search_module, "_chunks_start", spy)
+    assert found(settings, "common rare", any_order=True) == ["r0", "r1", "r2"]
+    assert sorted(read) == [f"rare {n} common" for n in range(3)]

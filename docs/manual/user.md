@@ -385,6 +385,11 @@ have leaked; it stops working at once. Your tokens also stop working if an admin
 
 While you're signed in, the docs' **Try it out** works without a token.
 
+To search, use the `search` route. By default it finds only names that are the whole text. With `match=all` it also
+finds those that contain the text, as the web search does, and with `match=any-order`, those that have all its words in
+any order: `q=lung lobe` finds "lobe of lung". Each must be a complete word, and only spaces separate words, so `T-cell`
+is one. It takes at most 10 different words.
+
 ## Using an AI assistant
 
 AI assistants, such as chat apps and coding agents, can search and read the ontology for you through MCP, the Model

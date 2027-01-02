@@ -82,7 +82,7 @@ from browl.pages import CONTENT_SECURITY_POLICY, MAX_NAME_CHARS, RETRY_AFTER_S, 
 from browl.precache.values import IAO, OBO_IN_OWL
 from browl.rdf import IRI, RDFS
 from browl.render import FailureKey
-from browl.search import MAX_OFFSET, CommonValue, SearchQuery, SearchResults
+from browl.search import MAX_CHUNKS, MAX_OFFSET, CommonValue, SearchQuery, SearchResults
 from browl.swagger_ui import SWAGGER_UI_URL
 from browl.usage_tab import PAGE_USAGES, POLL_S, UsageGroup, UsageTab
 from browl.usages import OneSubject
@@ -1963,6 +1963,16 @@ def test_search_all(client: TestClient) -> None:
     """Check that `match=all` adds prefix matches, after the exact ones."""
     page = get(client, "search", q="heart", match="all")
     assert [(each["name"], each["exact"]) for each in page["items"]] == [("Heart", True), ("Heart wall", False)]
+
+
+def test_search_any_order(client: TestClient) -> None:
+    """Check that `match=any-order` finds the words in another order, and that too many words are 400."""
+    assert get(client, "search", q="wall heart", match="all")["items"] == []
+    [result] = get(client, "search", q="wall heart", match="any-order")["items"]
+    assert (result["value"], result["exact"]) == ("Heart wall", False)
+    assert get(client, "search", q="wal heart", match="any-order")["items"] == []
+    words = " ".join(f"w{n}" for n in range(MAX_CHUNKS + 1))
+    assert f"at most {MAX_CHUNKS} different words" in error(client, "search", 400, q=words, match="any-order")
 
 
 def test_search_filters(client: TestClient) -> None:

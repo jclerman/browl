@@ -102,6 +102,7 @@ User's. Each one is marked **v1** or **Later**.
 | **U-60** · Anyone, or any program, refused by the API can find out how to get access: a public page gives the API's address and docs, how to send a token, and the viewer's own next step. Every page's navigation bar, the API's docs and its refusals lead there. _(P-75)_ | v1 |
 | **U-61** · AI assistants can search and read the ontology through MCP, the Model Context Protocol, with read-only tools and the same access as the API (U-42, U-59). Without a token, an assistant can connect and learn how to get one. A public page documents the tools. _(P-76)_ | v1 |
 | **U-63** · A user can connect an AI assistant to the MCP endpoint (U-61) by signing in to browl and approving it, without handling a token: before using a tool, or when a tool first needs it. Users see their connected assistants, and can disconnect them. _(P-92)_ | v1 |
+| **U-65** · A search by the API (U-42) or by an AI assistant (U-61) can find the names that have all its words in any order, so that "lung lobe" finds "lobe of lung". _(P-94)_ | v1 |
 | **U-66** · Everyone with access finds their API tokens and connected AI assistants (U-59, U-63) the same way, whether or not they're an admin: by the navigation bar's "API" link, then a tab. Admins also have the same page as a tab of the admin pages. _(P-95)_ | v1 |
 | **U-56** · The hierarchy trees and the hierarchy column can hide deprecated entities (U-46), at a visitor's choice. _(P-39 left it Later)_ | Later |
 | **U-57** · Search can be filtered by deprecation (U-46): only current entities, or only deprecated ones, on the Advanced search page, in the search box's suggestions and in the API. With a filter by type or deprecation, the page also lists entities without a search term. _(P-39's review, P-84)_ | v1 |
@@ -1843,6 +1844,27 @@ Results are grouped per IRI: an IRI appears once, with its best-matching value s
 listing its types, as it has one page. A query matches the start of the whole value or of a later word; leading
 whitespace is ignored, in the query and in values, and a blank query finds nothing. A query also takes a limit and an
 offset, for paging, and says whether more results follow.
+
+**Any order** (U-65, P-94; `SearchQuery.any_order`). A query can ask for the values that have all its words, in any
+order. It's an option of the JSON API's search and of the MCP tool, off by default; the web search doesn't have it.
+
+- **Chunks:** the text is split at whitespace alone, into at most 10 different _chunks_ (`MAX_CHUNKS`). Each matches as
+  a query's text does, its punctuation too: `CT-chest with-contrast` is the phrase `CT-chest` and the phrase
+  `with-contrast`, wherever each is. So "adult melanoma" finds "melanoma (adult)".
+- **Complete words:** unlike a query's text, no chunk matches only the start of a word, the last one neither: someone who
+  gives words in any order means whole words. So it completes no CURIE, either.
+- **One value** must have them all: words spread over an entity's label and synonyms don't count. A common value is
+  counted if it has them.
+- **Ranking:** exact matches first, and then the values with the text as a phrase, ranked as below. The rest follow, by
+  rules 3 to 8, with the whole value's length. Rule 2 doesn't apply, as the words are in several places.
+- **No index of its own.** The query counts each chunk's rows in `search_value`, up to a limit that grows until one has
+  fewer, then reads the rarest chunk's, looks for the others in each value, and sorts those that have them all. If the
+  exact matches and phrases fill the page and the count, it does none of this. A single chunk is only a phrase.
+- **Measured** ([P-94 findings](../research/P-94/README.md)): most queries take 0.05 to 0.35 s, and ten common words no
+  longer than two, as only the rarest's values are read. The slowest, 0.8 s, and 1.3 s on a first run, was "virus
+  influenza a" on NCBITaxon, which 112,729 of its entities match. That's over N-2's 100 ms, which is for the
+  autocomplete, and this isn't offered there. A full-text index would be faster for common words, but it would have to be
+  built and kept for this option alone.
 
 **Normalization:** Unicode NFKD, accents removed, case folded, leading whitespace removed. The same function is used
 at index and query time. Runs of combining marks are cut to 30 first (`browl.names.MAX_MARKS`, as Unicode's Stream-Safe
@@ -4368,10 +4390,11 @@ Settled in P-33:
   its annotations (P-49) and its whole Manchester syntax, with full IRIs (`manchester`). A response that holds axioms
   has one map from each IRI they mention to its display name and page (`entities`, below). Other representations
   (e.g. OBOGraphs JSON) can be added later as further fields, without changing these.
-- **Search.** `match=exact|all`, default `exact`: a result's value is the whole query (after normalization, so
+- **Search.** `match=exact|all|any-order`, default `exact`: a result's value is the whole query (after normalization, so
   case-insensitively), on any searched property, so "chest" matches an entity whose synonym is "Chest", not one labeled
   "chest wall", or the query is the entity's CURIE or IRI (2.6, CURIEs and IRIs), which comes first; `all` adds prefix
-  matches, CURIEs that start with the query, and CURIEs whose local part or prefix does, as the web search shows. The
+  matches, CURIEs that start with the query, and CURIEs whose local part or prefix does, as the web search shows;
+  `any-order` finds the query's words in any order (2.6, Any order), and more than 10 are refused (400) _(P-94)_. The
   web search is unchanged. `type=` and `property=` (repeated, at most `MAX_SEARCH_PROPERTIES`, 100, else 400) filter
   as in U-10, and with no `property=` the same properties are searched as by the web search. `deprecated=true|false`
   filters as on the entity lists (U-57). `q=` is required: `entities` lists entities without text. Any other parameter
@@ -4570,6 +4593,8 @@ the older ones that open with a handshake.
   - `get_entity` reads the header, annotations and axioms from one generation, and pages the last two together. If one of
     those couldn't be read, it gives the other, and says that the page is incomplete and to ask for it again.
   - Links are absolute because the request says so (`browl.pages.make_links_absolute`), where every link is made.
+  - `search` matches words in any order with `any_order` _(P-94)_, and a search of several words that finds nothing
+    without it says to try it, so that an assistant doesn't take "lung lobe" to be missing.
   - An error says what to try next, and nothing of the server's internals: an unexpected one is only logged. An argument
     that a tool doesn't have is refused, as the API refuses an unknown parameter.
 - **Access.** It takes API tokens of any type, by the API's own check (`browl.api_tokens.token_access`), and the access
@@ -4745,6 +4770,7 @@ go into this document.
 | P-76 | An MCP endpoint for the read-only API: seven tools for AI assistants, with access by API token, and a public page that documents them (2.2, 2.11, 2.13) | U-61 | P-75, P-90 | Done | [#359](https://github.com/jclerman/browl/issues/359) |
 | P-92 | Connecting AI assistants to the MCP endpoint by signing in, with OAuth; the connected assistants on the API tokens page (2.11, 2.13) | U-63 | P-76 | Done | [#416](https://github.com/jclerman/browl/issues/416) |
 | P-95 | Tabs for the API section, so that every user finds their API tokens and connected AI assistants by the navigation bar; the tokens page at an address in the API section and one in the admin section, each keeping its own tabs (2.11, 2.13) | U-66 | P-92 | Done | [#421](https://github.com/jclerman/browl/issues/421) |
+| P-94 | Search can match words in any order, as an option of the JSON API's `search` and the MCP `search` tool, from the search index as it is (2.6, 2.13) | U-65 | P-41, P-76 | Done | [#419](https://github.com/jclerman/browl/issues/419) |
 
 ### Phase 6: Hardening
 
