@@ -39,7 +39,7 @@ from browl.pages import (
     API_SECTION,
     FORM_LIMITS,
     TOKENS_LABEL,
-    Section,
+    SiteSection,
     api_access_url,
     route_href,
     same_origin,
@@ -570,12 +570,12 @@ async def page_sign_in_required(request: Request, error: Exception) -> Response:
     return JSONResponse({"detail": refusal.detail}, refusal.status_code, headers=headers)
 
 
-def _section(request: Request) -> Section:
-    """Return the section a request's page is shown in, and returns to: its route's (`section_router`).
+def _section(request: Request) -> SiteSection:
+    """Return the section to show a request's page in, and to redirect to: the one its address is in (`section_router`).
 
     For a user who isn't an admin, it's always the API section, as they have no admin one.
     """
-    section: Section = request.state.section if request.state.role is Role.ADMIN else API_SECTION
+    section: SiteSection = request.state.section if request.state.role is Role.ADMIN else API_SECTION
     return section
 
 
@@ -626,7 +626,7 @@ async def _tokens_page(
             raise RoleNeededError
     return templates.TemplateResponse(
         request,
-        "admin/tokens.html",
+        "tokens.html",
         {
             "section": _section(request),
             "tokens": rows,
@@ -760,7 +760,7 @@ async def revoke_token(request: Request, token_id: Annotated[int, Form(alias="id
         message = "You have no such token. It may have been revoked already."
         return await _tokens_page(request, message, status_code=status.HTTP_404_NOT_FOUND)
     logger.info("%s revoked by %s", revoked, user)
-    return RedirectResponse(route_href(request, _section(request).tokens_page), status.HTTP_303_SEE_OTHER)
+    return RedirectResponse(route_href(request, _section(request).tokens_route), status.HTTP_303_SEE_OTHER)
 
 
 async def disconnect(
@@ -787,19 +787,19 @@ async def disconnect(
         message = "You have no such assistant connected. It may have been disconnected already."
         return await _tokens_page(request, message, status_code=status.HTTP_404_NOT_FOUND)
     logger.info("Disconnected by %s: %s", user, ended)
-    return RedirectResponse(route_href(request, _section(request).tokens_page), status.HTTP_303_SEE_OTHER)
+    return RedirectResponse(route_href(request, _section(request).tokens_route), status.HTTP_303_SEE_OTHER)
 
 
-def section_router(section: Section) -> APIRouter:
-    """Return the routes of a section's tokens page, the only admin address that users who aren't admins may use too.
+def section_router(section: SiteSection) -> APIRouter:
+    """Return the routes of the tokens page in a section, for every user with a role.
 
-    Each section has the same ones, with the same checks, and its own addresses, which say which section a request is
-    in (`_section`). What only an admin may do here is checked in the store, with the write.
+    Both sections have the same handlers and checks. The address says which section a request is in (`_section`). What
+    only an admin may do is checked in the store, with the write.
     """
 
     async def in_section(request: Request) -> None:
         request.state.section = section
-        request.state.return_path = str(request.app.url_path_for(section.tokens_page))
+        request.state.return_path = str(request.app.url_path_for(section.tokens_route))
 
     router = APIRouter(
         prefix=f"/{section.path}/tokens",
@@ -808,13 +808,13 @@ def section_router(section: Section) -> APIRouter:
         default_response_class=HTMLResponse,
         **FORM_LIMITS,
     )
-    router.add_api_route("", tokens_page, name=section.tokens_page)
+    router.add_api_route("", tokens_page, name=section.tokens_route)
     for path, handler in (("", create_token), ("/revoke", revoke_token), ("/disconnect", disconnect)):
         router.add_api_route(
             path,
             handler,
             methods=["POST"],
-            name=f"{section.tokens_page}:{handler.__name__}",
+            name=f"{section.tokens_route}:{handler.__name__}",
             dependencies=[Depends(same_origin)],
         )
     return router

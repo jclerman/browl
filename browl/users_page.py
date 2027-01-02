@@ -22,7 +22,7 @@ from browl.api_tokens import TokenStore
 from browl.auth import RoleNeededError, require_admin
 from browl.emails import canonical_email, parse_email
 from browl.enums import Role
-from browl.pages import FORM_LIMITS, route_href, same_origin, templates
+from browl.pages import ADMIN_PATH, FORM_LIMITS, route_href, same_origin, templates
 from browl.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -34,7 +34,7 @@ _WITH_ARTICLE = {Role.USER: "a user", Role.ADMIN: "an admin"}
 """Each role in a sentence."""
 
 router = APIRouter(
-    prefix="/admin",
+    prefix=f"/{ADMIN_PATH}",
     dependencies=[Depends(require_admin)],
     include_in_schema=False,
     **FORM_LIMITS,

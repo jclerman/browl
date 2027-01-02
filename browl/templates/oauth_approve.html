@@ -16,7 +16,7 @@
 <p>Approve only if you just asked an assistant to connect to this site
   {%- if on_this_computer %}, on this computer{% endif %}, and you recognize <span dir="ltr">{{ client_host }}</span>. You
   can disconnect it at any time, on the
-  <a href="{{ url_for(API_SECTION.tokens_page).path }}">{{ TOKENS_LABEL }}</a> page.</p>
+  <a href="{{ url_for(API_SECTION.tokens_route).path }}">{{ TOKENS_LABEL }}</a> page.</p>
 <form class="decision" method="post">
   <input type="hidden" name="account" value="{{ account }}">
   <button type="submit" class="button primary" name="decision" value="approve">Approve</button>

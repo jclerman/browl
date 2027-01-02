@@ -64,7 +64,7 @@ FastAPI parses a `Form()` body before the dependencies run, so before `require_a
 bound what anyone, signed in or not, can make it read."""
 
 
-class Tab(NamedTuple):
+class SectionTab(NamedTuple):
     """A tab of a section of browl's own pages.
 
     Attributes:
@@ -76,20 +76,23 @@ class Tab(NamedTuple):
     label: str
 
 
-class Section(NamedTuple):
+class SiteSection(NamedTuple):
     """A section of browl's own pages, which the navigation bar links, with tabs (`_section_tabs.html`).
 
     Attributes:
         path: Its path under the reserved prefix, which its tabs' pages are at or under.
         name: The navigation bar's link to it, and its tabs' accessible name.
-        tabs: Its tabs, in order.
-        tokens_page: The route of its Tokens & Connections tab, which each section has (`browl.api_tokens`).
+        tabs: Its tabs, in order; each section has a Tokens & Connections one (`tokens_route`).
     """
 
     path: str
     name: str
-    tabs: tuple[Tab, ...]
-    tokens_page: str
+    tabs: tuple[SectionTab, ...]
+
+    @property
+    def tokens_route(self) -> str:
+        """The name of the route of its Tokens & Connections tab (`browl.api_tokens`)."""
+        return next(tab.route for tab in self.tabs if tab.label == TOKENS_LABEL)
 
 
 class TreePage(NamedTuple):
@@ -188,27 +191,28 @@ API_ACCESS_PATH = "api-access"
 """The path under the reserved prefix of the page that says how to get API access (`browl.api_access`), which the
 navigation bar links, and the API's refusals name."""
 
+ADMIN_PATH = "admin"
+"""The path under the reserved prefix that the admin pages are under, and signing in and out (`browl.auth`)."""
+
 TOKENS_LABEL = "Tokens & Connections"
 """The tab of a user's API tokens and connected AI assistants, in both sections, and the pages' links to it."""
 
-API_SECTION = Section(
+API_SECTION = SiteSection(
     API_ACCESS_PATH,
     "API",
-    (Tab("api_access_page", "Overview"), Tab("api_tokens_page", TOKENS_LABEL)),
-    "api_tokens_page",
+    (SectionTab("api_access_page", "Overview"), SectionTab("api_tokens_page", TOKENS_LABEL)),
 )
 """The API section, for everyone; its tabs are for those with a role."""
 
-ADMIN_SECTION = Section(
-    "admin",
+ADMIN_SECTION = SiteSection(
+    ADMIN_PATH,
     "Admin",
     (
-        Tab("upload_page", "Upload"),
-        Tab("job_status", "Status"),
-        Tab("users_page", "Users"),
-        Tab("tokens_page", TOKENS_LABEL),
+        SectionTab("upload_page", "Upload"),
+        SectionTab("job_status", "Status"),
+        SectionTab("users_page", "Users"),
+        SectionTab("admin_tokens_page", TOKENS_LABEL),
     ),
-    "tokens_page",
 )
 """The admin section, for admins only."""
 
@@ -397,10 +401,10 @@ def href(request: Request, path: str, fragment: str | None = None) -> str:
 
 
 def return_path(request: Request) -> str | None:
-    """Return where signing in from a refusal of a request returns to, as a path from the app's root.
+    """Return the path, from the app's root, that a refused request's links to sign in return to; None if none is set.
 
-    None if its route doesn't say (`request.state.return_path`). One whose own address can't be opened again, such as a
-    form's, has to.
+    The tokens page's routes set it (`request.state.return_path`), as some are only for forms, with no page to return
+    to.
     """
     path: str | None = getattr(request.state, "return_path", None)
     return path
@@ -410,6 +414,11 @@ def route_href(request: Request, name: str, query: Mapping[str, str] | None = No
     """Return a link (`href`) to a named route, with query parameters if given."""
     link = href(request, request.app.url_path_for(name))
     return f"{link}?{urllib.parse.urlencode(query)}" if query else link
+
+
+def sign_in_href(request: Request, next_path: str | None = None) -> str:
+    """Return the link to sign in, then to return to a path relative to the app's root, if given."""
+    return route_href(request, "sign_in", {"next": next_path} if next_path else None)
 
 
 def absolute_url(app: Starlette, path: str) -> str:
@@ -521,13 +530,13 @@ def frame_role(request: Request) -> FrameRole:
 def _own_links(request: Request, role: Role | None) -> list[tuple[str, str, bool]]:
     """Return the links of browl's own pages, each its URL, its label, and whether the page shown is one of its pages.
 
-    "API", for everyone, is for the API section and the MCP tools page; "Admin", for an admin, for the admin one. A user
-    has no admin section, so at its tokens page's address, which shows them their own tokens, "API" is marked.
+    "API", for everyone, is for the API section and the MCP tools page; "Admin", for an admin, for the admin one. For
+    a user who isn't an admin, "API" is also marked at `admin/tokens`, which shows them the API section's tokens page.
     """
     path = app_path(request.scope)
     api_pages = [str(request.app.url_path_for(name)) for name in ("api_access_page", "mcp_tools_page")]
     if role is Role.USER:
-        api_pages.append(str(request.app.url_path_for(ADMIN_SECTION.tokens_page)))
+        api_pages.append(str(request.app.url_path_for(ADMIN_SECTION.tokens_route)))
     links = [(route_href(request, "api_access_page"), API_SECTION.name, is_under_any(path, api_pages))]
     if role is Role.ADMIN:
         admin_pages = f"/{request.app.state.settings.reserved_prefix}/{ADMIN_SECTION.path}"
@@ -554,7 +563,6 @@ def frame_context(request: Request) -> dict[str, object]:
         (href(request, f"{reserved}/{INDIVIDUALS_PATH}"), INDIVIDUALS_LABEL, current == INDIVIDUALS_PATH),
     ]
     own_links = _own_links(request, role.role)
-    returns_to = return_path(request)
     return {
         "frame": {
             "name": link.name,
@@ -569,7 +577,7 @@ def frame_context(request: Request) -> dict[str, object]:
             "own_links": own_links,
             "is_admin": role.role is Role.ADMIN,
             "signed_in": role.signed_in,
-            "sign_in": route_href(request, "sign_in", {"next": returns_to} if returns_to is not None else None),
+            "sign_in": sign_in_href(request, return_path(request)),
             "sign_out": route_href(request, "sign_out"),
             "title_end": isolate(link.title) if link.title is not None else SITE_NAME,
             "load": link.load,

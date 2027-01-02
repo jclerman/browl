@@ -62,7 +62,7 @@ async def api_access_page(request: Request) -> HTMLResponse:
             "api_docs": route_href(request, "api_swagger_ui"),
             "mcp_url": mcp_url(request.app),
             "mcp_tools": route_href(request, "mcp_tools_page"),
-            "tokens": route_href(request, API_SECTION.tokens_page),
+            "tokens": route_href(request, API_SECTION.tokens_route),
             "sign_in": sign_in_again_href(request),
             "auth_disabled": settings.auth_disabled,
             "access_needed": tokens_needed(settings),

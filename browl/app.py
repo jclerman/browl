@@ -57,6 +57,7 @@ from browl.mentions import MentionFinder
 from browl.oauth_clients import Clients
 from browl.page_cache import clear_page_cache, page_cache
 from browl.pages import (
+    ADMIN_PATH,
     API_ACCESS_PATH,
     API_PATH,
     LOAD_PROGRESS_PATH,
@@ -342,7 +343,7 @@ def create_app(
     app.include_router(lookup.catch_all_router)  # last, so every other route comes first (§2.3, Lookup)
     no_pages = [f"{reserved}/health", f"{reserved}/static", f"{reserved}/{oauth.TOKEN_PATH}", *metadata_paths]
     ungated = [
-        f"{reserved}/admin",
+        f"{reserved}/{ADMIN_PATH}",
         f"{reserved}/{API_ACCESS_PATH}",
         f"{reserved}/{MCP_PATH}",
         f"{reserved}/{MCP_TOOLS_PATH}",
@@ -361,7 +362,7 @@ def create_app(
             f"{reserved}/{download.DOWNLOAD_PATH}",
             f"{reserved}/{entity_rdf.RDF_PATH}",
         ],
-        csp_exempt=[f"{reserved}/admin/docs", f"{reserved}/{api.VERSION_PATH}/docs"],
+        csp_exempt=[f"{reserved}/{ADMIN_PATH}/docs", f"{reserved}/{api.VERSION_PATH}/docs"],
     )
     # The MCP endpoint takes only tokens, so who's signed in isn't looked up for it.
     app.add_middleware(auth.RoleMark, passthrough=[*no_pages, f"{reserved}/{MCP_PATH}"])
