@@ -12187,6 +12187,15 @@ def test_search_word_order_clicked(page: Page, searchable: LiveServer) -> None:
     assert "match=" not in page.url
 
 
+def test_search_word_order_activated(page: Page, searchable: LiveServer) -> None:
+    """Check that a click on the word order's control as a whole, as a screen reader sends, switches it."""
+    typed(page, searchable, "muscle heart")
+    control = page.locator("#search-option-word-order")
+    control.dispatch_event("click")
+    expect(control.locator(".chosen")).to_contain_text("Any")
+    expect(page.locator("#search-option-0")).to_contain_text("heart muscle")
+
+
 def test_search_word_order_row(page: Page, searchable: LiveServer) -> None:
     """Check that the word order shares a row with "All results…", which stays put, and that only its control acts.
 

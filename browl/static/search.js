@@ -101,15 +101,15 @@
 
   // Switch the word order (U-65) and ask for the suggestions again: a hidden field of the form, as the results page's
   // is, so the suggestions, "All results…" and Enter all use it. It lasts as long as the page. A click sets the choice
-  // clicked, and a key the other one. The control shows it at once, not when the suggestions come, so that it always
+  // clicked, and a key the other one, as does a click on the control itself, such as a screen reader's. The control shows it at once, not when the suggestions come, so that it always
   // shows what the next search uses.
   function switchOrder(option, click) {
     if (click) {
       suggestions.activate(null); // an option the pointer passed on its way, or Enter would open it, not search
     }
     const chosen = option.querySelector(".chosen");
-    const choice = click ? click.target.closest(".segment") : option.querySelector(".segment:not(.chosen)");
-    if (!choice || choice === chosen) {
+    const choice = click?.target.closest(".segment") ?? option.querySelector(".segment:not(.chosen)");
+    if (choice === chosen) {
       return;
     }
     chosen.classList.remove("chosen");
