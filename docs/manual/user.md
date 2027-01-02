@@ -288,6 +288,12 @@ Type in the search box for suggestions; choose one to go to its page, or press E
   match, so typing a few letters never crowds names out, and pressing Enter on them shows the results rather than
   opening a page.
 
+Words match in the order you type them. To find those with the words in any order, choose **All results, words in any
+order…** at the end of the suggestions, or set **Word order** to **Any** above the results: "lung lobe" then finds "lobe
+of lung". Each word must then be complete. Only spaces separate words, so "T-cell" is one, and a search takes at most 10
+different ones. The choice stays on while you search from the results page, and is off for searches from other pages. The
+suggestions always match as typed.
+
 The **Advanced search** page lists every result, with filters:
 
 - **Entity types**: classes, the kinds of property, named individuals. None checked means all.

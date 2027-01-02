@@ -37,6 +37,7 @@ from browl.pages import (
 from browl.precache.values import PROSE_PROPERTIES
 from browl.rdf import IRI
 from browl.search import (
+    MAX_CHUNKS,
     MAX_OFFSET,
     MAX_QUERY_CHARS,
     SEARCH_LIMIT,
@@ -46,6 +47,8 @@ from browl.search import (
     SearchProperty,
     SearchQuery,
     SearchResults,
+    chunk_matches,
+    chunks,
 )
 from browl.settings import Settings
 from browl.tabs import with_query
@@ -62,6 +65,13 @@ PROPERTY_PARAM = "property"
 DEPRECATED_PARAM = "deprecated"
 """The query parameter that says which entities count: `any`, the default, or only those deprecated (`true`) or not
 (`false`), as the JSON API's `deprecated=` has it (U-57)."""
+
+MATCH_PARAM = "match"
+"""The query parameter that says how the text matches: `all`, the default, as typed, or `any-order`, its words in any
+order (U-65), as the JSON API's `match=` has them."""
+
+_ANY_ORDER = {"all": False, "any-order": True}
+"""What `match=` may give, with whether it asks for any order."""
 
 PAGE_SIZE = 50
 """How many results the full results page shows at once."""
@@ -108,6 +118,8 @@ class SearchRequest:
             (`browl.search.SearchBackend.properties`).
         entailed: Whether values entailed through a sub-property count too, not only direct ones.
         deprecated: Whether the entities to find are deprecated; None for either.
+        any_order: Whether it asks for the text's words in any order, which matters only if it has several
+            (`reordered`).
         page: The page of results it shows, from 1.
         suggest: Whether it asks for the autocomplete fragment.
     """
@@ -117,6 +129,7 @@ class SearchRequest:
     properties: tuple[str, ...]
     entailed: bool
     deprecated: bool | None
+    any_order: bool
     page: int
     suggest: bool
 
@@ -129,6 +142,26 @@ class SearchRequest:
     def normalized(self) -> str:
         """Return its text, normalized for search."""
         return normalize(self.text)
+
+    @cached_property
+    def words(self) -> list[str]:
+        """Return its text's different words, as a search in any order splits it (`browl.search.chunks`)."""
+        return chunks(self.text)
+
+    @property
+    def reorderable(self) -> bool:
+        """Return whether its words can be searched for in any order: there are several, but not too many."""
+        return 1 < len(self.words) <= MAX_CHUNKS
+
+    @property
+    def reordered(self) -> bool:
+        """Return whether its results are those with its words in any order. The autocomplete's never are (§2.6)."""
+        return self.any_order and self.reorderable and not self.suggest
+
+    @property
+    def too_many_words(self) -> bool:
+        """Return whether it asks for more words in any order than a search takes, so it isn't searched for."""
+        return self.any_order and len(self.words) > MAX_CHUNKS and not self.suggest
 
     @property
     def blank(self) -> bool:
@@ -150,12 +183,14 @@ class Marked(NamedTuple):
     Attributes:
         before: What comes before the match: empty unless the match is a later word's (`SearchHit.word_start`).
         marked: The match; empty if none is marked.
-        rest: The rest.
+        rest: The rest, up to the next match if there's one.
+        later: Each later match, with what follows it, for a search in any order.
     """
 
     before: str
     marked: str
     rest: str
+    later: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -207,7 +242,9 @@ def read_request(request: Request) -> SearchRequest | None:
     The properties `property=` names are checked once the served ontology's are read (`property_choices`).
     """
     params = request.query_params
-    single = single_params(request, (QUERY_PARAM, SUB_PROPERTY_VALUES_PARAM, DEPRECATED_PARAM, SUGGEST_PARAM))
+    single = single_params(
+        request, (QUERY_PARAM, MATCH_PARAM, SUB_PROPERTY_VALUES_PARAM, DEPRECATED_PARAM, SUGGEST_PARAM)
+    )
     if single is None:
         return None
     text, suggest = single[QUERY_PARAM] or "", single[SUGGEST_PARAM]
@@ -218,6 +255,9 @@ def read_request(request: Request) -> SearchRequest | None:
         return None
     deprecated = single[DEPRECATED_PARAM] or "any"
     if deprecated not in _DEPRECATED:
+        return None
+    match = single[MATCH_PARAM] or "all"
+    if match not in _ANY_ORDER:
         return None
     page = read_page(request)
     if page is None or (PAGE_PARAM in params and suggest):  # the fragment isn't paged
@@ -230,7 +270,16 @@ def read_request(request: Request) -> SearchRequest | None:
     # the URL's.
     types = tuple(kind for kind in EntityType if kind in kinds)
     named = tuple(sorted(set(params.getlist(PROPERTY_PARAM))))
-    asked = SearchRequest(text, types, named, sub_values is not None, _DEPRECATED[deprecated], page, suggest == "1")
+    asked = SearchRequest(
+        text,
+        types,
+        named,
+        entailed=sub_values is not None,
+        deprecated=_DEPRECATED[deprecated],
+        any_order=_ANY_ORDER[match],
+        page=page,
+        suggest=suggest == "1",
+    )
     return asked if asked.lists or page <= LAST_PAGE else None  # a list pages to its end
 
 
@@ -284,27 +333,62 @@ _WORD_SCAN = 3 * MAX_QUERY_CHARS
 """How many of a value's characters `_split` reads to find a word past what's shown, so a hit's cost is bounded."""
 
 
-def _split(text: str, query: str, word_start: int) -> Marked:
-    """Return a text cut to `MAX_MATCH_CHARS`, split around its match of the query, from a normalized offset.
+def _split(text: str, matches: Sequence[tuple[int, str]]) -> Marked:
+    """Return a text cut to `MAX_MATCH_CHARS`, split around its matches.
 
-    The match starts at `SearchHit.word_start` in the normalized text. A match in what's shown is marked there, up to
-    any "…" the cut added. A match past it is shown from its word on, after "…", unless it's further in than
-    `_WORD_SCAN` characters of the text, when nothing is marked.
+    A first match in what's shown is marked there, up to any "…" the cut added. One past it is shown from its word on,
+    after "…", unless it's further in than `_WORD_SCAN` characters of the text, when nothing is marked. Later matches
+    are marked if they're in what's then shown.
+
+    Args:
+        text: The text.
+        matches: Where each match starts in the normalized text (`SearchHit.word_start`), and its normalized text, in
+            order, without overlaps; at least one.
     """
+    first = matches[0][0]
     shown = cut_text(text, MAX_MATCH_CHARS)
-    head = text[: len(shown) if shown == text else len(shown) - 1]
-    if word_start < _normalized_length(head, len(head)) or not word_start:
-        start = value_offset(head, word_start)
-        end = start + marked_length(head[start:], query)  # only what's shown: the query may be far longer
-        return Marked(shown[:start], shown[start:end], shown[end:])
+    head = _before_cut(text, shown)
+    if first < _normalized_length(head, len(head)) or not first:
+        return _marked("", head, shown[len(head) :], matches)
     scanned = text[:_WORD_SCAN]
-    start = value_offset(scanned, word_start)
+    start = value_offset(scanned, first)
     if start == len(scanned):
         return Marked("", "", shown)
-    rest = text[start:]
-    tail = cut_text(rest, MAX_MATCH_CHARS)
-    end = marked_length(rest[: len(tail) if tail == rest else len(tail) - 1], query)
-    return Marked("…", tail[:end], tail[end:])
+    tail = cut_text(text[start:], MAX_MATCH_CHARS)
+    head = _before_cut(text[start:], tail)
+    skipped = _normalized_length(text, start)
+    return _marked("…", head, tail[len(head) :], [(at - skipped, match) for at, match in matches])
+
+
+def _before_cut(text: str, shown: str) -> str:
+    """Return what `cut_text` kept of a text, without any "…" it added."""
+    return shown if shown == text else shown[:-1]
+
+
+def _marked(before: str, kept: str, after: str, matches: Sequence[tuple[int, str]]) -> Marked:
+    """Return a text split around its matches (`_split`), with what comes before and after it."""
+    spans: list[tuple[int, int]] = []
+    for at, match in matches:
+        start = value_offset(kept, at)
+        if spans and not spans[-1][1] <= start < len(kept):  # cut off, or in a character that's already marked
+            continue
+        # Only what's shown: the match may be far longer.
+        spans.append((start, start + marked_length(kept[start:], match)))
+    ends = [*(start for start, _ in spans[1:]), len(kept)]
+    pieces = [(kept[start:end], kept[end:until]) for (start, end), until in zip(spans, ends, strict=True)]
+    pieces[-1] = pieces[-1][0], pieces[-1][1] + after
+    return Marked(before + kept[: spans[0][0]], *pieces[0], tuple(pieces[1:]))
+
+
+def _hit_matches(hit: SearchHit, query: str, words: Sequence[str]) -> list[tuple[int, str]]:
+    """Return a hit's matches, to mark (`_split`): the query's, or each word's, if any are given and the value has them.
+
+    A CURIE or IRI matches the query as a whole.
+    """
+    found = []
+    if words and hit.by is SearchMatchedBy.VALUE:
+        found = chunk_matches(normalize(hit.value[:_WORD_SCAN]), words)
+    return found or [(hit.word_start, query)]
 
 
 class EntityId(NamedTuple):
@@ -345,6 +429,7 @@ def shown_hits(
     prefix: str,
     root: str,
     with_ids: bool = False,
+    words: Sequence[str] = (),
 ) -> list[ShownHit]:
     """Return how the hits are shown, from the derived database.
 
@@ -355,6 +440,7 @@ def shown_hits(
         prefix: The reserved prefix.
         root: The app's root path, for links (`browl.pages.link_root`).
         with_ids: Whether to read their CURIEs, which the results page shows, and the autocomplete doesn't.
+        words: The query's words, to mark each apart, if it was searched for in any order.
     """
     iris = [hit.iri for hit in hits]
     links = read_entity_links(connection, iris, prefix, root)
@@ -362,10 +448,11 @@ def shown_hits(
     shown = []
     for hit in hits:
         link = links[hit.iri]
+        matched = _split(hit.value, _hit_matches(hit, query, words))
         if cut_name(hit.value) == link.name:  # the name is the value that matched
-            term, name = None, _split(hit.value, query, hit.word_start)
+            term, name = None, matched
         else:
-            term, name = _split(hit.value, query, hit.word_start), Marked("", "", link.name)
+            term, name = matched, Marked("", "", link.name)
         types = ", ".join(TYPE_LABELS[kind] for kind in hit.types)
         shown.append(ShownHit(link, term, name, types, ids.get(hit.iri)))
     return shown
@@ -577,6 +664,8 @@ def named_hit(hits: Sequence[SearchHit]) -> int | None:
 def _params(asked: SearchRequest) -> list[tuple[str, str]]:
     """Return a search URL's parameters for the same query and filters, without the page; without `q=` if it's empty."""
     params = [(QUERY_PARAM, asked.text)] if asked.text else []
+    if asked.any_order:
+        params.append((MATCH_PARAM, "any-order"))
     params += [(TYPE_PARAM, kind.value) for kind in asked.types]
     params += [(PROPERTY_PARAM, iri) for iri in asked.properties]
     if asked.entailed:
@@ -631,6 +720,7 @@ async def search_page(request: Request) -> Response:
             order=tuple(names),
             entailed=asked.entailed,
             deprecated=asked.deprecated,
+            any_order=asked.reordered,
             limit=SEARCH_LIMIT if asked.suggest else PAGE_SIZE,
             offset=0 if asked.lists else asked.offset,  # a list isn't searched, and may be deeper
             count_to=0 if asked.suggest else COUNT_TO,
@@ -653,7 +743,7 @@ async def search_page(request: Request) -> Response:
     if (redirect := first_page_redirect(request, asked.page, first)) is not None:
         return redirect
     results = SearchResults((), more=False)  # the page's form alone
-    if not asked.blank:
+    if not asked.blank and not asked.too_many_words:
         results = await backend.search(generation, query)
     root = link_root(request.scope)
     named = named_hit(results.hits) if not asked.suggest and asked.page == 1 else None
@@ -670,7 +760,8 @@ async def search_page(request: Request) -> Response:
     def read(connection: sqlite3.Connection) -> list[ShownHit] | Listing:
         if asked.lists:
             return read_listing(connection, asked, prefix, root)
-        hits = shown_hits(connection, results.hits, asked.normalized, prefix, root, with_ids=not asked.suggest)
+        words = asked.words if asked.reordered else ()
+        hits = shown_hits(connection, results.hits, asked.normalized, prefix, root, not asked.suggest, words)
         if asked.suggest:
             return hits
         return [
@@ -683,8 +774,18 @@ async def search_page(request: Request) -> Response:
         return not_found(request)
     listing = found if isinstance(found, Listing) else None
     hits = found.hits if isinstance(found, Listing) else found
+    # The same search, as typed and with its words in any order.
+    as_typed, any_order = (
+        href(request, with_query(page_path, _params(replace(asked, any_order=choice)))) for choice in (False, True)
+    )
     if asked.suggest:
-        context = {"hits": hits, "blank": False, "all_results": href(request, with_query(page_path, _params(asked)))}
+        context = {
+            "hits": hits,
+            "blank": False,
+            # On a results page set to any order, whose box searches so, that's the only choice.
+            "all_results": None if asked.any_order and asked.reorderable else first,
+            "any_order": any_order if asked.reorderable else None,
+        }
         return templates.TemplateResponse(request, "search_suggestions.html", context, headers=PANEL_HEADERS)
     pages, more = _pages(results.count) if listing is None else (listing.pages, False)
     # None past the last page, which has no more results.
@@ -710,6 +811,14 @@ async def search_page(request: Request) -> Response:
         "properties": choices,
         "entailed": asked.entailed,
         "deprecated": _DEPRECATED_VALUES[asked.deprecated],
+        # Shown while it's on even if the text has one word, as it stays on for the next search.
+        "word_orders": [("As typed", as_typed, not asked.any_order), ("Any", any_order, asked.any_order)]
+        if not asked.blank and (asked.reorderable or asked.any_order)
+        else None,
+        "any_order": asked.any_order,
+        "reordered": asked.reordered,
+        "try_any_order": any_order if asked.reorderable and not asked.any_order else None,
+        "max_words": MAX_CHUNKS if asked.too_many_words else None,
         "max_query_chars": MAX_QUERY_CHARS,
     }
     return templates.TemplateResponse(request, "search.html", context)

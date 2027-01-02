@@ -79,6 +79,19 @@
   <section class="search-results" aria-labelledby="results-heading">
     <div class="results-head">
       <h2 id="results-heading">Results</h2>
+      {# For a text of several words (U-65): links, so it works without JS, and keeps the filters searched with. The
+         hidden field keeps it on for the next search from the box. #}
+      {% if word_orders %}
+      <nav class="word-order" aria-label="Word order">
+        <span aria-hidden="true">Word order:</span>
+        <span class="segmented segmented-words">
+          {% for label, link, current in word_orders %}
+          <a href="{{ link }}" rel="nofollow"{% if current %} aria-current="true"{% endif %}>{{ label }}</a>
+          {% endfor %}
+        </span>
+      </nav>
+      {% endif %}
+      {% if any_order %}<input type="hidden" name="match" value="any-order" form="site-search">{% endif %}
       {% if hits %}
       <p class="note">Showing {{ "{:,}".format(offset + 1) }}–{{ "{:,}".format(offset + hits | length) }} of
         {% if more %}more than {{ "{:,}".format(shown_cap) }}{% else %}{{ "{:,}".format(count) }}{% endif %}</p>
@@ -118,8 +131,12 @@
         {% endfor %}
       </tbody>
     </table>
+    {% elif max_words is not none %}
+    <p class="note">A search in any order takes at most {{ max_words }} different words.</p>
     {% elif not common %}
-    <p class="note">{% if listed %}No entities.{% elif offset %}No more results.{% else %}No matches.{% endif %}</p>
+    <p class="note">{% if listed %}No entities.{% elif offset %}No more results.{% else %}No matches.
+      {%- if try_any_order is not none %} <a href="{{ try_any_order }}" rel="nofollow">Try the words in any order</a>
+      {%- elif reordered %} In any order, each word must be complete.{% endif %}{% endif %}</p>
     {% endif %}
     {% endif %}
     </div>

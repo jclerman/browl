@@ -1,7 +1,7 @@
 {# A search hit (`browl.search_page.ShownHit`), laid out as DESIGN.md §2.9, Search, describes. #}
 {% from "links.html" import struck %}
-{# Text split around the query's match (`browl.search_page.Marked`). #}
-{% macro marked(text) %}{{ text.before }}{% if text.marked %}<mark>{{ text.marked }}</mark>{% endif %}{{ text.rest }}{% endmacro %}
+{# Text split around the query's matches (`browl.search_page.Marked`). #}
+{% macro marked(text) %}{{ text.before }}{% if text.marked %}<mark>{{ text.marked }}</mark>{% endif %}{{ text.rest }}{% for match, rest in text.later %}<mark>{{ match }}</mark>{{ rest }}{% endfor %}{% endmacro %}
 {# The matched value, if it isn't the name, then the entity's name, struck through if it's deprecated (`struck`). #}
 {% macro hit_text(hit) -%}
 <span class="hit-text">

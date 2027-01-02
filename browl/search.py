@@ -627,6 +627,27 @@ def _chunks_start(normalized: str, wanted: Sequence[str]) -> int | None:
     return first
 
 
+def chunk_matches(normalized: str, wanted: Sequence[str]) -> list[tuple[int, str]]:
+    """Return where a normalized value first has each of the chunks it has, and the text there, in order, to mark.
+
+    Chunks that overlap are one match.
+
+    Examples:
+        >>> chunk_matches("lobe of lung", ["lung", "lobe"]), chunk_matches("ct-chest", ["ct", "ct-chest"])
+        ([(0, 'lobe'), (8, 'lung')], [(0, 'ct-chest')])
+    """
+    found = sorted(
+        (start, start + len(chunk)) for chunk in wanted if (start := _chunk_start(normalized, chunk)) is not None
+    )
+    spans: list[tuple[int, int]] = []
+    for start, end in found:
+        if spans and start < spans[-1][1]:
+            spans[-1] = spans[-1][0], max(end, spans[-1][1])
+        else:
+            spans.append((start, end))
+    return [(start, normalized[start:end]) for start, end in spans]
+
+
 def _chunk_seeks(lanes: Sequence[_Lane], chunk: str) -> Iterator[tuple[_Lane, tuple[object, ...]]]:
     """Yield the lanes that may have a chunk, with the parameters of each seek of them (`_CHUNK_SEEK`)."""
     length = min(len(chunk), KEY_CHARS)

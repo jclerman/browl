@@ -24,6 +24,8 @@
     show: "show-saved-filters",
     note: "saved-filters-note",
   };
+  // The search page's parameters that aren't filters: the text, and whether its words may be in any order.
+  const QUERY = ["q", "match"];
   // The search page's note on the saved filters, and its save button's labels.
   const SAID = {
     none: "None",
@@ -69,7 +71,7 @@
     }
   }
 
-  // Every option is a link. The last, "All results…", isn't a suggestion.
+  // Every option is a link. The last, "All results…" and the same in any order, aren't suggestions.
   const suggestions = window.browl.combobox({
     box,
     list,
@@ -199,8 +201,8 @@
     document.getElementById(FILTERS.clear).hidden = saved === null;
     const show = document.getElementById(FILTERS.show);
     show.hidden = saved === null || same;
-    const query = new URLSearchParams(window.location.search).get("q");
-    show.href = searchUrl(path, [...(query ? [["q", query]] : []), ...(saved ?? [])]);
+    const query = [...new URLSearchParams(window.location.search)].filter(([name, value]) => QUERY.includes(name) && value);
+    show.href = searchUrl(path, [...query, ...(saved ?? [])]);
     // Written only if changed, as it's a live region.
     const note = document.getElementById(FILTERS.note);
     const text = said ?? (same ? SAID.same : saved === null ? SAID.none : SAID.differ);

@@ -12134,6 +12134,29 @@ def test_search_all_results_option(page: Page, searchable: LiveServer) -> None:
     expect(page).to_have_url(f"{searchable.url}/_browl/search?q=he&{SUB_VALUES}=true")
 
 
+def test_search_any_order(page: Page, searchable: LiveServer) -> None:
+    """Check the ways to search in any order, and that it stays on for the results page's next search (U-65)."""
+    path = f"{searchable.url}/_browl/search"
+    any_order = f"{path}?q=muscle%20heart&match=any-order&{SUB_VALUES}=true"
+    hits = page.locator("table.hits a.hit")
+    box = typed(page, searchable, "muscle heart")
+    expect(page.get_by_role("option", name="No matches")).to_be_visible()
+    box.press("ArrowUp")
+    box.press("Enter")
+    expect(page).to_have_url(any_order)
+    expect(hits).to_have_text(["heart muscle"])
+    order = page.get_by_role("navigation", name="Word order")
+    order.get_by_role("link", name="As typed").click()
+    expect(page).to_have_url(f"{path}?q=muscle%20heart&{SUB_VALUES}=true")
+    expect(hits).to_have_count(0)
+    order.get_by_role("link", name="Any", exact=True).click()
+    expect(page).to_have_url(any_order)
+    search_box(page).fill("heart muscle")
+    search_box(page).press("Enter")
+    expect(page).to_have_url(re.compile(r"[?&]match=any-order(&|$)"))
+    expect(order.get_by_role("link", name="Any", exact=True)).to_have_attribute("aria-current", "true")
+
+
 def test_search_only_latest_shown(page: Page, searchable: LiveServer) -> None:
     """Check that a slow response for earlier text never replaces the suggestions for the text typed since."""
     held: list[Route] = []
@@ -13976,6 +13999,13 @@ def open_no_matches(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypat
     """Type in the search box what nothing matches, which lists "No matches" and "All results…"."""
     typed(page, serve_search(serve), "qqq")
     expect(page.get_by_role("option", name="No matches")).to_be_visible()
+
+
+@scans("search results, words in any order")
+def open_any_order(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the results of a search in any order, with its choice of word order."""
+    page.goto(f"{serve_search(serve).url}/_browl/search?q=muscle+heart&match=any-order")
+    expect(page.get_by_role("navigation", name="Word order")).to_be_visible()
 
 
 @scans("narrow, menu open")

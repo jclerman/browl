@@ -102,7 +102,7 @@ User's. Each one is marked **v1** or **Later**.
 | **U-60** · Anyone, or any program, refused by the API can find out how to get access: a public page gives the API's address and docs, how to send a token, and the viewer's own next step. Every page's navigation bar, the API's docs and its refusals lead there. _(P-75)_ | v1 |
 | **U-61** · AI assistants can search and read the ontology through MCP, the Model Context Protocol, with read-only tools and the same access as the API (U-42, U-59). Without a token, an assistant can connect and learn how to get one. A public page documents the tools. _(P-76)_ | v1 |
 | **U-63** · A user can connect an AI assistant to the MCP endpoint (U-61) by signing in to browl and approving it, without handling a token: before using a tool, or when a tool first needs it. Users see their connected assistants, and can disconnect them. _(P-92)_ | v1 |
-| **U-65** · A search by the API (U-42) or by an AI assistant (U-61) can find the names that have all its words in any order, so that "lung lobe" finds "lobe of lung". _(P-94)_ | v1 |
+| **U-65** · A search, on the site, by the API (U-42) or by an AI assistant (U-61), can find the names that have all its words in any order, so that "lung lobe" finds "lobe of lung". _(P-94)_ | v1 |
 | **U-66** · Everyone with access finds their API tokens and connected AI assistants (U-59, U-63) the same way, whether or not they're an admin: by the navigation bar's "API" link, then a tab. Admins also have the same page as a tab of the admin pages. _(P-95)_ | v1 |
 | **U-56** · The hierarchy trees and the hierarchy column can hide deprecated entities (U-46), at a visitor's choice. _(P-39 left it Later)_ | Later |
 | **U-57** · Search can be filtered by deprecation (U-46): only current entities, or only deprecated ones, on the Advanced search page, in the search box's suggestions and in the API. With a filter by type or deprecation, the page also lists entities without a search term. _(P-39's review, P-84)_ | v1 |
@@ -1846,7 +1846,7 @@ whitespace is ignored, in the query and in values, and a blank query finds nothi
 offset, for paging, and says whether more results follow.
 
 **Any order** (U-65, P-94; `SearchQuery.any_order`). A query can ask for the values that have all its words, in any
-order. It's an option of the JSON API's search and of the MCP tool, off by default; the web search doesn't have it.
+order. It's an option of the results page (2.9), of the JSON API's search and of the MCP tool, off by default.
 
 - **Chunks:** the text is split at whitespace alone, into at most 10 different _chunks_ (`MAX_CHUNKS`). Each matches as
   a query's text does, its punctuation too: `CT-chest with-contrast` is the phrase `CT-chest` and the phrase
@@ -3428,7 +3428,8 @@ too (P-38), and the JSON API's (P-33).
   and its answer never shown. Down and Up move the active option (`aria-activedescendant`; past either end, back to the
   box), Enter opens it, or with none active submits the form, and Escape closes the list until the text changes, then
   clears the box. "No matches" is a disabled option; the last option is "All results…", the full results page for the
-  text. Every option but "No matches" is itself a link (`<a role="option">`), so a click or a modifier click follows it
+  text, and after it, if the text has several words, "All results, words in any order…" (below). Every option but "No
+  matches" is itself a link (`<a role="option">`), so a click or a modifier click follows it
   as any link does, and it holds no control, which an option mustn't (P-55). A status region announces how many
   suggestions there are. The fragment is asked for by a parameter, not by `HX-Request`, so each URL has one response,
   for the page cache (2.10).
@@ -3477,6 +3478,15 @@ too (P-38), and the JSON API's (P-33).
     a checkbox does, so a URL says what the page shows, and one without it searches direct values only. It's on by
     default (`browl.pages.SEARCH_DEFAULTS`): the bar's "Advanced search" link has the parameter, and so has its form, as
     a hidden field, on every other page.
+  - **Word order** (U-65, P-94): `match=any-order` finds the text's words in any order (2.6, Any order), and marks each.
+    The Results heading's row has a segmented control, "Word order: As typed | Any", only if the text has several words,
+    as it means nothing for one, or if it's on. Its choices are links, so they work without JS, and keep the filters
+    searched with. A search without matches offers it too. On, it's a hidden field of the bar's form, so the next search
+    from the page keeps it; it isn't a filter, so it's never saved for other pages. One word matches as typed, even
+    partly typed; more than 10 get a note instead of results. The suggestions are always as typed, as any order is too
+    slow for them (N-2) and needs complete words, so they'd vanish in the middle of each. On a page where it's on, their
+    last option is only the one in any order. There's no switch in the bar, where it would take room on every page and
+    seem to change the suggestions.
   - **Common values:** above the hits, the first page lists those that match (§2.6), each with its property and its
     count and share of each type, "too common to list"; the autocomplete doesn't.
   - **Paging:** `page=`, as the Usage tab is paged, as deep as search's `MAX_OFFSET` allows: 21 pages. Its pager is the
@@ -4207,7 +4217,7 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 
 | Path | Purpose |
 | --- | --- |
-| `search` | The full results page, `q=`, `type=` and `property=` (repeated), `sub_property_values=true`, `deprecated=true` or `false`, `page=`; with `suggest=1` (no `page=`), the autocomplete's fragment; both `noindex`. See [2.9](#29-page-layout), Search (P-20) |
+| `search` | The full results page, `q=`, `match=any-order`, `type=` and `property=` (repeated), `sub_property_values=true`, `deprecated=true` or `false`, `page=`; with `suggest=1` (no `page=`), the autocomplete's fragment; both `noindex`. See [2.9](#29-page-layout), Search (P-20) |
 | `tree/{hierarchy}` | Tree page, `hierarchy` one of `classes`, `object-properties`, `data-properties` and `annotation-properties` (the navigation bar links them). `open=` and `closed=` (repeated), `show=` (an entity to show and mark) and `place=` (P-78); a fragment: `node=`, `at=`, `offset=`, `show=` (marked `noindex`), also for the hierarchy column, whose `at=` gets its links, `siblings-of=` its entity's siblings, and `before=` the page before a page of them. See [2.9](#29-page-layout), Tree pages (P-18) and Hierarchy column (P-38) |
 | `individuals` | _(P-48)_ The list of named individuals (U-18), `page=` and `panel=1` as on the Usage tab; "None." if the ontology has none, as a tree page has. See [2.9](#29-page-layout), Navigation bar |
 | `iri?iri=…` | Fallback entity URLs (Q1b) |
@@ -4770,7 +4780,7 @@ go into this document.
 | P-76 | An MCP endpoint for the read-only API: seven tools for AI assistants, with access by API token, and a public page that documents them (2.2, 2.11, 2.13) | U-61 | P-75, P-90 | Done | [#359](https://github.com/jclerman/browl/issues/359) |
 | P-92 | Connecting AI assistants to the MCP endpoint by signing in, with OAuth; the connected assistants on the API tokens page (2.11, 2.13) | U-63 | P-76 | Done | [#416](https://github.com/jclerman/browl/issues/416) |
 | P-95 | Tabs for the API section, so that every user finds their API tokens and connected AI assistants by the navigation bar; the tokens page at an address in the API section and one in the admin section, each keeping its own tabs (2.11, 2.13) | U-66 | P-92 | Done | [#421](https://github.com/jclerman/browl/issues/421) |
-| P-94 | Search can match words in any order, as an option of the JSON API's `search` and the MCP `search` tool, from the search index as it is (2.6, 2.13) | U-65 | P-41, P-76 | Done | [#419](https://github.com/jclerman/browl/issues/419) |
+| P-94 | Search can match words in any order, as an option of the results page, the JSON API's `search` and the MCP `search` tool, from the search index as it is (2.6, 2.9, 2.13) | U-65 | P-41, P-76 | Done | [#419](https://github.com/jclerman/browl/issues/419) |
 
 ### Phase 6: Hardening
 
