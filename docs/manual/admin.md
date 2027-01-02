@@ -249,7 +249,9 @@ every model, at `/_browl/api/v1/docs`, which anyone may open. An entity is named
 subject's axioms that use the entity, with how many usages it has (`usages`). If it has more than are given, `more` is
 true, and `/_browl/api/v1/entity/usage/subject?iri=…&subject=…` gives them all, up to 500 to a page. Leave out `subject`
 there for the usages with no single subject, whose `subject` is null. Search (`/_browl/api/v1/search?q=…`) finds only
-exact matches unless asked for `match=all`, and says which property each result matched through, or that it matched by
+exact matches unless asked for `match=phrase`, which also finds the names that have the text as a phrase (its last word
+may be partly typed), or `match=any-order`, those that have its words in any order (each must be complete). `match=all`
+is a deprecated name for `match=phrase`. Search says which property each result matched through, or that it matched by
 its CURIE or IRI (`matched_by`). `deprecated=false` leaves out the deprecated entities, and `deprecated=true` finds only
 those. A parameter that search doesn't have, such as a misspelled one, is refused with a 400.
 

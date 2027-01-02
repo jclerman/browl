@@ -288,11 +288,11 @@ Type in the search box for suggestions; choose one to go to its page, or press E
   match, so typing a few letters never crowds names out, and pressing Enter on them shows the results rather than
   opening a page.
 
-Words match in the order you type them. To find them in any order, set **Word order** to **Any**, which appears in the
-suggestions, and above the results, once you type two words: "lung lobe" then finds "lobe of lung". Each word must then
-be complete, so suggestions may disappear until you finish the last one. Only spaces separate words, so "T-cell" is one,
-and a search takes at most 10 different ones. The choice stays on while you search from the results page, and is off
-again on other pages.
+Words match in the order you type them, and the last may be partly typed: "heart mus" finds "heart muscle". To find them
+in any order, set **Word order** to **Any**, which appears in the suggestions, and above the results, once you type two
+words: "lung lobe" then finds "lobe of lung". Each word must then be complete, so suggestions may disappear until you
+finish the last one. Only spaces separate words, so "T-cell" is one, and a search takes at most 10 different ones. The
+choice stays on while you search from the results page, and is off again on other pages.
 
 The **Advanced search** page lists every result, with filters:
 
@@ -391,10 +391,12 @@ have leaked; it stops working at once. Your tokens also stop working if an admin
 
 While you're signed in, the docs' **Try it out** works without a token.
 
-To search, use the `search` route. By default it finds only names that are the whole text. With `match=all` it also
-finds those that contain the text, as the web search does, and with `match=any-order`, those that have all its words in
-any order: `q=lung lobe` finds "lobe of lung". Each must be a complete word, and only spaces separate words, so `T-cell`
-is one. It takes at most 10 different words.
+To search, use the `search` route. By default it finds only names that are the whole text. With `match=phrase` it also
+finds those that have the text as a phrase, from the start of a word, as the web search does. The last word may be
+partly typed: `q=heart mus` finds "heart muscle". (`match=all` is the old name for this, and still works.) With
+`match=any-order` it finds the names that have all the words, in any order: `q=lung lobe` finds "lobe of lung". Each
+must then be complete, the last one too. Only spaces separate words, so `T-cell` is one, and a search takes at most 10
+different ones.
 
 ## Using an AI assistant
 

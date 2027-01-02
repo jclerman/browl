@@ -46,7 +46,6 @@ from browl.api_reads import (
     MAX_PAGE,
     ListParams,
     ListText,
-    SearchMatch,
     SearchParams,
     bad,
     page_past,
@@ -70,7 +69,7 @@ from browl.owl import AnyAxiom, manchester_text
 from browl.pager import page_count
 from browl.pages import cut_text, front_href, route_href
 from browl.rdf import IRI
-from browl.search import MAX_CHUNKS, MAX_OFFSET, chunks
+from browl.search import MAX_CHUNKS, MAX_OFFSET, SearchMatch, chunks
 from browl.tasks import task_group
 
 type NoSubject = Literal["none"]
@@ -637,7 +636,7 @@ async def search(
     request = _request(context)
     if exact and any_order:
         raise bad("exact and any_order can't both be true. Set one of them to false.")
-    match: SearchMatch = "exact" if exact else "any-order" if any_order else "all"
+    match: SearchMatch = "exact" if exact else "any-order" if any_order else "phrase"
     params = SearchParams(q=query, match=match, type=types, deprecated=deprecated, page=page, page_size=page_size)
     found = await read_search(request, await request.app.state.jobs.current(), params)
     notes = _Notes(request)

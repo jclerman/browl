@@ -5352,7 +5352,7 @@
       "SearchMatch": {
         "enum": [
           "exact",
-          "all",
+          "phrase",
           "any-order"
         ],
         "type": "string"
@@ -8229,7 +8229,7 @@
     },
     "/_browl/api/v1/search": {
       "get": {
-        "description": "Return a page of search results, best first, each with the value and property it matched through.\n\nAn entity whose IRI or CURIE the query is comes first. With `match=all`, the entities whose CURIEs start with it\nfollow the exact matches; after the value matches come those whose CURIE's local part starts with it, then, for a\nquery without a colon, those whose CURIE's prefix does. With `match=any-order`, the values that have the query's\nwords as a phrase come before those that have them in another order, and shorter values before longer ones.\n\nA search needs text: `entities`, and each type's own route, list entities without any, such as every deprecated\none, in name order.\n\nThe total counts at most `MAX_COUNT` results, and paging stops `MAX_OFFSET` results deep.",
+        "description": "Return a page of search results, best first, each with the value and property it matched through.\n\nAn entity whose IRI or CURIE the query is comes first. With `match=phrase`, the entities whose CURIEs start with it\nfollow the exact matches; after the value matches come those whose CURIE's local part starts with it, then, for a\nquery without a colon, those whose CURIE's prefix does. With `match=any-order`, the values that have the query's\nwords as a phrase come before those that have them in another order, and shorter values before longer ones.\n\nA search needs text: `entities`, and each type's own route, list entities without any, such as every deprecated\none, in name order.\n\nThe total counts at most `MAX_COUNT` results, and paging stops `MAX_OFFSET` results deep.",
         "operationId": "search__browl_api_v1_search_get",
         "parameters": [
           {
@@ -8244,14 +8244,14 @@
             }
           },
           {
-            "description": "`exact`: values that are the whole text, ignoring case and accents; `all` adds values, or their later words, that start with it, as the web search shows. `any-order`: values that have all the text's words, each complete, in any order; those that have them as a phrase come first. Only spaces separate words here, so `T-cell` is one. At most 10 different words.",
+            "description": "`exact`: values that are the whole text, ignoring case and accents. `phrase` adds values that have the text as a phrase, as the web search shows: its last word may be only the start of one, so `heart mus` finds \u201cheart muscle\u201d. `any-order`: values that have all the text's words, each complete, in any order; those that have them as a phrase come first. Only spaces separate words here, so `T-cell` is one. At most 10 different words. `all` is a deprecated name for `phrase`.",
             "in": "query",
             "name": "match",
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/SearchMatch",
               "default": "exact",
-              "description": "`exact`: values that are the whole text, ignoring case and accents; `all` adds values, or their later words, that start with it, as the web search shows. `any-order`: values that have all the text's words, each complete, in any order; those that have them as a phrase come first. Only spaces separate words here, so `T-cell` is one. At most 10 different words."
+              "description": "`exact`: values that are the whole text, ignoring case and accents. `phrase` adds values that have the text as a phrase, as the web search shows: its last word may be only the start of one, so `heart mus` finds \u201cheart muscle\u201d. `any-order`: values that have all the text's words, each complete, in any order; those that have them as a phrase come first. Only spaces separate words here, so `T-cell` is one. At most 10 different words. `all` is a deprecated name for `phrase`."
             }
           },
           {

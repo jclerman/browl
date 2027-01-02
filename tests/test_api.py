@@ -1959,15 +1959,16 @@ def test_search_exact_by_default(client: TestClient) -> None:
     }
 
 
-def test_search_all(client: TestClient) -> None:
-    """Check that `match=all` adds prefix matches, after the exact ones."""
-    page = get(client, "search", q="heart", match="all")
+@pytest.mark.parametrize("match", ["phrase", "all"])
+def test_search_phrase(client: TestClient, match: str) -> None:
+    """Check that `match=phrase`, or its deprecated name, adds prefix matches, after the exact ones."""
+    page = get(client, "search", q="heart", match=match)
     assert [(each["name"], each["exact"]) for each in page["items"]] == [("Heart", True), ("Heart wall", False)]
 
 
 def test_search_any_order(client: TestClient) -> None:
     """Check that `match=any-order` finds the words in another order, and that too many words are 400."""
-    assert get(client, "search", q="wall heart", match="all")["items"] == []
+    assert get(client, "search", q="wall heart", match="phrase")["items"] == []
     [result] = get(client, "search", q="wall heart", match="any-order")["items"]
     assert (result["value"], result["exact"]) == ("Heart wall", False)
     assert get(client, "search", q="wal heart", match="any-order")["items"] == []

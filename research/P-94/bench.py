@@ -60,7 +60,7 @@ def main() -> None:
             times = []
             for _ in range(3):
                 start = time.perf_counter()
-                found = search(connection, SearchQuery(text, order=(LABEL,), any_order=True, count_to=MAX_COUNT))
+                found = search(connection, SearchQuery(text, order=(LABEL,), match="any-order", count_to=MAX_COUNT))
                 times.append((time.perf_counter() - start) * 1000)
             values = [hit.value for hit in found.hits[:2]]
             median = statistics.median(times)

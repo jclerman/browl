@@ -10,7 +10,7 @@ from collections.abc import Collection, Mapping, Sequence
 from typing import Annotated, Literal
 
 from fastapi import HTTPException, Query, Request, status
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
 
 from browl import enums
 from browl.api_models import (
@@ -58,7 +58,17 @@ from browl.overview import read_annotations_panel, read_axioms_panel, read_equiv
 from browl.pager import PageNotFoundError, page_count
 from browl.pages import TREES, TreePage, links_root, read_derived
 from browl.rdf import IRI
-from browl.search import MAX_CHUNKS, MAX_COUNT, MAX_LIMIT, MAX_OFFSET, SearchBackend, SearchQuery, chunks, encodable
+from browl.search import (
+    MAX_CHUNKS,
+    MAX_COUNT,
+    MAX_LIMIT,
+    MAX_OFFSET,
+    SearchBackend,
+    SearchMatch,
+    SearchQuery,
+    chunks,
+    encodable,
+)
 from browl.search_page import PAGE_SIZE as SEARCH_PAGE
 from browl.search_page import PropertyChoice, empty_choices, property_choices, read_ids
 from browl.settings import Settings
@@ -133,8 +143,9 @@ class ListParams(BaseModel):
     page_size: Annotated[int, Field(ge=1, le=MAX_LIST_PAGE, description="How many entities a page holds.")] = LIST_PAGE
 
 
-type SearchMatch = Literal["exact", "all", "any-order"]
-"""How a search's text matches (`SearchParams.match`)."""
+def _current_match(value: object) -> object:
+    """Return a `match=` value by its current name: `all` was `phrase`'s up to 0.4.0."""
+    return "phrase" if value == "all" else value
 
 
 class SearchParams(BaseModel):
@@ -143,12 +154,13 @@ class SearchParams(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     q: str = Field(description="The text to find. To list entities without one, use `entities`.")
-    match: SearchMatch = Field(
+    match: Annotated[SearchMatch, BeforeValidator(_current_match)] = Field(
         default="exact",
-        description="`exact`: values that are the whole text, ignoring case and accents; `all` adds values, or"
-        " their later words, that start with it, as the web search shows. `any-order`: values that have all the"
-        " text's words, each complete, in any order; those that have them as a phrase come first. Only spaces"
-        f" separate words here, so `T-cell` is one. At most {MAX_CHUNKS} different words.",
+        description="`exact`: values that are the whole text, ignoring case and accents. `phrase` adds values that"
+        " have the text as a phrase, as the web search shows: its last word may be only the start of one, so"
+        " `heart mus` finds “heart muscle”. `any-order`: values that have all the text's words, each complete, in any"
+        " order; those that have them as a phrase come first. Only spaces separate words here, so `T-cell` is one. At"
+        f" most {MAX_CHUNKS} different words. `all` is a deprecated name for `phrase`.",
     )
     type: list[EntityType] | None = Field(
         default=None, description="The entity types to find, e.g. `class` or `object-property`; all if none."
@@ -582,8 +594,7 @@ async def read_search(request: Request, state: JobState, params: SearchParams) -
     settings: Settings = request.app.state.settings
     names = name_properties(settings)
     chosen = frozenset(params.property or ())
-    any_order = params.match == "any-order"
-    if any_order and len(chunks(params.q)) > MAX_CHUNKS:
+    if params.match == "any-order" and len(chunks(params.q)) > MAX_CHUNKS:
         raise bad(f"A search in any order takes at most {MAX_CHUNKS} different words.")
     try:
         query = SearchQuery(
@@ -593,8 +604,7 @@ async def read_search(request: Request, state: JobState, params: SearchParams) -
             order=tuple(names),
             entailed=params.values == "all",
             deprecated=params.deprecated,
-            exact=params.match == "exact",
-            any_order=any_order,
+            match=params.match,
             limit=params.page_size,
             offset=offset,
             count_to=MAX_COUNT,

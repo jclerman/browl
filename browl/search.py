@@ -13,7 +13,7 @@ from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Se
 from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from operator import itemgetter
-from typing import TYPE_CHECKING, Annotated, Any, NamedTuple, Self
+from typing import TYPE_CHECKING, Annotated, Any, Literal, NamedTuple, Self
 
 from pydantic import AfterValidator, Field, model_validator
 from pydantic.dataclasses import dataclass as validated_dataclass
@@ -25,6 +25,9 @@ from browl.rdf import IRI
 
 if TYPE_CHECKING:
     from browl.precache.core import PreCacheContext
+
+type SearchMatch = Literal["exact", "phrase", "any-order"]
+"""How a query's text matches values (`SearchQuery.match`)."""
 
 SEARCH_LIMIT = 10
 """How many results a query returns by default."""
@@ -101,13 +104,12 @@ class SearchQuery:
             sub-properties' values, transitively, rank after its own (rule 5).
         deprecated: Whether the entities found are deprecated; None for either (U-57). It applies however they match,
             by their exact IRI too, and to the counts of common values.
-        exact: Whether only exact matches count, a value that is the whole text once normalized, or an entity's IRI
-            or CURIE, as the JSON API's `match=exact` asks (DESIGN.md §2.13); else prefix matches follow them, as the
-            web search shows.
-        any_order: Whether to find the values that have all the text's chunks (`chunks`), in any order, rather than
-            the text as a phrase. Each chunk matches as the text of a search does, but only complete words, the last
-            one too. Values with the chunks as a phrase come first. It conflicts with `exact`, and takes at most
-            `MAX_CHUNKS` chunks.
+        match: How the text matches. Exact matches always come first: a value that is the whole text once normalized,
+            or an entity's IRI or CURIE.
+            - `exact`: those alone.
+            - `phrase`: then values that have the text as a phrase, whose last word may be only the start of one.
+            - `any-order`: then values that have all the text's chunks (`chunks`), at most `MAX_CHUNKS`, those that have
+              them as a phrase first. Each chunk matches as a phrase does, but only complete words, the last one too.
         limit: How many results to return.
         offset: How many of the best results to skip, for paging.
         count_to: How many results to count, at most, for `SearchResults.count`; 0 to count none, so a query reads
@@ -120,20 +122,16 @@ class SearchQuery:
     order: tuple[str, ...] = ()
     entailed: bool = True
     deprecated: bool | None = None
-    exact: bool = False
-    any_order: bool = False
+    match: SearchMatch = "phrase"
     limit: Annotated[int, Field(ge=1, le=MAX_LIMIT)] = SEARCH_LIMIT
     offset: Annotated[int, Field(ge=0, le=MAX_OFFSET)] = 0
     count_to: Annotated[int, Field(ge=0, le=MAX_COUNT)] = 0
 
     @model_validator(mode="after")
-    def _check_any_order(self) -> Self:
-        """Refuse what a query in any order can't have."""
-        if self.any_order:
-            if self.exact:
-                raise ValueError("a query can't be both exact and in any order")
-            if len(chunks(self.text)) > MAX_CHUNKS:
-                raise ValueError(f"a query in any order has at most {MAX_CHUNKS} different words")
+    def _check_chunks(self) -> Self:
+        """Refuse a query in any order with too many chunks."""
+        if self.match == "any-order" and len(chunks(self.text)) > MAX_CHUNKS:
+            raise ValueError(f"a query in any order has at most {MAX_CHUNKS} different words")
         return self
 
 
@@ -151,7 +149,7 @@ class SearchHit:
         exact: Whether the value is the whole query, rather than a prefix match.
         word_start: Where in the normalized value (`browl.names.normalize`) the match starts: 0 if the value starts with
             the query, else the start of the later word that does (`word_starts`), or of a CURIE's local part. For
-            chunks matched apart (`SearchQuery.any_order`), the first one's start.
+            chunks matched apart (`SearchQuery.match`), the first one's start.
         by: What it matched by.
     """
 
@@ -728,7 +726,7 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
     IRI ranks after those whose best match ties with its (rule 8), as the indexes store it (`search_value`,
     `search_local_part`).
 
-    A query in any order (`SearchQuery.any_order`) takes its chunks as a phrase first, the same way but matching
+    A query in any order (`SearchQuery.match`) takes its chunks as a phrase first, the same way but matching
     complete words alone, so it completes no CURIE; then come the values that have them in any order
     (`_any_order_matches`). A single chunk is only a phrase.
 
@@ -738,8 +736,9 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
         fixed: What every query reads alike in the database, if it's been read (`_Fixed`); else it's read.
     """
     text = normalize(query.text)
-    wanted_chunks = chunks(query.text) if query.any_order else []
-    if query.any_order:  # one chunk repeated is that chunk
+    any_order = query.match == "any-order"
+    wanted_chunks = chunks(query.text) if any_order else []
+    if any_order:  # one chunk repeated is that chunk
         text = " ".join(wanted_chunks if len(wanted_chunks) == 1 else text.split())
     empty_count = 0 if query.count_to else None
     if not text:
@@ -790,7 +789,7 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
                         if (
                             match.normalized.startswith(text)
                             and (word or match.normalized != text)
-                            and (not query.any_order or _ends_word(match.normalized, len(text)))
+                            and (not any_order or _ends_word(match.normalized, len(text)))
                         ):
                             yield match
 
@@ -798,7 +797,7 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
         (_exact_ids(connection, typed, curie, kinds, query.deprecated), True),
         (exact_matches, True),
     ]
-    if query.any_order:
+    if any_order:
         local_starts = fixed.prefixes.local_starts
         sources += [
             (prefix_matches(), False),
@@ -806,7 +805,7 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
         ]
         if len(wanted_chunks) > 1:
             sources.append((_any_order_matches(connection, lanes, wanted_chunks, query.deprecated), False))
-    elif not query.exact:
+    elif query.match != "exact":
         starts = [str(curie)] if curie and completes else []
         prefixed = _prefix_completions(typed, fixed.prefixes) if completes else []
         sources += [
@@ -1193,8 +1192,7 @@ def _common(
 ) -> tuple[CommonValue, ...]:
     """Return the common values that match a normalized query, of the properties and types it searches.
 
-    They match as indexed values do, only exactly if the query asks that (`SearchQuery.exact`), from the start of the
-    value or of a later word, or by its chunks (`SearchQuery.any_order`), and rank exact first, then by the property's
+    They match as indexed values do, by the query's `SearchQuery.match`, and rank exact first, then by the property's
     place, then by normalized value and value. Only the entities the deprecation filter allows are counted, and a value
     on none of them isn't given.
     """
@@ -1213,9 +1211,9 @@ def _common(
         counted = allowed(entities, deprecated_entities)
         if not counted:
             continue
-        if query.exact and normalized != text:
+        if query.match == "exact" and normalized != text:
             continue
-        if query.any_order:
+        if query.match == "any-order":
             matches = _chunks_start(normalized, chunks(query.text)) is not None
         else:
             starts = [0, *word_starts(normalized[:MAX_QUERY_CHARS])]

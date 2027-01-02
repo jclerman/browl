@@ -514,7 +514,7 @@ class SearchablePropertiesParams(BaseModel):
 async def search(request: Request, params: Annotated[SearchParams, Query()]) -> SearchPage:
     """Return a page of search results, best first, each with the value and property it matched through.
 
-    An entity whose IRI or CURIE the query is comes first. With `match=all`, the entities whose CURIEs start with it
+    An entity whose IRI or CURIE the query is comes first. With `match=phrase`, the entities whose CURIEs start with it
     follow the exact matches; after the value matches come those whose CURIE's local part starts with it, then, for a
     query without a colon, those whose CURIE's prefix does. With `match=any-order`, the values that have the query's
     words as a phrase come before those that have them in another order, and shorter values before longer ones.

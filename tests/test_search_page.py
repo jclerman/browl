@@ -678,6 +678,7 @@ def test_only_results_page_counts(
         [("q", "a"), ("sub_property_values", "yes")],
         [("q", "a"), ("deprecated", "yes")],
         [("q", "a"), ("match", "exact")],  # the JSON API's alone
+        [("q", "a"), ("match", "all")],
         [("q", "a"), ANY_ORDER, ANY_ORDER],
         [("q", "a"), ("deprecated", "any"), ("deprecated", "any")],
         [("type", "class"), ("page", "99")],  # past a list's last page
@@ -804,6 +805,16 @@ def word_order(text: str) -> list[tuple[str, str, bool]]:
     nav = re.search(r'<nav class="word-order".*?</nav>', text, re.DOTALL)
     links = re.findall(r'href="([^"]*)" rel="nofollow"( aria-current="true")?>([^<]*)</a>', nav[0]) if nav else []
     return [(label, html.unescape(href), bool(current)) for href, current, label in links]
+
+
+def test_match_phrase(client: TestClient) -> None:
+    """Check that `match=phrase` is the default, and isn't in the page's links."""
+    page = fetch(client, [("q", "heart mus"), ("match", "phrase")]).text
+    assert [hit.name for hit in Hits(page).hits] == ["heart muscle"]
+    assert [(link, current) for _, link, current in word_order(page)] == [
+        (f"{SEARCH}?q=heart%20mus", True),
+        (f"{SEARCH}?q=heart%20mus&match=any-order", False),
+    ]
 
 
 def test_any_order_results(client: TestClient) -> None:

@@ -44,6 +44,7 @@ from browl.search import (
     CommonValue,
     SearchBackend,
     SearchHit,
+    SearchMatch,
     SearchProperty,
     SearchQuery,
     SearchResults,
@@ -67,11 +68,10 @@ DEPRECATED_PARAM = "deprecated"
 (`false`), as the JSON API's `deprecated=` has it (U-57)."""
 
 MATCH_PARAM = "match"
-"""The query parameter that says how the text matches: `all`, the default, as typed, or `any-order`, its words in any
-order (U-65), as the JSON API's `match=` has them."""
+"""The query parameter that says how the text matches (`browl.search.SearchQuery.match`), one of `_MATCHES`."""
 
-_ANY_ORDER = {"all": False, "any-order": True}
-"""What `match=` may give, with whether it asks for any order."""
+_MATCHES: tuple[SearchMatch, ...] = ("phrase", "any-order")
+"""What `match=` may give: as typed, the default, or the words in any order (U-65)."""
 
 PAGE_SIZE = 50
 """How many results the full results page shows at once."""
@@ -118,7 +118,7 @@ class SearchRequest:
             (`browl.search.SearchBackend.properties`).
         entailed: Whether values entailed through a sub-property count too, not only direct ones.
         deprecated: Whether the entities to find are deprecated; None for either.
-        any_order: Whether it asks for the text's words in any order, which matters only if it has several
+        match: How the text matches, one of `_MATCHES`. Any order matters only for a text of several words
             (`reordered`).
         page: The page of results it shows, from 1.
         suggest: Whether it asks for the autocomplete fragment.
@@ -129,7 +129,7 @@ class SearchRequest:
     properties: tuple[str, ...]
     entailed: bool
     deprecated: bool | None
-    any_order: bool
+    match: SearchMatch
     page: int
     suggest: bool
 
@@ -147,6 +147,11 @@ class SearchRequest:
     def words(self) -> list[str]:
         """Return its text's different words, as a search in any order splits it (`browl.search.chunks`)."""
         return chunks(self.text)
+
+    @property
+    def any_order(self) -> bool:
+        """Return whether it asks for the text's words in any order."""
+        return self.match == "any-order"
 
     @property
     def reorderable(self) -> bool:
@@ -264,8 +269,8 @@ def read_request(request: Request) -> SearchRequest | None:
     deprecated = single[DEPRECATED_PARAM] or "any"
     if deprecated not in _DEPRECATED:
         return None
-    match = single[MATCH_PARAM] or "all"
-    if match not in _ANY_ORDER:
+    match = next((each for each in _MATCHES if each == (single[MATCH_PARAM] or _MATCHES[0])), None)
+    if match is None:
         return None
     page = read_page(request)
     if page is None or (PAGE_PARAM in params and suggest):  # the fragment isn't paged
@@ -284,7 +289,7 @@ def read_request(request: Request) -> SearchRequest | None:
         named,
         entailed=sub_values is not None,
         deprecated=_DEPRECATED[deprecated],
-        any_order=_ANY_ORDER[match],
+        match=match,
         page=page,
         suggest=suggest == "1",
     )
@@ -672,8 +677,8 @@ def named_hit(hits: Sequence[SearchHit]) -> int | None:
 def _params(asked: SearchRequest) -> list[tuple[str, str]]:
     """Return a search URL's parameters for the same query and filters, without the page; without `q=` if it's empty."""
     params = [(QUERY_PARAM, asked.text)] if asked.text else []
-    if asked.any_order:
-        params.append((MATCH_PARAM, "any-order"))
+    if asked.match != _MATCHES[0]:
+        params.append((MATCH_PARAM, asked.match))
     params += [(TYPE_PARAM, kind.value) for kind in asked.types]
     params += [(PROPERTY_PARAM, iri) for iri in asked.properties]
     if asked.entailed:
@@ -728,7 +733,7 @@ async def search_page(request: Request) -> Response:
             order=tuple(names),
             entailed=asked.entailed,
             deprecated=asked.deprecated,
-            any_order=asked.reordered,
+            match="any-order" if asked.reordered else "phrase",
             limit=SEARCH_LIMIT if asked.suggest else PAGE_SIZE,
             offset=0 if asked.lists else asked.offset,  # a list isn't searched, and may be deeper
             count_to=0 if asked.suggest else COUNT_TO,
@@ -793,7 +798,7 @@ async def search_page(request: Request) -> Response:
         return templates.TemplateResponse(request, "search_suggestions.html", context, headers=PANEL_HEADERS)
     # The same search, as typed and with its words in any order.
     as_typed, any_order = (
-        href(request, with_query(page_path, _params(replace(asked, any_order=choice)))) for choice in (False, True)
+        href(request, with_query(page_path, _params(replace(asked, match=match)))) for match in _MATCHES
     )
     pages, more = _pages(results.count) if listing is None else (listing.pages, False)
     # None past the last page, which has no more results.

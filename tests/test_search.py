@@ -31,6 +31,7 @@ from browl.search import (
     MAX_LIMIT,
     MAX_OFFSET,
     MAX_QUERY_CHARS,
+    SearchMatch,
     SearchQuery,
     SearchResults,
     SqliteSearch,
@@ -118,8 +119,7 @@ class Filters(TypedDict, total=False):
     properties: frozenset[str] | None
     entailed: bool
     deprecated: bool | None
-    exact: bool
-    any_order: bool
+    match: SearchMatch
     limit: int
     offset: int
     count_to: int
@@ -745,8 +745,8 @@ async def test_cursors_closed_per_length(data_dir: Path, monkeypatch: pytest.Mon
         {"count_to": MAX_COUNT + 1},
         {"text": "x" * (MAX_QUERY_CHARS + 1)},
         {"text": "a\ud800"},
-        {"exact": True, "any_order": True},
-        {"text": " ".join(f"w{n}" for n in range(MAX_CHUNKS + 1)), "any_order": True},
+        {"match": "all"},  # the JSON API's old name for `phrase`
+        {"text": " ".join(f"w{n}" for n in range(MAX_CHUNKS + 1)), "match": "any-order"},
     ],
     ids=[
         "no results",
@@ -757,7 +757,7 @@ async def test_cursors_closed_per_length(data_dir: Path, monkeypatch: pytest.Mon
         "count too high",
         "text too long",
         "lone surrogate",
-        "exact in any order",
+        "unknown match",
         "too many chunks",
     ],
 )
@@ -1044,7 +1044,7 @@ async def test_curie_found_first(data_dir: Path) -> None:
     ]
     [hit, *_] = find(settings, "ex:heart").hits
     assert (hit.property, hit.language, hit.word_start, hit.types) == (None, None, 0, (EntityType.CLASS,))
-    assert id_hits(settings, "ex:heart", exact=True) == id_hits(settings, "ex:heart")[:2]
+    assert id_hits(settings, "ex:heart", match="exact") == id_hits(settings, "ex:heart")[:2]
 
 
 async def test_iri_found_first(data_dir: Path) -> None:
@@ -1052,7 +1052,7 @@ async def test_iri_found_first(data_dir: Path) -> None:
     settings = make_settings()
     await build_hearts(settings)
     assert id_hits(settings, f" {EX}heart\n") == [(f"{EX}heart", f"{EX}heart", SearchMatchedBy.IRI, True)]
-    assert id_hits(settings, f"{EX}heart", exact=True) == [(f"{EX}heart", f"{EX}heart", SearchMatchedBy.IRI, True)]
+    assert id_hits(settings, f"{EX}heart", match="exact") == [(f"{EX}heart", f"{EX}heart", SearchMatchedBy.IRI, True)]
     assert id_hits(settings, f"{EX}hea") == []  # IRIs don't complete
     assert id_hits(settings, f"{EX}nothing") == []
 
@@ -1080,7 +1080,7 @@ async def test_partial_curie_completes(data_dir: Path) -> None:
     assert id_hits(settings, "GO:0008", types=frozenset({EntityType.CLASS})) == [
         (f"{GO}0008152", "GO:0008152", SearchMatchedBy.CURIE, False)
     ]
-    assert id_hits(settings, "GO:0008", exact=True) == []
+    assert id_hits(settings, "GO:0008", match="exact") == []
     assert id_hits(settings, "rdfs:lab") == [(RDFS_LABEL, "rdfs:label", SearchMatchedBy.CURIE, False)]
     assert [hit[0] for hit in id_hits(settings, "GO:")] == [f"{GO}0008150", f"{GO}0008152", f"{GO}0009000"]
     assert id_hits(settings, "obo:GO_0008") == []  # pages show these CURIEs with GO, not obo
@@ -1156,7 +1156,7 @@ async def test_prefix_start_completes(data_dir: Path, text: str) -> None:
         (f"{GO}0008150", "GO:0008150", SearchMatchedBy.CURIE, False),
         (f"{GO}0009000", "GO:0009000", SearchMatchedBy.CURIE, False),
     ]
-    assert id_hits(settings, text, exact=True) == []
+    assert id_hits(settings, text, match="exact") == []
     [*_, hit] = find(settings, text).hits
     assert (hit.word_start, hit.property) == (0, None)
 
@@ -1207,7 +1207,7 @@ async def test_local_part_matches(data_dir: Path, text: str, value: str) -> None
     [hit] = find(settings, text).hits
     assert (hit.value, hit.by, hit.exact, hit.property) == (value, SearchMatchedBy.CURIE, False, None)
     assert hit.word_start == len(value.partition(":")[0]) + 1
-    assert find(settings, text, exact=True).hits == ()
+    assert find(settings, text, match="exact").hits == ()
 
 
 async def test_local_part_type_filter(data_dir: Path) -> None:
@@ -1289,7 +1289,7 @@ async def test_empty_local_part_not_exact(data_dir: Path) -> None:
     settings = make_settings()
     await build_ids(settings, [(f"{EX}ontoHeart", "Class")], prefixes={"onto": f"{EX}onto"})
     assert id_hits(settings, "onto:") == [(f"{EX}ontoHeart", "onto:Heart", SearchMatchedBy.CURIE, False)]
-    assert id_hits(settings, "onto:", exact=True) == []
+    assert id_hits(settings, "onto:", match="exact") == []
 
 
 @pytest.mark.parametrize(("text", "found"), [("rdf ", []), ("rdfs:lab ", []), ("\uff52\uff44\uff46", ["rdfs:label"])])
@@ -1326,8 +1326,10 @@ async def test_prefix_precedence(data_dir: Path) -> None:
     settings = make_settings({"EXTRA_PREFIXES": {"ex": f"{EX}other/"}})
     entities = [(f"{EX}heart", "Class"), (f"{EX}other/heart", "Class")]
     await build_ids(settings, entities, prefixes={"ex": EX, "rdfs": EX})
-    assert id_hits(settings, "rdfs:heart", exact=True) == [(f"{EX}heart", "rdfs:heart", SearchMatchedBy.CURIE, True)]
-    assert id_hits(settings, "ex:heart", exact=True) == [(f"{EX}other/heart", "ex:heart", SearchMatchedBy.CURIE, True)]
+    assert id_hits(settings, "rdfs:heart", match="exact") == [(f"{EX}heart", "rdfs:heart", SearchMatchedBy.CURIE, True)]
+    assert id_hits(settings, "ex:heart", match="exact") == [
+        (f"{EX}other/heart", "ex:heart", SearchMatchedBy.CURIE, True)
+    ]
 
 
 def entity_seeks(settings: Settings, text: str) -> int:
@@ -1484,9 +1486,9 @@ async def test_deprecated_filter_exact(data_dir: Path) -> None:
     settings = make_settings({"EXTRA_PREFIXES": {"GO": GO}})
     entities = [(f"{GO}0001", "Class"), (f"{GO}0002", "Class")]
     await build_ids(settings, entities, [(iri, '"Heart"@en') for iri, _ in entities], deprecated=[f"{GO}0001"])
-    assert [iri for iri, *_ in id_hits(settings, "heart", exact=True, deprecated=True)] == [f"{GO}0001"]
-    assert [iri for iri, *_ in id_hits(settings, "heart", exact=True, deprecated=False)] == [f"{GO}0002"]
-    assert id_hits(settings, "GO:0001", exact=True, deprecated=False) == []
+    assert [iri for iri, *_ in id_hits(settings, "heart", match="exact", deprecated=True)] == [f"{GO}0001"]
+    assert [iri for iri, *_ in id_hits(settings, "heart", match="exact", deprecated=False)] == [f"{GO}0002"]
+    assert id_hits(settings, "GO:0001", match="exact", deprecated=False) == []
 
 
 @pytest.mark.parametrize(
@@ -1586,7 +1588,7 @@ async def test_any_order_match(data_dir: Path, value: str, text: str, matches: b
     """Check which values have all of a text's chunks, each of complete words, in any order."""
     settings = make_settings()
     await build(settings, [("a", LABEL, LABEL, f'"{value}"@en'), ("b", LABEL, LABEL, '"other"@en')])
-    hits = find(settings, text, any_order=True).hits
+    hits = find(settings, text, match="any-order").hits
     assert [(hit.iri, hit.value) for hit in hits] == ([(f"{EX}a", value)] if matches else [])
 
 
@@ -1606,7 +1608,7 @@ async def test_any_order_one_value(data_dir: Path) -> None:
         ("b", LABEL, LABEL, '"lobe, lung"@en'),
     ]
     await build(settings, values)
-    assert found(settings, "lung lobe", any_order=True) == ["b"]
+    assert found(settings, "lung lobe", match="any-order") == ["b"]
 
 
 async def test_any_order_ranking(data_dir: Path) -> None:
@@ -1621,7 +1623,7 @@ async def test_any_order_ranking(data_dir: Path) -> None:
     }
     rows = [(name, LABEL, LABEL, f'"{value}"@en') for name, value in values.items()]
     await build(settings, [*rows, ("short", LABEL, LABEL, '"lobe of a lung"@en')], deprecated=["short"])
-    hits = find(settings, "lung lobe", any_order=True, count_to=MAX_COUNT)
+    hits = find(settings, "lung lobe", match="any-order", count_to=MAX_COUNT)
     assert [hit.iri.removeprefix(EX) for hit in hits.hits] == ["exact", "start", "phrase", "short", "long"]
     assert [hit.exact for hit in hits.hits] == [True, False, False, False, False]
     assert (hits.hits[3].value, hits.hits[3].word_start, hits.count) == ("lobe of lung", 0, 5)
@@ -1636,7 +1638,7 @@ async def test_any_order_filters_and_paging(data_dir: Path) -> None:
     await build(settings, values, declared, deprecated=["c1", "c3"])
 
     def names(filters: Filters) -> list[str]:
-        merged: Filters = {**filters, "any_order": True}
+        merged: Filters = {**filters, "match": "any-order"}
         return found(settings, "lung lobe", **merged)
 
     labels: Filters = {"properties": frozenset({RDFS_LABEL})}
@@ -1650,7 +1652,7 @@ async def test_any_order_filters_and_paging(data_dir: Path) -> None:
     pages = [names({**labels, "limit": 3, "offset": offset}) for offset in (0, 3, 6)]
     assert [name for page in pages for name in page] == every
     counted = find(
-        settings, "lung lobe", any_order=True, properties=frozenset({RDFS_LABEL}), limit=2, count_to=MAX_COUNT
+        settings, "lung lobe", match="any-order", properties=frozenset({RDFS_LABEL}), limit=2, count_to=MAX_COUNT
     )
     assert (len(counted.hits), counted.more, counted.count) == (2, True, 7)
 
@@ -1659,20 +1661,21 @@ async def test_any_order_ids(data_dir: Path) -> None:
     """Check that a CURIE, an IRI and a whole local part are found, and that none is completed."""
     settings = make_settings()
     await build_hearts(settings)
-    assert id_hits(settings, "ex:heart", any_order=True)[0] == (f"{EX}heart", "ex:heart", SearchMatchedBy.CURIE, True)
-    assert id_hits(settings, f"{EX}heart", any_order=True)[0][2] == SearchMatchedBy.IRI
-    assert id_hits(settings, "heartwall", any_order=True) == [
+    any_order: Filters = {"match": "any-order"}
+    assert id_hits(settings, "ex:heart", **any_order)[0] == (f"{EX}heart", "ex:heart", SearchMatchedBy.CURIE, True)
+    assert id_hits(settings, f"{EX}heart", **any_order)[0][2] == SearchMatchedBy.IRI
+    assert id_hits(settings, "heartwall", **any_order) == [
         (f"{EX}heartwall", "ex:heartwall", SearchMatchedBy.CURIE, False)
     ]
-    assert id_hits(settings, "heartwal", any_order=True) == []
-    assert id_hits(settings, "ex:heartw", any_order=True) == []
+    assert id_hits(settings, "heartwal", **any_order) == []
+    assert id_hits(settings, "ex:heartw", **any_order) == []
 
 
 async def test_any_order_common_value(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that a common value is counted if it has the chunks, as complete words."""
     settings = make_settings()
     await build_common(settings, monkeypatch)
-    xref: Filters = {"properties": frozenset({XREF_IRI}), "any_order": True}
+    xref: Filters = {"properties": frozenset({XREF_IRI}), "match": "any-order"}
     assert [common.value for common in find(settings, "1 GC_ID:1", **xref).common] == ["GC_ID:1"]
     assert find(settings, "1 GC_I", **xref).common == ()
 
@@ -1692,5 +1695,5 @@ async def test_any_order_rarest_chunk_read(data_dir: Path, monkeypatch: pytest.M
         return checked(normalized, wanted)
 
     monkeypatch.setattr(search_module, "_chunks_start", spy)
-    assert found(settings, "common rare", any_order=True) == ["r0", "r1", "r2"]
+    assert found(settings, "common rare", match="any-order") == ["r0", "r1", "r2"]
     assert sorted(read) == [f"rare {n} common" for n in range(3)]

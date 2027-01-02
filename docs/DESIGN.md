@@ -1845,8 +1845,8 @@ listing its types, as it has one page. A query matches the start of the whole va
 whitespace is ignored, in the query and in values, and a blank query finds nothing. A query also takes a limit and an
 offset, for paging, and says whether more results follow.
 
-**Any order** (U-65, P-94; `SearchQuery.any_order`). A query can ask for the values that have all its words, in any
-order. It's an option of the search box and the results page (2.9), of the JSON API's search and of the MCP tool, off by
+**Any order** (U-65, P-94; `SearchQuery.match`). A query can ask for the values that have all its words, in any order.
+It's an option of the search box and the results page (2.9), of the JSON API's search and of the MCP tool, off by
 default.
 
 - **Chunks:** the text is split at whitespace alone, into at most 10 different _chunks_ (`MAX_CHUNKS`). Each matches as
@@ -4406,18 +4406,19 @@ Settled in P-33:
   its annotations (P-49) and its whole Manchester syntax, with full IRIs (`manchester`). A response that holds axioms
   has one map from each IRI they mention to its display name and page (`entities`, below). Other representations
   (e.g. OBOGraphs JSON) can be added later as further fields, without changing these.
-- **Search.** `match=exact|all|any-order`, default `exact`: a result's value is the whole query (after normalization, so
-  case-insensitively), on any searched property, so "chest" matches an entity whose synonym is "Chest", not one labeled
-  "chest wall", or the query is the entity's CURIE or IRI (2.6, CURIEs and IRIs), which comes first; `all` adds prefix
-  matches, CURIEs that start with the query, and CURIEs whose local part or prefix does, as the web search shows;
-  `any-order` finds the query's words in any order (2.6, Any order), and more than 10 are refused (400) _(P-94)_. The
-  web search is unchanged. `type=` and `property=` (repeated, at most `MAX_SEARCH_PROPERTIES`, 100, else 400) filter
-  as in U-10, and with no `property=` the same properties are searched as by the web search. `deprecated=true|false`
-  filters as on the entity lists (U-57). `q=` is required: `entities` lists entities without text. Any other parameter
-  is refused (400), as on the entity lists _(P-84)_. Each result gives the entity, with its CURIE and whether it's
-  undeclared (U-55), the value matched, the property it matched through (IRI and display name, e.g. `rdfs:label`, exact
-  synonym; none for a CURIE or IRI), what it matched by (`matched_by`: `value`, `curie` or `iri`) and whether the match
-  is exact. No autocomplete route.
+- **Search.** `match=exact|phrase|any-order`, default `exact`: a result's value is the whole query (after normalization,
+  so case-insensitively), on any searched property, so "chest" matches an entity whose synonym is "Chest", not one
+  labeled "chest wall", or the query is the entity's CURIE or IRI (2.6, CURIEs and IRIs), which comes first; `phrase`
+  adds prefix matches, whose last word may be partly typed, CURIEs that start with the query, and CURIEs whose local
+  part or prefix does, as the web search shows; `any-order` finds the query's words in any order, each complete (2.6,
+  Any order), and more than 10 are refused (400) _(P-94)_. `all`, `phrase`'s name up to 0.4.0, is still accepted, as
+  deprecated. `type=` and `property=` (repeated, at most `MAX_SEARCH_PROPERTIES`, 100, else 400) filter as in U-10, and
+  with no `property=` the same properties are searched as by the web search. `deprecated=true|false` filters as on the
+  entity lists (U-57). `q=` is required: `entities` lists entities without text. Any other parameter is refused (400),
+  as on the entity lists _(P-84)_. Each result gives the entity, with its CURIE and whether it's undeclared (U-55), the
+  value matched, the property it matched through (IRI and display name, e.g. `rdfs:label`, exact synonym; none for a
+  CURIE or IRI), what it matched by (`matched_by`: `value`, `curie` or `iri`) and whether the match is exact. No
+  autocomplete route.
 - **Searchable properties** _(P-82)_. `search/properties` lists the properties `property=` accepts, each with its IRI,
   its name as in search's results, whether it's searched by default, and its own and its sub-properties' value counts.
   The ones with values are those the Advanced search page offers, in its order, from the same function
