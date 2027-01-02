@@ -34,7 +34,7 @@ from browl.mcp_tools import MAX_SHOWN_ANNOTATIONS, MAX_TEXT_CHARS, SUBJECT_AXIOM
 from browl.pages import api_access_url, mcp_url
 from browl.precache.values import OBO_IN_OWL
 from browl.rdf import OWL, RDFS
-from browl.search import MAX_OFFSET
+from browl.search import MAX_CHUNKS, MAX_OFFSET
 from tests import test_download
 from tests.helpers import (
     AUTH_ON,
@@ -966,8 +966,10 @@ def test_search_any_order(data_dir: Path) -> None:
         assert (found["name"], found["exact"]) == ("lobe of lung", False)
         nothing = get(client, "search", query="lung lobe")
         assert nothing["results"] == []
-        assert "any_order=true" in nothing["omissions_and_tips"][0]
-        for arguments in ({"query": "kidney"}, {"query": "lung kidney", "any_order": True}):
+        [tip] = nothing["omissions_and_tips"]
+        assert "any_order=true" in tip
+        too_many = " ".join(f"w{n}" for n in range(MAX_CHUNKS + 1))  # refused in any order
+        for arguments in ({"query": "kidney"}, {"query": "lung kidney", "any_order": True}, {"query": too_many}):
             tips = get(client, "search", **arguments)["omissions_and_tips"]
             assert len(tips) == 1 and "any_order" not in tips[0]
 

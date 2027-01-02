@@ -50,6 +50,7 @@ from browl.search import (
     SearchResults,
     chunk_matches,
     chunks,
+    reorderable,
 )
 from browl.settings import Settings
 from browl.tabs import with_query
@@ -155,8 +156,8 @@ class SearchRequest:
 
     @property
     def reorderable(self) -> bool:
-        """Return whether its words can be searched for in any order: there are several, but not too many."""
-        return 1 < len(self.words) <= MAX_CHUNKS
+        """Return whether its words can be searched for in any order."""
+        return reorderable(self.words)
 
     @property
     def reordered(self) -> bool:

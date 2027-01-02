@@ -82,7 +82,7 @@ from browl.pages import CONTENT_SECURITY_POLICY, MAX_NAME_CHARS, RETRY_AFTER_S, 
 from browl.precache.values import IAO, OBO_IN_OWL
 from browl.rdf import IRI, RDFS
 from browl.render import FailureKey
-from browl.search import MAX_CHUNKS, MAX_OFFSET, CommonValue, SearchQuery, SearchResults
+from browl.search import MAX_CHUNKS, MAX_OFFSET, MAX_QUERY_CHARS, CommonValue, SearchQuery, SearchResults
 from browl.swagger_ui import SWAGGER_UI_URL
 from browl.usage_tab import PAGE_USAGES, POLL_S, UsageGroup, UsageTab
 from browl.usages import OneSubject
@@ -1974,6 +1974,19 @@ def test_search_any_order(client: TestClient) -> None:
     assert get(client, "search", q="wal heart", match="any-order")["items"] == []
     words = " ".join(f"w{n}" for n in range(MAX_CHUNKS + 1))
     assert f"at most {MAX_CHUNKS} different words" in error(client, "search", 400, q=words, match="any-order")
+
+
+def test_search_too_long_not_split(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that too long a query in any order is refused as that, before it's split into words, which takes time."""
+    split: list[str] = []
+
+    def spy(text: str) -> list[str]:
+        split.append(text)
+        return []
+
+    monkeypatch.setattr("browl.api_reads.chunks", spy)
+    assert "too long" in error(client, "search", 400, q="w " * MAX_QUERY_CHARS, match="any-order")
+    assert split == []
 
 
 def test_search_filters(client: TestClient) -> None:

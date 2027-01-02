@@ -63,6 +63,7 @@ from browl.search import (
     MAX_COUNT,
     MAX_LIMIT,
     MAX_OFFSET,
+    MAX_QUERY_CHARS,
     SearchBackend,
     SearchMatch,
     SearchQuery,
@@ -594,7 +595,8 @@ async def read_search(request: Request, state: JobState, params: SearchParams) -
     settings: Settings = request.app.state.settings
     names = name_properties(settings)
     chosen = frozenset(params.property or ())
-    if params.match == "any-order" and len(chunks(params.q)) > MAX_CHUNKS:
+    splits = params.match == "any-order" and len(params.q) <= MAX_QUERY_CHARS  # a longer one is refused below
+    if splits and len(chunks(params.q)) > MAX_CHUNKS:
         raise bad(f"A search in any order takes at most {MAX_CHUNKS} different words.")
     try:
         query = SearchQuery(

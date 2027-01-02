@@ -69,7 +69,7 @@ from browl.owl import AnyAxiom, manchester_text
 from browl.pager import page_count
 from browl.pages import cut_text, front_href, route_href
 from browl.rdf import IRI
-from browl.search import MAX_CHUNKS, MAX_OFFSET, SearchMatch, chunks
+from browl.search import MAX_CHUNKS, MAX_OFFSET, SearchMatch, chunks, reorderable
 from browl.tasks import task_group
 
 type NoSubject = Literal["none"]
@@ -641,12 +641,13 @@ async def search(
     found = await read_search(request, await request.app.state.jobs.current(), params)
     notes = _Notes(request)
     if not found.items:
-        if not any_order and len(chunks(query)) > 1:
+        if not any_order and reorderable(chunks(query)):
             notes.add(
-                "Nothing matches the words in this order. Try any_order=true, with exact=false, to find names that have"
-                " them in any order."
+                "Nothing matches the words in this order. Try any_order=true with exact=false, to find names that have"
+                " them in any order. Or try a synonym, a shorter query, or no types."
             )
-        notes.add("Nothing matches. Try a synonym, a shorter query, or exact=false and no types.")
+        else:
+            notes.add("Nothing matches. Try a synonym, a shorter query, or exact=false and no types.")
     next_page = _next(page, page_size, found.total)
     if next_page is not None and page * page_size > MAX_OFFSET:  # what `read_search` refuses
         next_page = None

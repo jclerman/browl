@@ -83,6 +83,11 @@ def chunks(text: str) -> list[str]:
     return list(dict.fromkeys(normalize(text).split()))
 
 
+def reorderable(wanted: Sequence[str]) -> bool:
+    """Return whether chunks can be searched for in any order: there are several, but not too many."""
+    return 1 < len(wanted) <= MAX_CHUNKS
+
+
 @validated_dataclass(frozen=True)
 class SearchQuery:
     """A search (U-10): values whose start or a word's matches the text (U-19), ignoring case and accents (U-11).
