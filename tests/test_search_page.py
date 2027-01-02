@@ -3,6 +3,7 @@
 import html
 import html.parser
 import re
+import sqlite3
 import urllib.parse
 from collections.abc import Iterator, Sequence
 from dataclasses import replace
@@ -20,6 +21,7 @@ from browl.rdf import IRI
 from browl.search import (
     MAX_CHUNKS,
     MAX_QUERY_CHARS,
+    SEARCH_LIMIT,
     SearchBusyError,
     SearchHit,
     SearchQuery,
@@ -974,6 +976,34 @@ def test_suggestions_any_order(client: TestClient) -> None:
         in text
     )
     assert ANY_ORDER in urllib.parse.parse_qsl(urllib.parse.urlsplit(page.links[-1][1]).query)
+
+
+def test_any_order_searched_once(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that the results page doesn't repeat the suggestions' search in any order, and shows what it would."""
+    params = [("q", "item item 001"), ANY_ORDER]
+    searched: list[str] = []
+    real = search.search
+
+    def spy(connection: sqlite3.Connection, query: SearchQuery, fixed: search.Fixed | None = None) -> SearchResults:
+        searched.append(query.text)
+        return real(connection, query, fixed)
+
+    monkeypatch.setattr(search, "search", spy)
+    suggested = Hits(client.get(SEARCH, params=[*params, ("suggest", "1")]).text)
+    page = Hits(client.get(suggested.links[-1][1]).text)
+    assert searched == ["item item 001"]
+    assert [hit.name for hit in page.hits] == [hit.name for hit in suggested.hits] == ["item 001"]
+
+
+def test_suggestions_any_order_limited(app: FastAPI, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that suggestions in any order show as many as others, though they search for a page of results."""
+    hit = SearchHit(IRI.trusted(ex("heart")), (EntityType.CLASS,), "heart muscle", IRI.trusted(LABEL), None, False, 0)
+
+    async def many(generation: int, query: SearchQuery) -> SearchResults:
+        return SearchResults((hit,) * query.limit, more=True, count=query.count_to)
+
+    monkeypatch.setattr(app.state.search, "search", many)
+    assert len(Hits(suggest_any_order(client, "muscle heart")).hits) == SEARCH_LIMIT
 
 
 def test_suggestions_any_order_notes(client: TestClient) -> None:

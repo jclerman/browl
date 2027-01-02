@@ -78,6 +78,7 @@ RENDER_PACKAGES = frozenset(
 SEARCH_BROWL = frozenset(
     {
         "browl",
+        "browl.caches",  # by browl.search (standard library only)
         "browl.derived",
         "browl.durable",  # by browl.derived (standard library only)
         "browl.emails",  # by browl.settings (standard library only)

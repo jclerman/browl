@@ -6,6 +6,7 @@ Only this module knows the search engine (N-5): pre-caching calls `BACKEND.index
 import heapq
 import itertools
 import sqlite3
+import sys
 import unicodedata
 from abc import ABC, abstractmethod
 from collections import Counter
@@ -19,6 +20,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, NamedTuple, Self
 from pydantic import AfterValidator, Field, model_validator
 from pydantic.dataclasses import dataclass as validated_dataclass
 
+from browl.caches import LRUCache
 from browl.derived import DerivedReader, PerGeneration, placeholders
 from browl.enums import EntityType, SearchMatchedBy
 from browl.names import LAST_CHAR, language_ranks, normalize, word_starts
@@ -301,6 +303,21 @@ class SearchBackend(ABC):
         """
 
 
+KEPT_SEARCHES = 200
+"""How many searches in any order are kept (`SqliteSearch.search`), so that opening the results page doesn't repeat the
+suggestions' search."""
+
+KEPT_SEARCHES_BYTES = 8 * 1024 * 1024
+"""The most memory the searches kept take, about (`_results_size`); one takes at most an eighth of it."""
+
+
+def _results_size(key: object, results: SearchResults) -> int:
+    """Return about how many bytes a kept search takes: its strings, which may be long, and a little for each result."""
+    texts = [text for hit in results.hits for text in (hit.iri, hit.value)]
+    texts += [text for common in results.common for text in (common.property, common.value)]
+    return sum(sys.getsizeof(text) + 200 for text in texts)
+
+
 class SqliteSearch(SearchBackend):
     """Search over the derived database's `search_value` table, keyed in ranking order (DESIGN.md §2.6).
 
@@ -314,6 +331,9 @@ class SqliteSearch(SearchBackend):
         """Read through the reader, and the pool if there's one, with nothing kept yet."""
         super().__init__(reader, pool)
         self._fixed = PerGeneration(Fixed.read)
+        self._kept: LRUCache[tuple[int, SearchQuery], SearchResults] = LRUCache(
+            KEPT_SEARCHES, KEPT_SEARCHES_BYTES, _results_size, KEPT_SEARCHES_BYTES // 8
+        )
 
     @staticmethod
     async def index(context: "PreCacheContext") -> None:
@@ -326,9 +346,22 @@ class SqliteSearch(SearchBackend):
         await context.db.run(fill_local_parts)
 
     async def search(self, generation: int, query: SearchQuery) -> SearchResults:
-        """Return a page of a query's results in a generation (`search`)."""
-        if self.pool is not None and len(query.chunks) > 1:
-            return await self.pool.search(generation, query)
+        """Return a page of a query's results in a generation (`search`).
+
+        Those of several words in any order are kept for the same query again.
+        """
+        if len(query.chunks) < 2:
+            return await self._search(generation, query)
+        key = (generation, query)
+        results = self._kept.get(key)
+        if results is None:
+            search_in = self._search if self.pool is None else self.pool.search
+            results = await search_in(generation, query)
+            self._kept.put(key, results)
+        return results
+
+    async def _search(self, generation: int, query: SearchQuery) -> SearchResults:
+        """Search in the thread pool."""
         return await self.reader.read(
             generation, lambda connection: search(connection, query, self._fixed.get(generation, connection))
         )

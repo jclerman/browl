@@ -1872,6 +1872,11 @@ default.
   influenza a" on NCBITaxon, which 112,729 of its entities match. That's over N-2's 100 ms, which is for the
   autocomplete as typed; there, any order is the visitor's choice. A full-text index would be faster for common words,
   but it would have to be built and kept for this option alone.
+- **Searched once** for the suggestions and the results page: suggestions in any order search for the page's first 50
+  results and their count, and the web process keeps the results (`SqliteSearch`, up to 200 searches and 8 MiB), so
+  "All results…" and Enter don't search again. They're keyed by the query and the generation, whose database never
+  changes. The suggestions take about 10 ms longer for it. Searches as typed aren't kept: their suggestions must be
+  fast for each key typed (N-2), so they search for 10 results, without a count.
 - **In worker processes** (`browl.search_pool`, `browl.search_worker`): such a search is mostly Python, which holds the
   GIL, so in threads a few at once slowed each other far more than in proportion (4 took 7 to 10 s each), and filled the
   thread pool that every other read uses. So those of several chunks run in _search workers_. Every other search stays
@@ -3795,7 +3800,7 @@ page from the cache or renders and keeps it:
   or whose table's state is no longer the key's, an individual whose types couldn't be read for its column, and a poll's
   page past the last, or a hash-IRI page's Individuals page past the last, which show the first, as the key has the page
   asked for. A page that's too large to show (`MAX_AXIOMS` and the like) is kept: it stays so until the next load.
-- **Search pages** aren't cached yet.
+- **Search pages** aren't cached yet, only the searches in any order that they show (2.6, Any order).
 - **Where it lives:** each app's own `LRUCache` (`browl.caches`), in `app.state.page_cache`: an `OrderedDict`, as no
   maintained package browl uses has an LRU with statistics, and `functools.lru_cache` can't serve here. uvicorn runs
   one process, and requests for one page at once each render it, as the render pool already shares their renders.

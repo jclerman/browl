@@ -156,6 +156,27 @@ async def test_only_several_words_in_any_order(settings: Settings, monkeypatch: 
     assert sent == ["lung lobe"]
 
 
+async def test_any_order_kept(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a search in any order is kept for the same query of the same generation, but not one that failed."""
+    sent: list[tuple[int, str]] = []
+    pool = SearchPool(settings.data_dir, {}, 1, 1.0, 1.0)
+    failing = [SearchBusyError()]
+
+    async def sent_search(generation: int, query: SearchQuery) -> SearchResults:
+        sent.append((generation, query.text))
+        if failing:
+            raise failing.pop()
+        return SearchResults((), more=False, count=generation)
+
+    monkeypatch.setattr(pool, "search", sent_search)
+    backend = SqliteSearch(DerivedReader(settings.data_dir, {}), pool)
+    with pytest.raises(SearchBusyError):
+        await backend.search(1, any_order())
+    for generation, text in ((1, "lung lobe"), (1, "lung lobe"), (1, "lobe lung"), (2, "lung lobe"), (1, "lung lobe")):
+        assert (await backend.search(generation, any_order(text))).count == generation
+    assert sent == [(1, "lung lobe"), (1, "lung lobe"), (1, "lobe lung"), (2, "lung lobe")]
+
+
 async def test_not_current(settings: Settings, started: Callable[..., Any]) -> None:
     """Check that a worker checks the database as the web process does, and is kept."""
     pool = await started()

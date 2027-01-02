@@ -763,6 +763,9 @@ async def search_page(request: Request) -> Response:
         return not_found(request)
     else:
         asked = asked_candidate
+    # Suggestions in any order search for the first page of results, which "All results…" then opens without searching
+    # again (`SqliteSearch.search`). As typed, they search for no more than they show, to be quick (N-2).
+    whole_page = not asked.suggest or asked.reordered
     try:
         query = SearchQuery(
             asked.text,
@@ -772,9 +775,9 @@ async def search_page(request: Request) -> Response:
             entailed=asked.entailed,
             deprecated=asked.deprecated,
             match="any-order" if asked.reordered else "phrase",
-            limit=SEARCH_LIMIT if asked.suggest else PAGE_SIZE,
+            limit=PAGE_SIZE if whole_page else SEARCH_LIMIT,
             offset=0 if asked.lists else asked.offset,  # a list isn't searched, and may be deeper
-            count_to=0 if asked.suggest else COUNT_TO,
+            count_to=COUNT_TO if whole_page else 0,
         )
     except ValidationError:
         return not_found(request)  # e.g. a lone surrogate
@@ -800,6 +803,8 @@ async def search_page(request: Request) -> Response:
             results = await while_connected(request, backend.search(generation, query))
         except SearchUnavailableError as error:
             unavailable = str(error)
+    if asked.suggest:
+        results = replace(results, hits=results.hits[:SEARCH_LIMIT])
     root = link_root(request.scope)
     named = named_hit(results.hits) if not asked.suggest and asked.page == 1 else None
     if named is not None:  # read only its link, not the other hits'
