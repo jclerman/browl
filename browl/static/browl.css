@@ -4041,6 +4041,16 @@ a.pager-arrow:focus-visible,
 
 .option-list .word-order {
   display: flex;
+  padding: var(--sp-1) var(--sp-2);
+}
+
+/* The control alone is the option, not its line. */
+.option-list .word-order [role="option"] {
+  padding: 1px;
+}
+
+.option-list .word-order .chosen {
+  cursor: default; /* clicking it changes nothing */
 }
 
 .word-order a {

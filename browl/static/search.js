@@ -82,6 +82,7 @@
     noun: "suggestion",
     counted: (option) => !option.closest(".search-all"),
     none: () => document.getElementById("search-option-none").textContent, // says why, in any order
+    pointed: (option) => option.href !== undefined, // not the word order, or Enter would switch it, not search
     choose: (option, click) => (option.href ? window.location.assign(option.href) : switchOrder(option, click)),
   });
   box.addEventListener("focus", suggestions.open);

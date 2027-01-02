@@ -11,11 +11,12 @@
 <li role="option" id="search-option-none" class="option-none" aria-disabled="true" aria-selected="false">{{ no_matches(reordered, max_words) }}</li>
 {% endfor %}
 {# The word order, for a text of several words (U-65): an option, as a listbox holds nothing else, that switches it
-   (`static/search.js`). The results page has the same control (`search.html`). #}
+   (`static/search.js`). Only the control is the option, not its line. The results page has the same one (`search.html`). #}
 {% if offers_order %}
-<li role="option" id="search-option-word-order" class="search-all word-order" aria-selected="false">
-  <span>Word order:</span>
-  <span class="segmented segmented-words">
+<li role="none" class="search-all word-order">
+  <span id="search-word-order-label" aria-hidden="true">Word order:</span>
+  <span role="option" id="search-option-word-order" class="segmented segmented-words" aria-selected="false"
+        aria-labelledby="search-word-order-label search-option-word-order">
     {% for label, chosen in (("As typed", not any_order), ("Any", any_order)) %}
     <span class="segment{% if chosen %} chosen{% endif %}">{{ label }}{% if chosen %}<span class="visually-hidden"> (chosen)</span>{% endif %}</span>
     {% endfor %}

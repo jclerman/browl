@@ -3484,8 +3484,9 @@ too (P-38), and the JSON API's (P-33).
     typed; more than 10 get a note instead of results.
     - **On the results page** its choices are links, so they work without JS, and keep the filters searched with. A
       search without matches offers it too.
-    - **Among the suggestions** it's an option, as a listbox can hold no other control, and choosing it switches the
-      order and asks for the suggestions again. They, "All results…" and Enter then use it. So no search is run both
+    - **Among the suggestions** the control is an option, as a listbox can hold no other, and choosing it switches the
+      order and asks for the suggestions again. The rest of its line does nothing, and the pointer doesn't make it
+      active, so Enter then still searches. They, "All results…" and Enter then use it. So no search is run both
       ways to say what the other order would find.
     - **It lasts** as a hidden field of the bar's form: until the visitor leaves the page, but a results page in any
       order keeps it for the next search. It isn't a filter, so it's never saved for other pages.

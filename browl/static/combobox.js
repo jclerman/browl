@@ -11,8 +11,9 @@
   //   noun: What they are, in the singular.
   //   counted: Whether an option is one of those announced.
   //   none: What to announce if there are none.
+  //   pointed: Whether moving the pointer over an option makes it active.
   //   choose: Called with the active option, on Enter, and with one clicked, unless it's a link, and the click.
-  function combobox({ box, list, status, noun, counted = () => true, none = () => "No matches", choose }) {
+  function combobox({ box, list, status, noun, counted = () => true, none = () => "No matches", pointed = () => true, choose }) {
     // Whether Escape closed the list since the box's text last changed: options that come later mustn't reopen it.
     let dismissed = false;
 
@@ -126,7 +127,7 @@
     // option that appears under a pointer at rest: Enter would then choose it, whatever was typed.
     list.addEventListener("mousemove", (event) => {
       const option = event.target.closest(ENABLED);
-      if (option && option !== active()) {
+      if (option && option !== active() && pointed(option)) {
         setActive(option);
       }
     });
