@@ -1,7 +1,7 @@
 """Take the manual's screenshots (docs/manual/screenshots/) from a running browl, signed in as a seed admin.
 
 Uploads the demo ontology, `browl/deploy/pets.ttl` (`browl demo`'s), with ELK, then captures the pages the manual
-shows, and adds a user and creates four API tokens to show the API tokens page. Run it against a throwaway stack, never
+shows, and adds a user and creates four API tokens to show the tokens page. Run it against a throwaway stack, never
 one serving a real ontology, since it replaces the ontology and signs in without Google:
 
     BROWL_PORT=127.0.0.1:8765 docker compose -p browl-manual -f docker-compose.yml -f override.yml up -d --build --wait

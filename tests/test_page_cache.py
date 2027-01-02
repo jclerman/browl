@@ -149,10 +149,7 @@ def test_roles(data_dir: Path) -> None:
             pages[email] = client.get(ENTITY).text
             assert client.get(ENTITY).text == pages[email]
         assert info(client) == CacheInfo(hits=4, misses=4, maxsize=10, currsize=4)
-    admin_link, tokens_link = (
-        '<a href="/_browl/admin/upload">Admin</a>',
-        '<a href="/_browl/admin/tokens"',
-    )
+    admin_link, tokens_link = '<a href="/_browl/admin/upload">Admin</a>', '/tokens"'
     api_link = '<a href="/_browl/api-access">API</a>'
     # Each frame's "Sign out", "Sign in", admin and API links; none links the tokens page, which the API page does.
     parts = ("Sign out", ">Sign in</a>", admin_link, api_link, tokens_link)

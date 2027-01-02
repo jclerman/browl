@@ -12,7 +12,7 @@
   <script src="{{ static_url('upload.js') }}" defer></script>{% endblock %}
 {% block title %}Upload an ontology{% endblock %}
 {% block content %}
-{% set current = "upload_page" %}{% include "admin/_nav.html" %}
+{% set section, current = ADMIN_SECTION, "upload_page" %}{% include "_section_tabs.html" %}
 {# Why there can't be another upload now, on the heading's line, or on a phone in a space kept for the longest notice
    below it, so that nothing moves as it comes and goes. While the form is being sent, `static/upload.js` shows the one
    in the <template>. #}

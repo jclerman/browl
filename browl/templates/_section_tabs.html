@@ -1,0 +1,9 @@
+{# The tabs of a section of browl's own pages, above each page's title: `section` is the section
+   (`browl.pages.SiteSection`), and `current` names the page's route. #}
+<nav class="section-tabs" aria-label="{{ section.name }}">
+  <ul>
+    {% for route, label in section.tabs %}
+    <li><a href="{{ url_for(route).path }}"{% if route == current %} aria-current="page"{% endif %}>{{ label }}</a></li>
+    {% endfor %}
+  </ul>
+</nav>

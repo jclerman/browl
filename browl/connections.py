@@ -129,7 +129,7 @@ _COLUMNS = "id, owner, client_id, created_at, last_used_at, retry_digest IS NOT 
 
 @dataclass(frozen=True)
 class ListedConnection:
-    """A connection as the API tokens page lists it.
+    """A connection as the tokens page lists it.
 
     Attributes:
         connection: Its row.

@@ -5,7 +5,7 @@
   <script src="{{ static_url('confirm.js') }}" defer></script>{% endblock %}
 {% block title %}Load status{% endblock %}
 {% block content %}
-{% set current = "job_status" %}{% include "admin/_nav.html" %}
+{% set section, current = ADMIN_SECTION, "job_status" %}{% include "_section_tabs.html" %}
 <h1>Load status</h1>
 {% include "admin/_cancel_refused.html" %}
 {% include "admin/_job_status.html" %}

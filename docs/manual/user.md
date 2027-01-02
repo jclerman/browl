@@ -125,7 +125,7 @@ On every page:
 - The **theme switch**: automatic (follow your browser or system setting), light or dark. Your choice is remembered
   in your browser. Pages always print in the light theme.
 - **API**: how programs can use the site's API, and how to get access to it ([Using the JSON API](#using-the-json-api)).
-  Admins also have an **Admin** link.
+  Once you have access, your API tokens and connected AI assistants are there too. Admins also have an **Admin** link.
 - **Sign in**, for admins ([Administering browl](admin.md)) and [users of the JSON API](#using-the-json-api). Once you're
   signed in, it's **Sign out**.
 
@@ -365,7 +365,7 @@ address too, and signing in with an account that hasn't been added opens it. To 
 
 1. Ask an admin of the site to add your Google account's email address.
 2. Choose **Sign in** in the navigation bar, and sign in with that account. You return to the page you were on.
-   Then choose **API** in the navigation bar, and **API tokens** on that page.
+   Then choose **API** in the navigation bar, and the **Tokens & Connections** tab on that page.
 3. Give the token a label, such as the name of the program that will use it, and choose **Create**. Each of your tokens
    needs a label of its own.
 4. Copy the token at once, as it isn't shown again, and send it with each request:
@@ -375,9 +375,9 @@ address too, and signing in with an account that hasn't been added opens it. To 
    ```
 
 An admin can also create a token for you, and send it to you. You then needn't sign in at all: use it as in step 4. It's
-yours like the others: it's on your **API tokens** page, with who issued it, and you can revoke it there. If it reached
-you in a way others could have read, such as an email, create a token of your own and revoke that one. Admins can see
-that you have a token, its label and when it was last used, but not the token itself, and can revoke it.
+yours like the others: it's on your **Tokens & Connections** page, with who issued it, and you can revoke it there. If
+it reached you in a way others could have read, such as an email, create a token of your own and revoke that one. Admins
+can see that you have a token, its label and when it was last used, but not the token itself, and can revoke it.
 
 Your tokens are read-only: they can use every route but those for admins. The page lists your tokens, with each one's
 type and when it was created and last used, in your browser's time zone. **Revoke** one you no longer need, or that may
@@ -421,9 +421,9 @@ Your browser opens browl, which has you sign in, if you haven't, then shows whic
 returns to. Approve it only if you just asked for this. The assistant can then read the ontology, and nothing else, even
 if you're an admin.
 
-The **API tokens** page lists your connected assistants, each with a **Disconnect** button, which stops its access at
-once. One that goes unused for 30 days is disconnected automatically. If an assistant asks you to sign in
-again, just do so.
+To see your connected assistants, choose **API** in the navigation bar, then the **Tokens & Connections** tab. Each has
+a **Disconnect** button, which stops its access at once. One that goes unused for 30 days is disconnected automatically.
+If an assistant asks you to sign in again, just do so.
 
 ChatGPT should work this way too: browl does what OpenAI's docs describe, but we haven't tried it. An assistant that
 identifies itself in another way than by a web address (a Client ID Metadata Document) can't sign in; give it a token.

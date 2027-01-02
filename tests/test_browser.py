@@ -12567,7 +12567,7 @@ def test_remove_admin_says_tokens_issued(page: Page, live_server: Callable[[Fast
 
 
 def create_users_token(page: Page, server: OwnServer) -> str:
-    """Create a token for `user@example.org` on the API tokens page, as the seed admin, returning it."""
+    """Create a token for `user@example.org` on the tokens page, as the seed admin, returning it."""
     server.app.state.accounts.add("user@example.org", Role.USER, SEED_ADMIN, datetime.now(UTC))
     sign_in(page, server)
     page.goto(f"{server.url}/_browl/admin/tokens")
@@ -12623,8 +12623,39 @@ def test_create_token_for_user_without_js(page: Page, live_server: Callable[[Fas
     expect(page.get_by_text("There are no tokens.")).to_be_visible()
 
 
+@pytest.mark.parametrize("width", [375, 1280])
+def test_user_finds_tokens(page: Page, live_server: Callable[[FastAPI], OwnServer], width: int) -> None:
+    """Check that a user gets from an entity's page to their connections by the bar and a tab, and stays there (U-66).
+
+    Also on a phone, where the bar's links are in its menu.
+    """
+    server = serve_routing(live_server)
+    server.app.state.accounts.add("user@example.org", Role.USER, SEED_ADMIN, datetime.now(UTC))
+    connect_assistant(server, "user@example.org")
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.set_viewport_size({"width": width, "height": 700})
+    sign_in(page, server, "user@example.org")
+    page.goto(f"{server.url}/example.org/onto")
+    menu = page.locator(".site-menu summary")
+    if menu.is_visible():
+        menu.click()
+    page.get_by_role("navigation", name="Site").get_by_role("link", name="API", exact=True).click()
+    tabs = page.get_by_role("navigation", name="API", exact=True)
+    expect(tabs.get_by_role("link")).to_have_text(["Overview", "Tokens & Connections"])
+    tabs.get_by_role("link", name="Tokens & Connections").click()
+    expect(page).to_have_url(f"{server.url}/_browl/api-access/tokens")
+    expect(tabs.get_by_role("link", name="Tokens & Connections")).to_have_css("font-weight", "700")  # the current tab
+    expect(tabs.get_by_role("link", name="Overview")).to_have_css("font-weight", "400")
+    assert_fits(page)
+    page.get_by_role("button", name=re.compile("^Disconnect")).click()
+    expect(page.get_by_text("You have none.")).to_be_visible()
+    expect(page).to_have_url(f"{server.url}/_browl/api-access/tokens")
+    tabs.get_by_role("link", name="Overview").click()
+    expect(tabs.locator("[aria-current=page]")).to_have_text("Overview")
+
+
 def open_picker(page: Page, server: LiveServer) -> tuple[Locator, Locator]:
-    """Open the API tokens page as an admin, choose a user's token, and return the box to choose whose, and its options.
+    """Open the tokens page as an admin, choose a user's token, and return the box to choose whose, and its options.
 
     The options are those of its list, shown or not.
     """
@@ -12637,7 +12668,7 @@ def open_picker(page: Page, server: LiveServer) -> tuple[Locator, Locator]:
 
 
 def press_create(page: Page) -> None:
-    """Press the API tokens page's Create button."""
+    """Press the tokens page's Create button."""
     page.get_by_role("button", name="Create", exact=True).click()
 
 
@@ -13113,6 +13144,7 @@ PHONE_PAGES = [
     "/_browl/tree/classes",
     "/_browl/search?q=Epsilon",
     "/_browl/api-access",
+    "/_browl/api-access/tokens",
     "/_browl/mcp-tools",
     "/_browl/admin/upload",
     "/_browl/admin/status",
@@ -14111,7 +14143,7 @@ def open_users_page(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypat
 
 @scans("tokens")
 def open_tokens(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
-    """Open the API tokens page, signed in as an admin, just after creating a service token, with others' listed.
+    """Open the tokens page, signed in as an admin, just after creating a service token, with others' listed.
 
     It lists an AI assistant of theirs, and one of another admin's, which they can't disconnect.
     """
@@ -14137,7 +14169,7 @@ def open_tokens(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: 
 
 @scans("tokens, choosing a user")
 def open_users_choice(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
-    """Open the API tokens page as an admin, and type a part of some users' addresses, which lists them."""
+    """Open the tokens page as an admin, and type a part of some users' addresses, which lists them."""
     box, options = open_picker(page, serve_users(serve))
     box.fill("bob")
     expect(options).to_have_count(2)
@@ -14145,7 +14177,7 @@ def open_users_choice(page: Page, serve: Callable[[FastAPI], OwnServer], monkeyp
 
 @scans("tokens, no user matches")
 def open_no_users_choice(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
-    """Open the API tokens page as an admin, and type what no user's address has, which lists "No matching users"."""
+    """Open the tokens page as an admin, and type what no user's address has, which lists "No matching users"."""
     box, options = open_picker(page, serve_users(serve))
     box.fill("zzz")
     expect(options).to_have_text("No matching users")
@@ -14153,14 +14185,14 @@ def open_no_users_choice(page: Page, serve: Callable[[FastAPI], OwnServer], monk
 
 @scans("tokens, not an admin")
 def open_user_tokens(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
-    """Open the API tokens page, signed in as a user who isn't an admin."""
+    """Open the tokens page, signed in as a user who isn't an admin."""
     server = serve_routing(serve)
     server.app.state.accounts.add("user@example.org", Role.USER, SEED_ADMIN, datetime.now(UTC))
     server.app.state.api_tokens.create_for("user@example.org", SEED_ADMIN, "ci", datetime.now(UTC))
     connect_assistant(server, "user@example.org")
     sign_in(page, server, "user@example.org")
-    page.goto(f"{server.url}/_browl/admin/tokens")
-    expect(page.locator("main h1")).to_have_text("API tokens")
+    page.goto(f"{server.url}/_browl/api-access/tokens")
+    expect(page.locator("main h1")).to_have_text("API tokens and MCP connections")
     expect(page.get_by_role("button", name=re.compile("^Disconnect"))).to_have_count(1)
 
 
@@ -14198,6 +14230,17 @@ def open_api_access(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypat
     """Open the API access page signed out, which has the most to say."""
     page.goto(f"{serve_routing(serve).url}/_browl/api-access")
     expect(page.locator("main h1")).to_have_text("API access")
+
+
+@scans("API access, signed in")
+def open_api_access_signed_in(
+    page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Open the API access page signed in, when it has tabs."""
+    server = serve_routing(serve)
+    sign_in(page, server)
+    page.goto(f"{server.url}/_browl/api-access")
+    expect(page.get_by_role("navigation", name="API").get_by_role("link")).to_have_count(2)
 
 
 @scans("MCP tools")

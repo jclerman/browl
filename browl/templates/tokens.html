@@ -2,16 +2,16 @@
 {% from "times.html" import time_element %}
 {# The user's own API tokens (DESIGN.md §2.11), or for an admin everyone's: a new one shown once, then the list, each
    that the viewer controls with Revoke, which asks first (`static/confirm.js`); without JS (U-17), the form posts at
-   once. #}
+   once. It's in both sections, and `section` is the one it's shown in (`browl.api_tokens.section_router`). #}
 {% macro address(email) %}{{ addresses.get(email, email) }}{% endmacro %}
 {% macro issued_by(token) %}{% if token.issuer != token.owner %} <span class="note">issued by {{ address(token.issuer) }}</span>{% endif %}{% endmacro %}
 {% block head %}<script src="{{ static_url('confirm.js') }}" defer></script>
 <script src="{{ static_url('sort.js') }}" defer></script>
 <script src="{{ static_url('user-picker.js') }}" defer></script>{% endblock %}
-{% block title %}API tokens{% endblock %}
+{% block title %}API tokens and MCP connections{% endblock %}
 {% block content %}
-{% set current = "tokens_page" %}{% include "admin/_nav.html" %}
-<h1>API tokens</h1>
+{% set current = section.tokens_route %}{% include "_section_tabs.html" %}
+<h1>API tokens and MCP connections</h1>
 <p>A token lets a program use the <a href="{{ api_docs }}">JSON API</a>'s routes that need one, sent as
   <code>Authorization: Bearer</code> and the token. Yours work while you have access, until you revoke them. A
   read-only token can use the routes that read; a read/write one, which only an admin can have, can also use the API's
@@ -57,7 +57,7 @@
       <td>{% if token.last_used_at %}{{ time_element(token.last_used_at) }}{% else %}<span class="note">Never</span>{% endif %}</td>
       <td>
         {%- if listed.revocable %}
-        <form method="post" action="{{ url_for('revoke_token').path }}" data-confirm="Revoke {{ 'the ' if token.owner is none }}{{ whose }} “{{ token.label }}”? Programs using it lose access at once.">
+        <form method="post" action="{{ url_for(section.tokens_route ~ ':revoke_token').path }}" data-confirm="Revoke {{ 'the ' if token.owner is none }}{{ whose }} “{{ token.label }}”? Programs using it lose access at once.">
           <input type="hidden" name="id" value="{{ token.id }}">
           <button type="submit" class="button danger" aria-label="Revoke {{ whose }} {{ token.label }}">Revoke</button>
         </form>
@@ -71,7 +71,7 @@
 <p class="note">{{ "There are no tokens." if is_admin else "You have no tokens." }}</p>
 {% endif %}
 <h2>Create a token</h2>
-<form class="add-form" method="post" action="{{ url_for('create_token').path }}">
+<form class="add-form" method="post" action="{{ url_for(section.tokens_route ~ ':create_token').path }}">
   {# Only an admin has a choice; any other user's token is read-only. #}
   {% if is_admin %}
   <fieldset class="token-choices">
@@ -124,7 +124,7 @@
       <td>{{ time_element(connection.last_used_at) }}</td>
       <td>
         {%- if listed.removable %}
-        <form method="post" action="{{ url_for('disconnect').path }}" data-confirm="Disconnect {{ whose }} from {{ host }}? It loses access at once.">
+        <form method="post" action="{{ url_for(section.tokens_route ~ ':disconnect').path }}" data-confirm="Disconnect {{ whose }} from {{ host }}? It loses access at once.">
           <input type="hidden" name="id" value="{{ connection.id }}">
           <button type="submit" class="button danger" aria-label="Disconnect {{ whose }} from {{ host }}">Disconnect</button>
         </form>

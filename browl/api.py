@@ -120,6 +120,7 @@ from browl.names import name_properties
 from browl.page_cache import PageCache, clear_page_cache
 from browl.pages import (
     API_PATH,
+    TOKENS_LABEL,
     absolute_url,
     api_access_url,
     app_path,
@@ -183,7 +184,7 @@ You can also download the whole ontology, or the RDF of a single entity, in seve
 
 **Access:** The routes under "Public" and "Download" are open to everyone. For the others, sign in to this site in \
 your browser, or send an API token with each request, in the header `Authorization: Bearer <your token>`. You can \
-create a token on the API tokens page. An admin can also create one for you. [API access]({api_access}) says how to \
+create a token on the {tokens} page. An admin can also create one for you. [API access]({api_access}) says how to \
 get access.
 
 **AI assistants:** They can use the ontology through this site's MCP server instead. [MCP tools]({mcp_tools}) \
@@ -192,9 +193,9 @@ describes it.
 **Admin routes:** The routes under "Admin" are only for admins. They manage users and API tokens, and report on and \
 clear browl's caches. To use them with a token, it must be a read/write token.
 """
-"""What the API docs say first, in Markdown, but for the URLs of the API access page, `{api_access}`, and of the
-MCP tools page, `{mcp_tools}`: absolute ones, as clients may keep the schema. It names the sections as `TAG_ORDER`
-does."""
+"""What the API docs say first, in Markdown, but for the tokens page's name, `{tokens}`, and the URLs of the API
+access page, `{api_access}`, and of the MCP tools page, `{mcp_tools}`: absolute ones, as clients may keep the schema. It
+names the sections as `TAG_ORDER` does."""
 
 _PREFLIGHT_MAX_AGE_S = 600
 """How long a browser may keep a preflight request's answer."""
@@ -313,6 +314,7 @@ async def api_openapi(request: Request) -> JSONResponse:
                     title=API_TITLE,
                     version=browl.__version__,
                     description=_API_DESCRIPTION.format(
+                        tokens=TOKENS_LABEL,
                         api_access=api_access_url(request.app),
                         mcp_tools=absolute_url(request.app, request.app.url_path_for("mcp_tools_page")),
                     ),
@@ -780,8 +782,8 @@ async def user_tokens(request: Request, email: EmailParam) -> list[UserToken]:
 async def create_user_token(request: Request, new: NewToken) -> CreatedToken:
     """Create a read-only API token for a user, and return it, this once. Admins only.
 
-    The token is the user's: they see it on their API tokens page and can revoke it, and it's deleted when they're
-    removed.
+    The token is the user's: they see it on their Tokens & Connections page and can revoke it, and it's deleted
+    when they're removed.
     """
     tokens: TokenStore = request.app.state.api_tokens
     issuer = acting_account(request)

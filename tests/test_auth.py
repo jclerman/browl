@@ -53,6 +53,7 @@ SEED = "seed@example.org"
 VISITOR = "visitor@example.org"
 ADMIN_LINK = f'<li class="own-link"><a href="{UPLOAD}"'
 API_ACCESS = "/_browl/api-access"
+API_TOKENS = "/_browl/api-access/tokens"
 API_LINK = f'<li class="own-link"><a href="{API_ACCESS}"'
 PUBLIC_PAGES = ["/onto", "/_browl/tree/classes", "/_browl/search"]
 """The ontology's home page, a tree page, and the search page, all served once the fixtures' job has run."""
@@ -572,10 +573,8 @@ API_ROUTES = {
 """The API's routes marked API in DESIGN.md §2.13, for users who aren't admins too, by session or token."""
 
 USER_PAGES = {
-    ("GET", TOKENS),
-    ("POST", TOKENS),
-    ("POST", f"{TOKENS}/revoke"),
-    ("POST", f"{TOKENS}/disconnect"),
+    *(("GET", tokens) for tokens in (TOKENS, API_TOKENS)),
+    *(("POST", f"{tokens}{action}") for tokens in (TOKENS, API_TOKENS) for action in ("", "/revoke", "/disconnect")),
     ("GET", "/_browl/oauth/authorize"),
     ("POST", "/_browl/oauth/authorize"),
 }
@@ -668,12 +667,12 @@ def test_user_sign_in(client: TestClient, google: FakeGoogle, data_dir: Path) ->
     """Check that a user's sign-in leads to the home page, with no admin links there or elsewhere (U-59)."""
     add_account(data_dir, "user@example.org", Role.USER)
     assert sign_in(client, google, "user@example.org").headers["Location"] == "/onto"
-    for path in [TOKENS, *PUBLIC_PAGES]:
+    for path in [TOKENS, API_TOKENS, *PUBLIC_PAGES]:
         page = client.get(path)
         assert page.status_code == 200, path
         assert API_LINK in page.text
         links = set(re.findall(r'(?:href|action)="(/_browl/admin/[^"]*)"', page.text))
-        assert links == ({SIGN_OUT, TOKENS} if path == TOKENS else {SIGN_OUT}), path  # its form creates a token
+        assert links == {SIGN_OUT}, path
     page = client.get(UPLOAD)
     assert page.status_code == 403
     assert "user@example.org, which isn&#39;t an admin&#39;s account." in page.text
@@ -716,9 +715,9 @@ def test_next_before_page(client: TestClient, google: FakeGoogle, data_dir: Path
 
 
 def test_own_links_current(client: TestClient, google: FakeGoogle, data_dir: Path) -> None:
-    """Check that the bar marks "Admin" on every admin page, and "API" on the API access page, and nowhere else.
+    """Check that the bar marks "Admin" on every admin page, and "API" on the API section's, and nowhere else.
 
-    For a user, whose only page under `admin/` is their API tokens, that's marked "API" too; for an admin, "Admin".
+    For a user, whose only page under `admin/` is their tokens, that's marked "API" too; for an admin, "Admin".
     """
     add_account(data_dir, "user@example.org", Role.USER)
     current = re.compile(r'<li class="own-link"><a href="[^"]*" aria-current="page">([^<]*)</a>')
@@ -729,7 +728,7 @@ def test_own_links_current(client: TestClient, google: FakeGoogle, data_dir: Pat
         "user@example.org": {TOKENS: ["API"], UPLOAD: []},
         VISITOR: {TOKENS: [], UPLOAD: []},
     }
-    everyone: dict[str, list[str]] = {API_ACCESS: ["API"], "/onto": [], "/_browl/search": []}
+    everyone: dict[str, list[str]] = {API_ACCESS: ["API"], API_TOKENS: ["API"], "/onto": [], "/_browl/search": []}
     for email, expected in marked.items():
         client.cookies.clear()
         client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, email))

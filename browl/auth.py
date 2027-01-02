@@ -28,6 +28,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from browl.accounts import AccountStore
 from browl.enums import Role
 from browl.pages import (
+    ADMIN_PATH,
     absolute_url,
     app_path,
     front_href,
@@ -36,8 +37,10 @@ from browl.pages import (
     is_under,
     is_under_any,
     link_root,
+    return_path,
     route_href,
     same_origin,
+    sign_in_href,
     templates,
 )
 from browl.rate_limit import RateLimit
@@ -183,11 +186,6 @@ def safe_next(value: str | None) -> str | None:
     return None if parts.scheme or parts.netloc else value
 
 
-def sign_in_href(request: Request, next_path: str | None = None) -> str:
-    """Return the link to sign in, then to return to a path relative to the app's root, if given."""
-    return route_href(request, "sign_in", {"next": next_path} if next_path else None)
-
-
 def sign_in_again_href(request: Request, next_path: str | None = None) -> str:
     """Return the link to sign in, or for someone signed in, to sign in with another account.
 
@@ -211,7 +209,7 @@ def _page_before(request: Request) -> str | None:
     `admin/`: a refusal, or a page needing sign-in, which names itself in `next`.
     """
     settings: Settings = request.app.state.settings
-    root, admin = link_root(request.scope), f"/{settings.reserved_prefix}/admin"
+    root, admin = link_root(request.scope), f"/{settings.reserved_prefix}/{ADMIN_PATH}"
     try:
         url = HttpUrl(request.headers.get("Referer", ""))
     except ValueError:
@@ -385,6 +383,8 @@ def auth_page(
 ) -> Response:
     """Return a page saying why sign-in failed or a page was refused, with a link to sign in (`sign_in_again_href`).
 
+    Signing in returns to the route's `return_path`, if it has one.
+
     Args:
         request: The request.
         title: The page's title.
@@ -399,7 +399,7 @@ def auth_page(
         {
             "title": title,
             "message": message,
-            "sign_in": sign_in_again_href(request),
+            "sign_in": sign_in_again_href(request, return_path(request)),
             "api_access": api_access,
         },
         status_code=status_code,
@@ -407,7 +407,7 @@ def auth_page(
     )
 
 
-router = APIRouter(prefix="/admin", include_in_schema=False)
+router = APIRouter(prefix=f"/{ADMIN_PATH}", include_in_schema=False)
 """Signing in and out, under `/{RESERVED_PREFIX}/admin` with the admin routes, but open to everyone."""
 
 

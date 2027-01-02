@@ -2,7 +2,7 @@
 
 ## Description
 
-The JSON API's tokens (DESIGN.md 2.11, P-33, P-72, P-73), managed on the API tokens page: a request's token is valid while its row is here and its owner has a role, or it's a service token, which has no owner. Only each token's digest is kept, never the token.
+The JSON API's tokens (DESIGN.md 2.11, P-33, P-72, P-73), managed on the tokens page: a request's token is valid while its row is here and its owner has a role, or it's a service token, which has no owner. Only each token's digest is kept, never the token.
 
 <details>
 <summary><strong>Table Definition</strong></summary>

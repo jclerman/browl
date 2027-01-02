@@ -21,7 +21,9 @@ URL = f"http://example.org{PAGE}"
 """The page's absolute URL, from the tests' `BASE_URL`."""
 API = "/_browl/api/v1"
 DOCS = f"{API}/docs"
-TOKENS = "/_browl/admin/tokens"
+TOKENS = "/_browl/api-access/tokens"
+TABS = {"Overview": PAGE, "Tokens & Connections": TOKENS}
+"""The section's tabs, for those with a role; the text links the second by the same name."""
 SIGN_IN = "/_browl/admin/sign-in"
 USER = "user@example.org"
 ADMIN = "other.admin@example.org"
@@ -80,12 +82,12 @@ def test_no_role(client: TestClient, data_dir: Path) -> None:
 
 @pytest.mark.parametrize("email", [USER, ADMIN, SEED_ADMIN])
 def test_with_role(client: TestClient, data_dir: Path, email: str) -> None:
-    """Check that a user or an admin is sent to the API tokens page, and not told to ask anyone."""
+    """Check that a user or an admin is sent to their tokens, and not told to ask anyone."""
     sign_in(client, data_dir, email)
     text, links = main(client)
-    assert "Your account has access. Create and revoke your tokens on the API tokens page." in text
+    assert "Your account has access. Create and revoke your tokens on the Tokens & Connections page." in text
     assert ASK not in text
-    assert links == ALWAYS | {"API tokens": TOKENS}
+    assert links == ALWAYS | TABS
 
 
 @pytest.mark.parametrize("email", [None, VISITOR, USER, ADMIN])
@@ -108,7 +110,7 @@ def test_auth_disabled(data_dir: Path, contact: str) -> None:
         assert client.get(PAGE).headers["Cache-Control"] == "no-store"
     assert "Sign-in is off on this site, so the API needs no token." in text
     assert "Authorization" not in text and "Ask" not in text
-    assert links == ALWAYS
+    assert links == ALWAYS | TABS
 
 
 @pytest.mark.parametrize("email", [None, VISITOR, USER, SEED_ADMIN])

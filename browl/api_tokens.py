@@ -1,11 +1,11 @@
 """The API tokens (DESIGN.md §2.11): their store, who may use the JSON API, and the page to manage them.
 
-On the API tokens page, under `/{RESERVED_PREFIX}/admin`, a user creates and revokes their own tokens, and an admin also
-those of users who aren't admins, and the service tokens, which have no owner (`controls`); `browl.api` has routes for
-the users' tokens. A token is shown once, when it's created; the persistent database's `api_token` table keeps only its
-SHA-256 digest, with the keys of its owner and its issuer (`browl.accounts.AccountStore.key`), its type, a label, and
-when it was created and last used. A request with a token has the lesser of what the token's type allows and its
-owner's current role (`token_role`), checked on each request.
+On the tokens page, which is in both the API section and the admin one (`section_router`), a user creates and revokes
+their own tokens, and an admin also those of users who aren't admins, and the service tokens, which have no owner
+(`controls`); `browl.api` has routes for the users' tokens. A token is shown once, when it's created; the persistent
+database's `api_token` table keeps only its SHA-256 digest, with the keys of its owner and its issuer
+(`browl.accounts.AccountStore.key`), its type, a label, and when it was created and last used. A request with a token
+has the lesser of what the token's type allows and its owner's current role (`token_role`), checked on each request.
 
 Only an admin ever has a read/write token (`browl.accounts.AccountStore.settle`).
 
@@ -35,7 +35,16 @@ from browl.emails import parse_email
 from browl.enums import Role, TokenType
 from browl.oauth_clients import host_of
 from browl.owned_access import LAST_USED_STEP, TOKEN_PREFIX, OwnedStore, controls, digest
-from browl.pages import FORM_LIMITS, api_access_url, route_href, same_origin, templates
+from browl.pages import (
+    API_SECTION,
+    FORM_LIMITS,
+    TOKENS_LABEL,
+    SiteSection,
+    api_access_url,
+    route_href,
+    same_origin,
+    templates,
+)
 from browl.settings import Settings
 from browl.token_labels import MAX_LABEL_CHARS, parse_label
 
@@ -49,7 +58,8 @@ MAX_TOKEN_ID = 2**63 - 1
 
 bearer = HTTPBearer(
     auto_error=False,
-    description="An API token, which its owner, or an admin for a user or a service, creates on the API tokens page.",
+    description="An API token, which its owner, or an admin for a user or a service, creates on the "
+    f"{TOKENS_LABEL} page.",
 )
 """The API's `Authorization: Bearer …` header; absent or of another scheme, it's None, and a session may be used."""
 
@@ -123,7 +133,7 @@ class ApiToken:
 
 @dataclass(frozen=True)
 class ListedToken:
-    """A token as the API tokens page lists it for a viewer.
+    """A token as the tokens page lists it for a viewer.
 
     Attributes:
         token: Its row.
@@ -560,16 +570,13 @@ async def page_sign_in_required(request: Request, error: Exception) -> Response:
     return JSONResponse({"detail": refusal.detail}, refusal.status_code, headers=headers)
 
 
-router = APIRouter(
-    prefix="/admin",
-    dependencies=[Depends(require_role)],
-    include_in_schema=False,
-    **FORM_LIMITS,
-)
-"""The API tokens page's routes, the only pages that users who aren't admins may use too.
+def _section(request: Request) -> SiteSection:
+    """Return the section to show a request's page in, and to redirect to: the one its address is in (`section_router`).
 
-So what only an admin may do here is checked in the store, with the write.
-"""
+    For a user who isn't an admin, it's always the API section, as they have no admin one.
+    """
+    section: SiteSection = request.state.section if request.state.role is Role.ADMIN else API_SECTION
+    return section
 
 
 @dataclass(frozen=True)
@@ -588,7 +595,7 @@ async def _tokens_page(
     entered: _Form = _Form(),
     status_code: int = status.HTTP_200_OK,
 ) -> HTMLResponse:
-    """Return the API tokens page: the user's own tokens and assistants, or for an admin, everyone's, newest first.
+    """Return the tokens page: the user's own tokens and assistants, or for an admin, everyone's, newest first.
 
     The page is for the role the user has as the tokens are read, which may have changed since the request arrived.
     With `AUTH_DISABLED`, it says that the API needs no token, and lists none.
@@ -619,8 +626,9 @@ async def _tokens_page(
             raise RoleNeededError
     return templates.TemplateResponse(
         request,
-        "admin/tokens.html",
+        "tokens.html",
         {
+            "section": _section(request),
             "tokens": rows,
             "connections": connections,
             "host_of": host_of,
@@ -643,13 +651,11 @@ async def _tokens_page(
     )
 
 
-@router.get("/tokens", response_class=HTMLResponse)
 async def tokens_page(request: Request) -> HTMLResponse:
     """List the user's API tokens, or for an admin, everyone's, with a form to create one (§2.11)."""
     return await _tokens_page(request)
 
 
-@router.post("/tokens", response_class=HTMLResponse, dependencies=[Depends(same_origin)])
 async def create_token(
     request: Request,
     label: Annotated[str, Form()] = "",
@@ -729,7 +735,6 @@ async def create_token(
     return await _tokens_page(request, created=(token, row))
 
 
-@router.post("/tokens/revoke", response_class=HTMLResponse, dependencies=[Depends(same_origin)])
 async def revoke_token(request: Request, token_id: Annotated[int, Form(alias="id", ge=1, le=MAX_TOKEN_ID)]) -> Response:
     """Revoke a token the user controls (`controls`), then show the list.
 
@@ -755,10 +760,9 @@ async def revoke_token(request: Request, token_id: Annotated[int, Form(alias="id
         message = "You have no such token. It may have been revoked already."
         return await _tokens_page(request, message, status_code=status.HTTP_404_NOT_FOUND)
     logger.info("%s revoked by %s", revoked, user)
-    return RedirectResponse(route_href(request, "tokens_page"), status.HTTP_303_SEE_OTHER)
+    return RedirectResponse(route_href(request, _section(request).tokens_route), status.HTTP_303_SEE_OTHER)
 
 
-@router.post("/tokens/disconnect", response_class=HTMLResponse, dependencies=[Depends(same_origin)])
 async def disconnect(
     request: Request, connection_id: Annotated[int, Form(alias="id", ge=1, le=MAX_TOKEN_ID)]
 ) -> Response:
@@ -783,4 +787,34 @@ async def disconnect(
         message = "You have no such assistant connected. It may have been disconnected already."
         return await _tokens_page(request, message, status_code=status.HTTP_404_NOT_FOUND)
     logger.info("Disconnected by %s: %s", user, ended)
-    return RedirectResponse(route_href(request, "tokens_page"), status.HTTP_303_SEE_OTHER)
+    return RedirectResponse(route_href(request, _section(request).tokens_route), status.HTTP_303_SEE_OTHER)
+
+
+def section_router(section: SiteSection) -> APIRouter:
+    """Return the routes of the tokens page in a section, for every user with a role.
+
+    Both sections have the same handlers and checks. The address says which section a request is in (`_section`). What
+    only an admin may do is checked in the store, with the write.
+    """
+
+    async def in_section(request: Request) -> None:
+        request.state.section = section
+        request.state.return_path = str(request.app.url_path_for(section.tokens_route))
+
+    router = APIRouter(
+        prefix=f"/{section.path}/tokens",
+        dependencies=[Depends(in_section), Depends(require_role)],  # in this order, for a refusal's link to sign in
+        include_in_schema=False,
+        default_response_class=HTMLResponse,
+        **FORM_LIMITS,
+    )
+    router.add_api_route("", tokens_page, name=section.tokens_route)
+    for path, handler in (("", create_token), ("/revoke", revoke_token), ("/disconnect", disconnect)):
+        router.add_api_route(
+            path,
+            handler,
+            methods=["POST"],
+            name=f"{section.tokens_route}:{handler.__name__}",
+            dependencies=[Depends(same_origin)],
+        )
+    return router

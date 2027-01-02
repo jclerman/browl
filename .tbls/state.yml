@@ -131,7 +131,7 @@ comments:
       signed_out_at: When it last signed out, ISO 8601 with a time zone.
   - table: api_token
     tableComment: >-
-      The JSON API's tokens (DESIGN.md 2.11, P-33, P-72, P-73), managed on the API tokens page: a request's token is
+      The JSON API's tokens (DESIGN.md 2.11, P-33, P-72, P-73), managed on the tokens page: a request's token is
       valid while its row is here and its owner has a role, or it's a service token, which has no owner. Only each
       token's digest is kept, never the token.
     columnComments:
@@ -164,7 +164,7 @@ comments:
       expires_at: When the code stops working, ISO 8601 with a time zone.
   - table: oauth_connection
     tableComment: >-
-      The AI assistants connected by signing in (DESIGN.md 2.11, P-92), listed on the API tokens page. A connection's
+      The AI assistants connected by signing in (DESIGN.md 2.11, P-92), listed on the tokens page. A connection's
       tokens are valid while its row is here, it's used at least every 30 days, and its account has a role. Only the
       tokens' digests are kept, never the tokens.
     columnComments:

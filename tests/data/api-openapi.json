@@ -6356,14 +6356,14 @@
     },
     "securitySchemes": {
       "HTTPBearer": {
-        "description": "An API token, which its owner, or an admin for a user or a service, creates on the API tokens page.",
+        "description": "An API token, which its owner, or an admin for a user or a service, creates on the Tokens & Connections page.",
         "scheme": "bearer",
         "type": "http"
       }
     }
   },
   "info": {
-    "description": "Use this API to read the ontology that this site serves. You can search it, list its entities, and get the details of any entity, such as its annotations, axioms, parents and usages. Responses are in JSON.\n\nYou can also download the whole ontology, or the RDF of a single entity, in several formats.\n\n**Access:** The routes under \"Public\" and \"Download\" are open to everyone. For the others, sign in to this site in your browser, or send an API token with each request, in the header `Authorization: Bearer <your token>`. You can create a token on the API tokens page. An admin can also create one for you. [API access](http://example.org/_browl/api-access) says how to get access.\n\n**AI assistants:** They can use the ontology through this site's MCP server instead. [MCP tools](http://example.org/_browl/mcp-tools) describes it.\n\n**Admin routes:** The routes under \"Admin\" are only for admins. They manage users and API tokens, and report on and clear browl's caches. To use them with a token, it must be a read/write token.\n",
+    "description": "Use this API to read the ontology that this site serves. You can search it, list its entities, and get the details of any entity, such as its annotations, axioms, parents and usages. Responses are in JSON.\n\nYou can also download the whole ontology, or the RDF of a single entity, in several formats.\n\n**Access:** The routes under \"Public\" and \"Download\" are open to everyone. For the others, sign in to this site in your browser, or send an API token with each request, in the header `Authorization: Bearer <your token>`. You can create a token on the Tokens & Connections page. An admin can also create one for you. [API access](http://example.org/_browl/api-access) says how to get access.\n\n**AI assistants:** They can use the ontology through this site's MCP server instead. [MCP tools](http://example.org/_browl/mcp-tools) describes it.\n\n**Admin routes:** The routes under \"Admin\" are only for admins. They manage users and API tokens, and report on and clear browl's caches. To use them with a token, it must be a read/write token.\n",
     "title": "browl JSON API",
     "version": "VERSION"
   },
@@ -9024,7 +9024,7 @@
         ]
       },
       "post": {
-        "description": "Create a read-only API token for a user, and return it, this once. Admins only.\n\nThe token is the user's: they see it on their API tokens page and can revoke it, and it's deleted when they're\nremoved.",
+        "description": "Create a read-only API token for a user, and return it, this once. Admins only.\n\nThe token is the user's: they see it on their Tokens & Connections page and can revoke it, and it's deleted\nwhen they're removed.",
         "operationId": "create_user_token__browl_api_v1_users_tokens_post",
         "requestBody": {
           "content": {

@@ -1,4 +1,4 @@
-// The API tokens page's choice of a user (A-16; DESIGN.md §2.11): its drop-down becomes a WAI-ARIA combobox
+// The tokens page's choice of a user (A-16; DESIGN.md §2.11): its drop-down becomes a WAI-ARIA combobox
 // (`combobox.js`), which typing filters. The drop-down stays, hidden, as what the form sends, so only a user it lists
 // can ever be chosen. Without JS, the drop-down itself shows (U-17).
 (() => {

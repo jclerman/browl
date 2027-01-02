@@ -102,6 +102,7 @@ User's. Each one is marked **v1** or **Later**.
 | **U-60** · Anyone, or any program, refused by the API can find out how to get access: a public page gives the API's address and docs, how to send a token, and the viewer's own next step. Every page's navigation bar, the API's docs and its refusals lead there. _(P-75)_ | v1 |
 | **U-61** · AI assistants can search and read the ontology through MCP, the Model Context Protocol, with read-only tools and the same access as the API (U-42, U-59). Without a token, an assistant can connect and learn how to get one. A public page documents the tools. _(P-76)_ | v1 |
 | **U-63** · A user can connect an AI assistant to the MCP endpoint (U-61) by signing in to browl and approving it, without handling a token: before using a tool, or when a tool first needs it. Users see their connected assistants, and can disconnect them. _(P-92)_ | v1 |
+| **U-66** · Everyone with access finds their API tokens and connected AI assistants (U-59, U-63) the same way, whether or not they're an admin: by the navigation bar's "API" link, then a tab. Admins also have the same page as a tab of the admin pages. _(P-95)_ | v1 |
 | **U-56** · The hierarchy trees and the hierarchy column can hide deprecated entities (U-46), at a visitor's choice. _(P-39 left it Later)_ | Later |
 | **U-57** · Search can be filtered by deprecation (U-46): only current entities, or only deprecated ones, on the Advanced search page, in the search box's suggestions and in the API. With a filter by type or deprecation, the page also lists entities without a search term. _(P-39's review, P-84)_ | v1 |
 | **U-43** · Ontology diff: show how two versions of an ontology differ, with each change in its local graph context. A new area of work, with its own requirements and open questions in [ONTOLOGY-DIFF.md](ONTOLOGY-DIFF.md). | Later |
@@ -110,7 +111,7 @@ User's. Each one is marked **v1** or **Later**.
 
 | Requirement | Priority |
 | --- | --- |
-| **A-1** · Admins sign in with a Google account. Only admin pages, and an API user's own tokens page (U-59), need sign-in. _(Q16)_ | v1 |
+| **A-1** · Admins sign in with a Google account. Only admin pages, and the tokens page (U-59, U-66), need sign-in. _(Q16)_ | v1 |
 | **A-2** · An admin can upload an ontology in RDF/XML, Turtle or OWL Functional Syntax (`.ofn`), each optionally gzipped (`.ttl.gz`; P-29a). OWL/XML is not required. _(Q15)_ | v1 |
 | **A-3** · When uploading, an admin chooses no reasoner, ELK, or HermiT. _(Q7c)_ | v1 |
 | **A-4** · Uploading replaces the current ontology. One ontology is served at a time. _(Q14)_ | v1 |
@@ -2880,11 +2881,12 @@ Every page has the same frame (U-27, U-28, U-29):
 - The full search page with type and property filters (U-10) is reached from the search box, by "All results…" or
   Enter (below, Search).
 - After a line, the bar has browl's own links (`browl.pages.frame_context`): "API" for everyone, to the API access page
-  (2.11), so it's easy to find, and "Admin" for a signed-in admin, to the upload page. Each is marked as the current page
-  on its pages, as the tree links are on theirs: "Admin" on every admin page, "API" on the API access page, and for a
-  user who isn't an admin, on their API tokens page too, which the API access page links. The role is
-  `request.state.role`, which `browl.auth.RoleMark` sets (2.11). At the bar's end is a small "Sign in" link; once signed
-  in, "Sign out" is in its place. With `AUTH_DISABLED`, everyone is an admin, and the bar has neither. _(P-75)_
+  (2.11), so it's easy to find, and "Admin" for a signed-in admin, to the upload page. Each is marked as the current
+  page on its pages, as the tree links are on theirs: "Admin" on every admin page, "API" on the API section's pages
+  (2.11, Sections) and the MCP tools page. For a user who isn't an admin, "API" is also marked at `admin/tokens`, which
+  shows them the API section's tokens page. The role is `request.state.role`, which `browl.auth.RoleMark` sets (2.11).
+  At the bar's end is a small "Sign in" link; once signed in, "Sign out" is in its place. With `AUTH_DISABLED`, everyone
+  is an admin, and the bar has neither. _(P-75)_
   Pages have no footer: an entity page, filling the window, has no room for one.
 - _(#274)_ Before the sign-in or sign-out link, a small **theme switch**: automatic (the browser's setting), light or
   dark, a segmented control (`.segmented`, unrelated to the switches below): three icons in a pill (a half-filled
@@ -3409,7 +3411,7 @@ too (P-38), and the JSON API's (P-33).
   suggestions there are. The fragment is asked for by a parameter, not by `HX-Request`, so each URL has one response,
   for the page cache (2.10).
 - **Comboboxes share** `static/combobox.js`: opening and closing the list, the active option with its ARIA, the arrow
-  keys, Enter and Escape, the pointer, and the status text. The other is the API tokens page's choice of a user
+  keys, Enter and Escape, the pointer, and the status text. The other is the tokens page's choice of a user
   ([2.11](#211-authentication-and-admins)). Each script fills its own list, and adds what only it does. Moving the
   pointer over an option makes it active; a list that opens under a pointer at rest doesn't, or Enter would choose an
   option that no one pointed at. It's loaded just before `search.js`, neither deferred, so that the settings below
@@ -3792,7 +3794,7 @@ record, in case a page is ever cached in a bad state (2.13).
 | Role | Who | Access |
 | --- | --- | --- |
 | Anonymous | Anyone, and an account with no role | Pages, downloads, entities' RDF, and the API's public routes |
-| User | An account an admin added: the API user of [1.1](#11-personas). A service's token has this access too | Also the routes marked API in [2.13](#213-url-space-for-the-services-own-pages), and, signed in, the API tokens page for their own tokens |
+| User | An account an admin added: the API user of [1.1](#11-personas). A service's token has this access too | Also the routes marked API in [2.13](#213-url-space-for-the-services-own-pages), and, signed in, the tokens page for their own tokens and connected AI assistants |
 | Admin | A seed admin, or an account added as an admin, or made one | Everything, including the routes marked Admin and every other admin page |
 
 An account has one role by construction: the `account` table has a row for each, with a role column. One method,
@@ -3837,7 +3839,7 @@ How sign-in works (P-22, `browl.auth`):
   out elsewhere takes effect at once. Requests with no session cost no read. The database is opened read-only, so a
   missing file isn't created; if it can't be read, the error is logged and the user counts as signed in with no role,
   so pages are still served.
-- **Admin routes** depend on `require_admin`, and the API tokens page on `require_role`. Someone not signed in is
+- **Admin routes** depend on `require_admin`, and the tokens page on `require_role`. Someone not signed in is
   redirected (303) to sign in and back, on a GET; an htmx request, such as the status poll after the session expired,
   gets 401 with `HX-Refresh`, so the page reloads and its GET is redirected; any other request gets 401. A signed-in
   account without the role gets 403, and an htmx request 403 with `HX-Refresh`, so the status poll of an admin removed
@@ -3875,12 +3877,35 @@ The **users page** (P-23, P-72; `browl.users_page`, `admin/users`) delivers A-7 
   redirect, not htmx, so a refusal or error shows as a page like any other.
 - All are POSTs refused from another site's page (`Sec-Fetch-Site`), like the upload. FastAPI parses a form's body
   before the routes' dependencies run, so before the admin and cross-site checks; so the router caps it (FastAPI's
-  `max_body_size` and `form_limits`), whoever sends it, as the API tokens page and Cancel do
+  `max_body_size` and `form_limits`), whoever sends it, as the tokens page and Cancel do
   (`browl.pages.FORM_LIMITS`).
-- The admin pages link to each other (Upload · Status · Users · API tokens) above their titles, for admins only; the
-  navigation bar's Admin link goes to the upload page.
+- The admin pages link to each other by the admin section's tabs (below); the navigation bar's Admin link goes to the
+  upload page.
 
-**API tokens** (P-33, P-72, P-73; `browl.api_tokens`, `admin/tokens`; U-59, A-15, A-16) let programs use the API:
+**Sections** _(P-95; U-66; `browl.pages.SiteSection`, `_section_tabs.html`)_. The navigation bar links two sections of
+browl's own pages, API and Admin. Each section's pages have its tabs above their titles:
+
+| Who | API section | Admin section |
+| --- | --- | --- |
+| Visitor, or an account with no role | Overview only, shown without tabs | – |
+| User | Overview · Tokens & Connections | – |
+| Admin | Overview · Tokens & Connections | Upload · Status · Users · Tokens & Connections |
+
+- **Overview** is the API access page (below). The API's docs and the MCP tools page have no tabs.
+- **Tokens & Connections** is one page, "API tokens and MCP connections", at an address in each section,
+  `api-access/tokens` and `admin/tokens`, so that an admin stays in the section they're in. Both show the same: a user's
+  own tokens (API tokens, below) and connected assistants (Connecting an AI assistant by signing in, below), or for an
+  admin, everyone's.
+- **The address says the section,** for the page and for its forms, which post under it.
+  `browl.api_tokens.section_router` makes each section's routes from one set of handlers and checks, so they can't
+  differ. A change, a refusal and an error all stay in the section, and signing in returns to it, from a form's address
+  too, which may have no page.
+- **A user who isn't an admin** has no admin section. `admin/tokens` works for them, but shows the API section's tabs,
+  and its forms and redirects lead to `api-access/tokens`.
+- Links meant for every user, such as the approval page's, go to the API section.
+
+**API tokens** (P-33, P-72, P-73; `browl.api_tokens`, `api-access/tokens` and `admin/tokens`; U-59, A-15, A-16) let
+programs use the API:
 
 - **A token** is `browl_` + `str(uuid.uuid4())`, whose 122 random bits come from `os.urandom`; the prefix makes a leaked
   one recognizable, and a bearer value not of that form is refused (401) without a lookup. It's shown once, when created;
@@ -3977,11 +4002,11 @@ access:
 
 - **It gives** the API's address, a link to its docs, how to send a token, and what the viewer does next. Someone not
   signed in asks an admin, who can add their Google account or send them a token; an account with no role, which the page
-  names, asks an admin to add it, or signs in with another; a user or an admin goes to the API tokens page. With
+  names, asks an admin to add it, or signs in with another; a user or an admin goes to the tokens page. With
   `AUTH_DISABLED`, it says instead that the API needs no token.
 - **For AI assistants** _(P-76)_, it gives the MCP endpoint's address, a command that adds it to Claude Code, a link to
   its tools' page, and, as a separate step, the two ways to give it access, signing in _(P-92)_ or a token, with which
-  suits each assistant.
+  suits each assistant. Someone with access also gets a link to the list of their connected assistants _(P-95)_.
 - **Whom to ask** is "the site's administrator", with `ACCESS_CONTACT` if it's set (2.12): an email address, as a
   `mailto:` link, or a URL. Admins' addresses are never shown. If it isn't set, the page reminds admins, and only them,
   to set it, and startup logs a warning.
@@ -4054,7 +4079,7 @@ apart from signing in to browl with Google: the assistant learns nothing of it.
   account's role. The JSON API and the admin pages refuse it. The role is read on each request, and losing it deletes
   the account's connections in the same transaction as its API tokens. There's one scope, `ontology:read`, which a
   connection gets whatever scopes the assistant names.
-- **Disconnecting.** The API tokens page lists connected assistants. `browl.owned_access.controls` decides who may
+- **Disconnecting.** The tokens page lists connected assistants. `browl.owned_access.controls` decides who may
   disconnect one, as for tokens.
 - **Where it's offered** (`browl.oauth.offers_sign_in`): not where no token is needed, nor on a site without `https`,
   unless it's on `localhost`.
@@ -4166,6 +4191,7 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 | `iri?iri=…` | Fallback entity URLs (Q1b) |
 | `hash?path=…&fragment=…` | The page for a hash URL's path and fragment, for the hash-IRI script ([2.3](#23-iri--url-mapping), Lookup); marked `noindex`, as its pages are at their hash URLs |
 | `api-access` | _(P-75)_ How to use the JSON API and get access to it, by who's viewing ([2.11](#211-authentication-and-admins)); public |
+| `api-access/tokens` | _(P-95)_ The same page as `admin/tokens` (below), with the same forms, in the API section ([2.11](#211-authentication-and-admins), Sections) |
 | `mcp` | _(P-76)_ The MCP endpoint, for AI assistants (below); an API token for all but one of its tools; not in the API's docs |
 | `oauth/authorize`, `oauth/token` | _(P-92)_ Connecting an AI assistant by signing in (2.11): the page where a user approves it, for accounts with a role, and the route that gives it tokens |
 | `mcp-tools` | _(P-76)_ The MCP endpoint's tools, each with its description, arguments, result and an example (below); public |
@@ -4174,13 +4200,13 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 | `rdf?iri=…&format=…` | _(P-65)_ An entity's RDF to download (U-23), `format` one of `ttl` (the default), `rdfxml`, `nt` and `jsonld`, which alone chooses it (`Accept` is ignored); gzipped for a client that accepts gzip; public, and in the API's docs, like the downloads, with their `Content-Security-Policy`. See [2.8](#28-entity-pages), An entity's RDF |
 | `usage-count?iri=…` | An entity's Usage tab label with its count, "Usage (128)", which its page fetches once it renders ([2.8](#28-entity-pages)); marked `noindex`; a 404 for an IRI with no entity (P-27b) |
 | `static/…` | CSS, htmx, hash-IRI script, page-tabs, tree and search-box scripts; pages link them versioned by content, `?v=…`, kept for good, and revalidated without it ([2.9](#29-page-layout), Static files) |
-| `admin/…` | Upload, status, users, API tokens, sign-in and sign-out |
+| `admin/…` | Upload, status, users, tokens and connections, sign-in and sign-out |
 | `admin/sign-in?next=…`, `admin/oidc-callback`, `admin/sign-out` | Sign-in with Google, Google's redirect back, and sign-out (a POST): the admin routes anyone may use ([2.11](#211-authentication-and-admins), P-22) |
 | `admin/upload` | The upload form (A-2, A-3) and the load job's status. The form is parsed as it streams in, the file written straight to the jobs volume, never held whole in memory or spooled to a temporary file; its reasoner field must come before its file. The job is claimed only once the file's name has been checked and its first 8 KiB found to look like the syntax the name says, so a malformed request or a mislabelled, OWL/XML or non-gzip compressed file leaves the served ontology alone; a gzipped file's start is decompressed for the check (P-29a). A post a browser sent from another site's page (by `Sec-Fetch-Site`) is refused, against CSRF (P-6). While uploads have to wait, a post (e.g. from a page loaded earlier) is refused with a 409 that says why. A client that accepts JSON and not HTML, such as the `browl` command (#241), gets a refused upload's reason as JSON, `{"detail": …}`, with the same status, and an accepted one's redirect with its load's number, `{"generation": …}`. The page's controls and updates are described below |
 | `admin/status` | The load job's outcome (running, ready, failed or canceled), start time and elapsed time. A stepper: a box per stage, each the same width, colored by its state (done, running, not started, failed, or skipped, as reasoning is without a reasoner), with an icon, the state's label, a tooltip saying what the stage does (`browl.job_view.STAGE_LABELS`), the reasoner's name under reasoning's, and how long the stage took, or the current one's time so far (P-31). Below it, a details panel for the running stage: its label and time so far, what it's doing (`detail`, and the IRI it's on, `detail_iri`), and a progress bar when it can tell how far it has got (P-31). Then the failure's reason, the uploaded file (name, syntax, size), the triple count and the imports, collapsed unless one was dropped (A-5, A-6); and once the job has ended, "After publishing": a panel for each background build still running, such as the usage table's (P-27c), with its time so far and progress, or a line saying it failed (P-31) or was canceled. A Cancel button for the running load or rebuild (beside Upload on the upload page), or else a background build, which asks first (P-36; 2.4, Canceling); none while an ended job is only being finished. A canceled job has a pill and a stage box of its own, in neutral colors. An HTML fragment for htmx requests (`HX-Request`), which polls itself while a job runs, and then until uploads can start again, with a line saying what's being deleted (2.4, Replacing the served load) (a poll that finds that over gets `HX-Redirect` to a fresh GET of the page it's on, the upload page if `HX-Current-URL` has its path, else the status page; `static/job-status.js` then stops the polls, as a later poll's redirect would abort the fresh page's navigation, #203; the upload page is updated in place instead, below), and while a background build runs, with `?background`, or while the upload page sends its form, with `?uploading`, neither of which gets a redirect; else a page, which polls the same way, or refreshes itself as long if JS is off (P-5). When the site serves another load than the latest, as while one runs, or once one failed or was canceled, that load is shown below it, under a heading that says until when it's served: its start, times, stepper, file, triples and imports, and "After publishing", which is about it. On a phone, its stepper is a plain list. What's open or closed in the status, such as its imports or a help box, stays so as polls replace it. If the site serves none, a line says so (P-86, P-36). A client that accepts JSON and not HTML gets the latest job's `generation`, `stage`, `running`, `failed_stage` and `reason`, and the `served_generation` (null if none can be served), with which `browl demo` waits for the load it started (P-86) |
 | `admin/cancel` | _(P-36)_ A POST from the status's Cancel button, with what it was shown for (`kind`, `generation`, `stays_available`; 2.4, Canceling). With JS, htmx sends it, and swaps in the status, so the upload page keeps the file chosen; a refusal's reason goes outside the status, whose polls would remove it. Without JS, it's sent without asking, as Remove is, and redirects to the status page, or gets it as a 409 with the reason |
 | `admin/users` | _(P-23, P-72)_ Everyone with a role ([2.11](#211-authentication-and-admins)): a form to add a user, as an admin or not, and a list of them, each but a seed admin with buttons to change their role (a POST to `admin/users/role`) and to remove them (a POST to `admin/users/remove`) |
-| `admin/tokens` | _(P-33, P-72, P-73)_ For every user, not only admins: their own API tokens, or for an admin, everyone's ([2.11](#211-authentication-and-admins)). It has a form to create one, for an admin also for a user or a service, which the response shows once, and a list of them, with each one's type and when it was created and last used, and Revoke on those the viewer controls (a POST to `admin/tokens/revoke`, which asks first, as Remove on the users page does). With `AUTH_DISABLED`, a token could have no owner or issuer, so none is made |
+| `admin/tokens` | _(P-33, P-72, P-73)_ For every user, not only admins: their own API tokens, or for an admin, everyone's ([2.11](#211-authentication-and-admins)). It has a form to create one, for an admin also for a user or a service, which the response shows once, and a list of them, with each one's type and when it was created and last used, and Revoke on those the viewer controls (a POST to `admin/tokens/revoke`, which asks first, as Remove on the users page does). Below it are the connected AI assistants, each with Disconnect likewise (a POST to `admin/tokens/disconnect`) _(P-92)_. With `AUTH_DISABLED`, a token could have no owner or issuer, so none is made |
 | `admin/docs`, `admin/openapi.json` | FastAPI's API docs (Swagger UI only, no ReDoc), as admin routes, so admin sign-in covers them; moved from FastAPI's default root paths, where they would shadow ontology entities. Swagger UI loads its assets from a CDN at an exact pinned version: an accepted exception to the no-CDN rule ([2.2](#22-libraries-and-components)), for admin pages and the public API docs, `api/v1/docs`, only, checked by Subresource Integrity (P-5, P-33) |
 | `api/v1/…` | JSON API (U-42, P-33), below |
 | `health` | Liveness check for the container; also reports whether Fuseki answers |
@@ -4232,7 +4258,7 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 While there's no ontology the site can serve (2.4, Replacing the served load), every other URL (the ontology's pages,
 the other routes above, and paths nothing serves) gets the "loading" page if a load job runs, else the "not available"
 page (U-16). With one, every URL is served as usual, whatever the latest job does. `health`, `static/…`, `admin/…`,
-`load-progress`, `api-access`, and the API's `info`, docs and `users` routes are exempt. Both pages are 503 Service
+`load-progress`, `api-access/…`, and the API's `info`, docs and `users` routes are exempt. Both pages are 503 Service
 Unavailable with `Cache-Control: no-store`, so crawlers and caches treat the outage as temporary and keep the URLs. The
 loading page adds `Retry-After`, and at the same interval htmx polls `load-progress` for its progress, swapping it in
 place. Once a poll finds the site would no longer serve "loading" (no job runs, or the served load's derived database is
@@ -4718,6 +4744,7 @@ go into this document.
 | P-75 | A public page that says how to get API access, by who's viewing, with a contact the operator can set; linked from every page's navigation bar, the API's docs and its refusals; where an account with no role lands on signing in (2.9, 2.11, 2.12, 2.13) | U-60, O-14 | P-72, P-73 | Done | [#358](https://github.com/jclerman/browl/issues/358) |
 | P-76 | An MCP endpoint for the read-only API: seven tools for AI assistants, with access by API token, and a public page that documents them (2.2, 2.11, 2.13) | U-61 | P-75, P-90 | Done | [#359](https://github.com/jclerman/browl/issues/359) |
 | P-92 | Connecting AI assistants to the MCP endpoint by signing in, with OAuth; the connected assistants on the API tokens page (2.11, 2.13) | U-63 | P-76 | Done | [#416](https://github.com/jclerman/browl/issues/416) |
+| P-95 | Tabs for the API section, so that every user finds their API tokens and connected AI assistants by the navigation bar; the tokens page at an address in the API section and one in the admin section, each keeping its own tabs (2.11, 2.13) | U-66 | P-92 | Done | [#421](https://github.com/jclerman/browl/issues/421) |
 
 ### Phase 6: Hardening
 

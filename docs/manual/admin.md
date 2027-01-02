@@ -25,9 +25,9 @@ menu).
 Choose **Sign in** in the navigation bar and sign in with Google. If your browser is signed in to several Google
 accounts, Google asks which; choose the one your operator or another admin listed. A signed-in account that isn't an
 admin's is refused the admin pages. Signing in opens the Upload page for an admin. A user who isn't an admin returns to
-the page they were on; their one page here is [API tokens](#the-json-api-and-its-tokens), linked from the **API access**
-page (**API** in the navigation bar). An account that no one has added goes to the API access page, which says how to get
-access.
+the page they were on; their tokens and connected AI assistants are under **API** in the navigation bar, on the
+[**Tokens & Connections**](#the-json-api-and-its-tokens) tab. An account that no one has added goes to the API access
+page, which says how to get access.
 
 A sign-in lasts 12 hours. **Sign out** in the navigation bar ends your sign-ins on every device.
 
@@ -234,8 +234,8 @@ who added them and when.
   doesn't bring the tokens back.
 
 The tokens an admin issued to services and other users keep working when they stop being an admin or are removed. The
-page tells you how many there are before you confirm. If they may have kept a copy of one, revoke it on the **API
-tokens** page, and issue another.
+page tells you how many there are before you confirm. If they may have kept a copy of one, revoke it on the **Tokens &
+Connections** page, and issue another.
 
 If you give up your own admin role, or remove yourself, the admin pages refuse you from your next request, and only
 another admin can undo it.
@@ -312,8 +312,9 @@ bytes, or null if `0`) and how many they take (`bytes`), the most one page takes
 page wasn't kept as larger than that (`rejected`; each request counts), and its largest page's bytes (`largest`, null if
 it's empty). A load, or the `DELETE` above, empties the page cache and sets its counts to 0.
 
-Tokens are created on the **API tokens** page, by every user for themselves, and by admins for others too. Each has a
-type, which the page shows:
+Tokens are created on the **Tokens & Connections** page, by every user for themselves, and by admins for others too. Its
+tab is under **API** in the navigation bar, for everyone with access, and under **Admin** too, for admins. It's the same
+page in both places. Each token has a type, which the page shows:
 
 - **Read-only** tokens can use all the routes but those for admins.
 - **Read/write** tokens can use those as well: they manage users, and report and clear browl's caches. Only an admin can
@@ -346,7 +347,7 @@ After upgrading from a version without types, the tokens there were are read/wri
 working. If a script only reads, replace its token with a read-only one. Where you had given several tokens one label, all
 but one now have a number after it.
 
-![The API tokens page listing four tokens, each with its owner and type, created today, never used, with a Revoke button: indexer, a service token issued by admin@example.org, read-only; laptop, user@example.org's, issued by admin@example.org, read-only; ci, yours, read/write; and notebook, yours, read-only. Below, the form to create a token, with its four choices and the label, and the list of connected AI assistants, of which there are none](screenshots/admin-tokens.png)
+![The page titled API tokens and MCP connections, under the admin pages' tabs Upload, Status, Users and Tokens & Connections, listing four tokens, each with its owner and type, created today, never used, with a Revoke button: indexer, a service token issued by admin@example.org, read-only; laptop, user@example.org's, issued by admin@example.org, read-only; ci, yours, read/write; and notebook, yours, read-only. Below, the form to create a token, with its four choices and the label, and the list of connected AI assistants, of which there are none](screenshots/admin-tokens.png)
 
 While there's no ontology to serve, the API answers 503, but for `info`, the docs and the routes that manage users. If a
 load is running then, as during the first one, the response has `Retry-After`. A load that keeps the current ontology up
@@ -397,8 +398,8 @@ at once if many are waiting already; try again after the seconds in its `Retry-A
 ## Connected AI assistants
 
 Users can [connect an AI assistant by signing in](user.md#give-it-access-by-signing-in), instead of using a token. The
-API tokens page lists the connected assistants below the tokens: you see everyone's, and can disconnect your own and
-those of users who aren't admins. Each is named by the site it's from, such as `claude.ai`.
+**Tokens & Connections** page lists the connected assistants below the tokens: you see everyone's, and can disconnect
+your own and those of users who aren't admins. Each is named by the site it's from, such as `claude.ai`.
 
 An assistant can only read the ontology, through the MCP server, whatever its user's role. Removing a user disconnects
 their assistants at once.
@@ -408,20 +409,21 @@ their assistants at once.
 You can give someone a working token, without their having to sign in first:
 
 1. Add them on the **Users** page ([above](#managing-users)), if they aren't there yet.
-2. On the **API tokens** page, choose **A user's, read-only**. Under it, choose the user: type part of their address to
-   narrow the list, whose best match is first, and press Enter to choose it. The list has only users who aren't admins.
+2. On the **Tokens & Connections** page, choose **A user's, read-only**. Under it, choose the user: type part of their
+   address to narrow the list, whose best match is first, and press Enter to choose it. The list has only users who
+   aren't admins.
 3. Give the token a label, which none of their other tokens has, and choose **Create**.
 4. Copy the token and send it to them. It isn't shown again, to you or to them.
 
-![The API tokens page just after creating a token labeled laptop for user@example.org: the new token, browl_ and a UUID, in a box that says whose it is, that it's read-only, to copy it now as it isn't shown again, and to send it privately, above the list of tokens](screenshots/admin-tokens-created.png)
+![The Tokens & Connections page just after creating a token labeled laptop for user@example.org: the new token, browl_ and a UUID, in a box that says whose it is, that it's read-only, to copy it now as it isn't shown again, and to send it privately, above the list of tokens](screenshots/admin-tokens-created.png)
 
 **Send it safely.** Anyone who has the token can use it. Send it in a way that only they can read and that keeps no
 copy, such as a password manager's share or a one-time secret link, rather than in an email, a ticket or a shared
 channel. Don't keep a copy yourself. If it may have been seen, revoke it and create another.
 
-The token is theirs. They see it on their own API tokens page, with your address as who issued it, and can revoke it.
-It counts among the 100 tokens they can have, and it's deleted when they're removed. It isn't affected if you leave. If
-they're made an admin, only they can revoke it from then on.
+The token is theirs. They see it on their own **Tokens & Connections** page, with your address as who issued it, and can
+revoke it. It counts among the 100 tokens they can have, and it's deleted when they're removed. It isn't affected if you
+leave. If they're made an admin, only they can revoke it from then on.
 
 ## Managing users with a script
 
@@ -442,8 +444,8 @@ the admin pages for those. Creating a token for someone who isn't a user is refu
 `+` of an address as `%2B`.
 
 **If a read/write token leaks**, revoking it isn't enough: the users and tokens created with it go on working. Look on
-the **Users** and **API tokens** pages for any that you don't recognize, and remove or revoke them. Those created with
-your token are listed as added or issued by you.
+the **Users** and **Tokens & Connections** pages for any that you don't recognize, and remove or revoke them. Those
+created with your token are listed as added or issued by you.
 
 For example, this Python script adds a user, unless they have access already, creates a token for them, and prints it:
 
