@@ -17,7 +17,16 @@ from browl.derived import NotCurrentError
 from browl.enums import EntityType, SearchMatchedBy
 from browl.pager import page_count
 from browl.rdf import IRI
-from browl.search import MAX_CHUNKS, MAX_QUERY_CHARS, SearchHit, SearchQuery, SearchResults
+from browl.search import (
+    MAX_CHUNKS,
+    MAX_QUERY_CHARS,
+    SearchBusyError,
+    SearchHit,
+    SearchQuery,
+    SearchResults,
+    SearchTooLongError,
+    SearchUnavailableError,
+)
 from browl.search_page import (
     COUNT_TO,
     LAST_PAGE,
@@ -29,7 +38,7 @@ from browl.search_page import (
     named_hit,
     value_offset,
 )
-from tests.helpers import Elements, TestClient, derived_stage, make_app
+from tests.helpers import Elements, TestClient, derived_stage, fail_with, make_app
 from tests.test_trees import loaded
 
 pytestmark = pytest.mark.usefixtures("data_dir")
@@ -907,6 +916,25 @@ def test_any_order_too_many_words(client: TestClient) -> None:
     assert f"A search in any order takes at most {MAX_CHUNKS} different words." in page.text
     assert "No matches" not in page.text
     assert [label for label, _, _ in word_order(page.text)] == ["As typed", "Any"]
+
+
+@pytest.mark.parametrize("error", [SearchBusyError, SearchTooLongError])
+def test_any_order_unavailable(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, error: type[SearchUnavailableError]
+) -> None:
+    """Check that a search that can't be answered now says so: the page with 503 and its form as asked."""
+    monkeypatch.setattr(client.app.state.search, "search", fail_with(error()))
+    chosen = [("q", "muscle heart"), ANY_ORDER, ("type", "class"), ("deprecated", "false")]
+    page = fetch(client, chosen)
+    assert (page.status_code, page.headers["Retry-After"], page.headers["Cache-Control"]) == (503, "5", "no-store")
+    assert str(error()) in page.text and "No matches" not in page.text
+    assert 'value="muscle heart"' in page.text and 'name="match" value="any-order"' in page.text
+    assert re.search(r'name="type" value="class" form="site-search" checked', page.text)
+    assert re.search(r'name="deprecated" value="false"[^>]* checked', page.text)
+    suggestions = fetch(client, [*chosen, ("suggest", "1")])
+    assert (suggestions.status_code, suggestions.headers["Cache-Control"]) == (200, "no-store")  # htmx shows only 200
+    assert f'aria-disabled="true" aria-selected="false">{error()}</li>' in suggestions.text
+    assert "All results…" in suggestions.text
 
 
 def test_any_order_past_last_page(client: TestClient) -> None:

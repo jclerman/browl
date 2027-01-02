@@ -8,7 +8,7 @@
   <a role="option" id="search-option-{{ loop.index0 }}" aria-selected="false" class="hit" href="{{ hit.link.href }}" tabindex="-1">{{ hit_row(hit) }}</a>
 </li>
 {% else %}
-<li role="option" id="search-option-none" class="option-none" aria-disabled="true" aria-selected="false">{{ nothing_found(reordered, max_words) }}</li>
+<li role="option" id="search-option-none" class="option-none" aria-disabled="true" aria-selected="false">{{ nothing_found(reordered, max_words, unavailable) }}</li>
 {% endfor %}
 {# The last row: the full results, and for a text of several words, or while any order is on, the word order (U-65): an
    option, as a listbox holds nothing else, that switches it (`static/search.js`). The results page has the same control

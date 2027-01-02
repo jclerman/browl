@@ -181,6 +181,10 @@ Tooling and code conventions are in [`CODING-STANDARDS.md`](CODING-STANDARDS.md)
    │  │ the OWLAPI parses the triples fetched for    │  │
    │  │ one panel; the worker converts them to nodes │  │
    │  └──────────────────────────────────────────────┘  │
+   │  ┌──────────────────────────────────────────────┐  │
+   │  │ search workers (SEARCH_WORKERS processes):   │  │
+   │  │ searches of several words in any order       │  │
+   │  └──────────────────────────────────────────────┘  │
    │  subprocesses: Jena's TDB2 loader, riot            │
    └──────┬───────────────────────┬─────────────────────┘
           │ SPARQL and admin      │ tool runs over a Unix
@@ -222,7 +226,8 @@ Tooling and code conventions are in [`CODING-STANDARDS.md`](CODING-STANDARDS.md)
   a subprocess, building the store for each load. _(Q7c)_ So does a Python process that builds the trie of names
   (2.5, The mentions' trie).
 - **One server worker process.** Concurrency comes from async request handling: SPARQL calls use an async HTTP client,
-  and OWLAPI calls run in render workers (Isolating page work, below). Before P-35 they ran on one thread of the web
+  OWLAPI calls run in render workers (Isolating page work, below), and the searches that are mostly Python in search
+  workers ([2.6](#26-search), Any order). Before P-35 they ran on one thread of the web
   process: parallel threads gave no extra throughput, because each render alternates Java and Python work, and
   Python's GIL serializes the Python part ([S-1 findings](../research/S-1/README.md)).
 - **Isolating page work** (N-6, P-35): a page's ontology content can be crafted, and in one worker process a slow
@@ -236,7 +241,8 @@ Tooling and code conventions are in [`CODING-STANDARDS.md`](CODING-STANDARDS.md)
     lines (linear in the reply, which is capped) and the frame's sections, whose order needs the derived database's
     names. That rendering stays in the web process by choice: it grows only with the reply, which the cap bounds, and
     moving it into the worker would mean reworking frames and templates to carry those names. The pool is browl's own
-    (`RenderPool`): `ProcessPoolExecutor` breaks the whole pool when one of its processes is killed. The app starts it
+    (`RenderPool`, on `browl.worker_pool.WorkerPool`, which the search workers' pool shares): `ProcessPoolExecutor`
+    breaks the whole pool when one of its processes is killed. The app starts it
     at startup, and waits until its workers are ready. A worker runs Python isolated (`python -I`), so neither the
     working directory nor `PYTHONPATH` is on its path, and on Linux the kernel kills it if the web process ends
     (`PR_SET_PDEATHSIG`), so one stuck in Java doesn't outlive it; the pool waits for every worker it killed when it
@@ -1866,6 +1872,23 @@ default.
   influenza a" on NCBITaxon, which 112,729 of its entities match. That's over N-2's 100 ms, which is for the
   autocomplete as typed; there, any order is the visitor's choice. A full-text index would be faster for common words,
   but it would have to be built and kept for this option alone.
+- **In worker processes** (`browl.search_pool`, `browl.search_worker`): such a search is mostly Python, which holds the
+  GIL, so in threads a few at once slowed each other far more than in proportion (4 took 7 to 10 s each), and filled the
+  thread pool that every other read uses. So those of several chunks run in _search workers_. Every other search stays
+  in the thread pool, as it's mostly SQLite, which releases the GIL.
+  - **How many:** one fewer than the CPUs that the process may use, at least one (`SEARCH_WORKERS`), as each keeps a CPU
+    busy while it searches. The default sees a cpuset, but not a CPU quota (`docker run --cpus`, Kubernetes' CPU limit).
+    A worker takes about 40 MB, and about 100 MB after large searches; one past 300 MB is replaced.
+  - **Waiting:** a search waits only if every worker is busy, and is refused only if that lasts `SEARCH_WAIT_S`. How many
+    wait isn't limited, as one that waits costs little.
+  - **Stopping:** `SEARCH_DEADLINE_S` ends a search that runs away; the slowest real one took 2.3 s on 2 CPUs. A search
+    whose client has gone, as when the next keystroke's replaces it, is dropped if it's waiting. If it's running, it's
+    stopped once it has run for 0.5 s (`FINISH_S`): stopping it means killing its worker, and starting another takes 0.2
+    to 0.5 s. Starlette doesn't cancel a request whose client has gone, so `while_connected` watches for that, for the
+    page, the suggestions, the API and the MCP endpoint.
+  - **The process** is as a render worker's (2.1, Isolating page work): JSON in frames, isolated Python, a scrubbed
+    environment and light imports. It opens the derived database for each search, with the checks the web process
+    makes, and closes it after, so it never keeps a deleted generation's file, and its disk space.
 
 **Normalization:** Unicode NFKD, accents removed, case folded, leading whitespace removed. The same function is used
 at index and query time. Runs of combining marks are cut to 30 first (`browl.names.MAX_MARKS`, as Unicode's Stream-Safe
@@ -3482,6 +3505,9 @@ too (P-38), and the JSON API's (P-33).
     in the Results heading's row and among the suggestions, if the text has several words or any order is on. A hit's
     mark is then the text as a phrase, if the value has it, else each word. One word matches as typed, even partly
     typed. If any order finds nothing, a note says that each word must be complete, or that there are too many.
+    - **If it can't be answered now** (2.6, Any order), a message says that search is busy, or that it took too long: in
+      place of the results, on a page with status 503 that keeps the text and filters, or as the suggestions' disabled
+      option, with status 200, as htmx shows no other.
     - **On the results page** its choices are links, so they work without JS, and keep the filters searched with. If
       the text as typed finds nothing, the note that says so links to any order too.
     - **Among the suggestions** it's an option, as a listbox can hold no other control, at the end of the row of "All
@@ -4026,7 +4052,7 @@ programs use the API:
 - **Logging.** Each creation and revocation is logged with who did it (an account, or the API token used), and the
   token's number, label, owner and issuer, never the token. The label is quoted with any quotes in it escaped, so it
   can't pass for another owner. `browl.logs` sets up logging for the app, whose own lines uvicorn wouldn't show from
-  INFO, and for the render workers and the sandbox.
+  INFO, and for the render and search workers and the sandbox.
 - **With `AUTH_DISABLED`**, everyone is an admin, and no tokens are made or revoked, whoever they're for. The API's
   token routes answer 409; its users routes work, as the users page does.
 - **Not included:** self-service sign-up, tokens that expire, permissions by route, a setting that seeds users who aren't
@@ -4153,6 +4179,8 @@ validated at startup (`browl/settings.py`). Lists and mappings are given as JSON
 | `RDF_MAX_BYTES` | `8000000` (P-65) | the most N-Triples an entity's RDF may come to; a larger one gets 500, naming the whole ontology's download. Raise `FUSEKI_HEAP` with it (2.8, An entity's RDF) |
 | `RENDER_WORKER_HEAP` | `64m` (P-35) | each render worker's JVM heap |
 | `RENDER_WORKER_MAX_RSS` | `300m` (P-35) | a render worker whose RSS passes it is replaced after its render; workers settle at about 210–230 MB |
+| `SEARCH_WORKERS` | one fewer than the CPUs the process may use, at least `1` (P-94) | how many search workers (2.6, Any order); a CPU quota isn't seen |
+| `SEARCH_WAIT_S`, `SEARCH_DEADLINE_S` | `5`, `15` (P-94) | the longest a search of several words in any order waits for a free search worker, and then may take |
 | `FUSEKI_URL` | `http://fuseki:3030` | Fuseki's address on the Compose network |
 | `ROBOT_JAR` | `/opt/robot/robot.jar`, where the app image installs it | used both on the app's classpath and for reasoning subprocesses. With `SANDBOX_SOCKET`, the sandbox runs the command the app builds, so this path, and `JAVA_HOME`'s Java, must exist in the sandbox's image too; the app's image has both |
 | `JENA_HOME` | `/opt/jena`, where the app image installs it | Jena's command-line tools: the TDB2 loader, and `riot` to list imports and convert downloads (P-65) |
@@ -4408,7 +4436,8 @@ Settled in P-33:
   labeled "chest wall", or the query is the entity's CURIE or IRI (2.6, CURIEs and IRIs), which comes first; `phrase`
   adds prefix matches, whose last word may be partly typed, CURIEs that start with the query, and CURIEs whose local
   part or prefix does, as the web search shows; `any-order` finds the query's words in any order, each complete (2.6,
-  Any order), and more than 10 are refused (400) _(P-94)_. `all`, `phrase`'s name up to 0.4.0, is still accepted, as
+  Any order), and more than 10 are refused (400) _(P-94)_; if the search workers are busy for too long, or the search
+  takes too long, the answer is 503, with `Retry-After`. `all`, `phrase`'s name up to 0.4.0, is still accepted, as
   deprecated. `type=` and `property=` (repeated, at most `MAX_SEARCH_PROPERTIES`, 100, else 400) filter as in U-10, and
   with no `property=` the same properties are searched as by the web search. `deprecated=true|false` filters as on the
   entity lists (U-57). `q=` is required: `entities` lists entities without text. Any other parameter is refused (400),
@@ -4608,7 +4637,8 @@ the older ones that open with a handshake.
     those couldn't be read, it gives the other, and says that the page is incomplete and to ask for it again.
   - Links are absolute because the request says so (`browl.pages.make_links_absolute`), where every link is made.
   - `search` matches words in any order with `any_order` _(P-94)_, and a search of several words that finds nothing
-    without it says to try it, so that an assistant doesn't take "lung lobe" to be missing.
+    without it says to try it, so that an assistant doesn't take "lung lobe" to be missing. One that the API would
+    answer with 503 is an error that says to try again.
   - An error says what to try next, and nothing of the server's internals: an unexpected one is only logged. An argument
     that a tool doesn't have is refused, as the API refuses an unknown parameter.
 - **Access.** It takes API tokens of any type, by the API's own check (`browl.api_tokens.token_access`), and the access

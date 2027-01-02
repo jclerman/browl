@@ -36,10 +36,12 @@ from browl.pages import (
 )
 from browl.precache.values import PROSE_PROPERTIES
 from browl.rdf import IRI
+from browl.requests_in_progress import while_connected
 from browl.search import (
     MAX_CHUNKS,
     MAX_OFFSET,
     MAX_QUERY_CHARS,
+    RETRY_AFTER_S,
     SEARCH_LIMIT,
     CommonValue,
     SearchBackend,
@@ -48,6 +50,7 @@ from browl.search import (
     SearchProperty,
     SearchQuery,
     SearchResults,
+    SearchUnavailableError,
     chunk_matches,
     chunks,
     reorderable,
@@ -749,6 +752,9 @@ async def search_page(request: Request) -> Response:
     A blank query finds nothing: the fragment is then empty, and the page shows only its form, or with a filter by type
     or deprecation, a list of the entities it allows (`read_listing`). A query that names one entity exactly, by its
     CURIE or IRI, opens its page instead of the results page (`named_hit`).
+
+    A search that can't be answered now gets the page that says so, with its form as asked, and status 503. The fragment
+    says so too, but with 200, as htmx shows no other.
     """
     settings: Settings = request.app.state.settings
     names = name_properties(settings)
@@ -788,8 +794,12 @@ async def search_page(request: Request) -> Response:
     if (redirect := first_page_redirect(request, asked.page, first)) is not None:
         return redirect
     results = SearchResults((), more=False)  # the page's form alone
+    unavailable: str | None = None
     if not asked.blank and not asked.too_many_words:
-        results = await backend.search(generation, query)
+        try:
+            results = await while_connected(request, backend.search(generation, query))
+        except SearchUnavailableError as error:
+            unavailable = str(error)
     root = link_root(request.scope)
     named = named_hit(results.hits) if not asked.suggest and asked.page == 1 else None
     if named is not None:  # read only its link, not the other hits'
@@ -825,10 +835,12 @@ async def search_page(request: Request) -> Response:
         "word_orders": orders,
         "reordered": asked.reordered,
         "max_words": MAX_CHUNKS if asked.too_many_words else None,
+        "unavailable": unavailable,
     }
     if asked.suggest:
         context = {"hits": hits, "blank": False, "all_results": first, **order}
-        return templates.TemplateResponse(request, "search_suggestions.html", context, headers=PANEL_HEADERS)
+        headers = PANEL_HEADERS if unavailable is None else {**PANEL_HEADERS, "Cache-Control": "no-store"}
+        return templates.TemplateResponse(request, "search_suggestions.html", context, headers=headers)
     pages, more = _pages(results.count) if listing is None else (listing.pages, False)
     # None past the last page, which has no more results.
     pager = None
@@ -858,4 +870,7 @@ async def search_page(request: Request) -> Response:
         "try_any_order": asked.reorderable and not asked.any_order and not asked.offset,
         "max_query_chars": MAX_QUERY_CHARS,
     }
-    return templates.TemplateResponse(request, "search.html", context)
+    if unavailable is None:
+        return templates.TemplateResponse(request, "search.html", context)
+    headers = {"Retry-After": str(RETRY_AFTER_S), "Cache-Control": "no-store"}
+    return templates.TemplateResponse(request, "search.html", context, status_code=503, headers=headers)

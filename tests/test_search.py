@@ -657,13 +657,13 @@ async def test_backend_reads_fixed_once(data_dir: Path, monkeypatch: pytest.Monk
     settings = make_settings()
     await build(settings, [("x", LABEL, LABEL, '"apple"@en')])
     reads = []
-    read = search_module._Fixed.read
+    read = search_module.Fixed.read
 
-    def counted(connection: sqlite3.Connection) -> search_module._Fixed:
+    def counted(connection: sqlite3.Connection) -> search_module.Fixed:
         reads.append(1)
         return read(connection)
 
-    monkeypatch.setattr(search_module._Fixed, "read", counted)
+    monkeypatch.setattr(search_module.Fixed, "read", counted)
     reader = DerivedReader(settings.data_dir, build_keys(settings, HOOKS_USED))
     backend = SqliteSearch(reader)
     try:
@@ -1305,7 +1305,7 @@ async def test_prefix_counts_read_once(data_dir: Path, monkeypatch: pytest.Monke
     settings = make_settings()
     await build_ids(settings, [(f"{EX}heart", "Class")])
     with closing(connect(settings, 1, HOOKS_USED)) as connection:
-        fixed = search_module._Fixed.read(connection)
+        fixed = search_module.Fixed.read(connection)
         monkeypatch.setattr(search_module, "Counter", None)
         hits = search(connection, query(settings, "RDF"), fixed).hits  # matched with case ignored
     assert [hit.value for hit in hits] == ["rdfs:label"]

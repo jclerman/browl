@@ -58,15 +58,18 @@ from browl.overview import read_annotations_panel, read_axioms_panel, read_equiv
 from browl.pager import PageNotFoundError, page_count
 from browl.pages import TREES, TreePage, links_root, read_derived
 from browl.rdf import IRI
+from browl.requests_in_progress import while_connected
 from browl.search import (
     MAX_CHUNKS,
     MAX_COUNT,
     MAX_LIMIT,
     MAX_OFFSET,
     MAX_QUERY_CHARS,
+    RETRY_AFTER_S,
     SearchBackend,
     SearchMatch,
     SearchQuery,
+    SearchUnavailableError,
     chunks,
     encodable,
 )
@@ -588,7 +591,13 @@ async def read_searchable(
 
 
 async def read_search(request: Request, state: JobState, params: SearchParams) -> SearchPage:
-    """Return a page of search results, best first, each with the value and property it matched through."""
+    """Return a page of search results, best first, each with the value and property it matched through.
+
+    Raises:
+        ReadError: 400, the parameters aren't valid together; 404, the page is past the last; 503, the search can't be
+            answered now.
+        ClientDisconnect: The client has gone.
+    """
     offset = (params.page - 1) * params.page_size
     if offset > MAX_OFFSET:
         raise bad(f"Search can't page past its first {MAX_OFFSET} results.")
@@ -618,7 +627,11 @@ async def read_search(request: Request, state: JobState, params: SearchParams) -
     labels = {each.iri: each.label for each in await read_searchable(request, state, names, include_empty=bool(chosen))}
     if unknown := sorted(chosen - set(labels)):
         raise bad(f"Search has no such property: {', '.join(unknown)}.")
-    results = await backend.search(generation, query)
+    try:
+        results = await while_connected(request, backend.search(generation, query))
+    except SearchUnavailableError as error:
+        headers = {"Retry-After": str(RETRY_AFTER_S)}
+        raise ReadError(status.HTTP_503_SERVICE_UNAVAILABLE, str(error), headers=headers) from error
     count = 0 if results.count is None or not normalize(params.q) else results.count
     exact = count < MAX_COUNT
     if exact and params.page > page_count(count, params.page_size):

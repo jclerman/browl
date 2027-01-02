@@ -510,7 +510,16 @@ class SearchablePropertiesParams(BaseModel):
     )
 
 
-@router.get("/search")
+@router.get(
+    "/search",
+    responses={
+        status.HTTP_503_SERVICE_UNAVAILABLE: {
+            "model": ErrorMessage,
+            "description": "No ontology is ready, the server is busy with other searches in any order, or the search"
+            " took too long",
+        }
+    },
+)
 async def search(request: Request, params: Annotated[SearchParams, Query()]) -> SearchPage:
     """Return a page of search results, best first, each with the value and property it matched through.
 
@@ -523,6 +532,9 @@ async def search(request: Request, params: Annotated[SearchParams, Query()]) -> 
     one, in name order.
 
     The total counts at most `MAX_COUNT` results, and paging stops `MAX_OFFSET` results deep.
+
+    Searches of several words with `match=any-order` may have to wait for others to finish. If one has to wait too long,
+    or takes too long itself, the answer is 503, with `Retry-After`.
     """
     return await read_search(request, await request.app.state.jobs.current(), params)
 

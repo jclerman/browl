@@ -82,7 +82,17 @@ from browl.pages import CONTENT_SECURITY_POLICY, MAX_NAME_CHARS, RETRY_AFTER_S, 
 from browl.precache.values import IAO, OBO_IN_OWL
 from browl.rdf import IRI, RDFS
 from browl.render import FailureKey
-from browl.search import MAX_CHUNKS, MAX_OFFSET, MAX_QUERY_CHARS, CommonValue, SearchQuery, SearchResults
+from browl.search import (
+    MAX_CHUNKS,
+    MAX_OFFSET,
+    MAX_QUERY_CHARS,
+    CommonValue,
+    SearchBusyError,
+    SearchQuery,
+    SearchResults,
+    SearchTooLongError,
+    SearchUnavailableError,
+)
 from browl.swagger_ui import SWAGGER_UI_URL
 from browl.usage_tab import PAGE_USAGES, POLL_S, UsageGroup, UsageTab
 from browl.usages import OneSubject
@@ -90,6 +100,7 @@ from tests.helpers import (
     AUTH_ON,
     TestClient,
     derived_stage,
+    fail_with,
     make_app,
     no_value_annotations,
     sign_in_as,
@@ -1974,6 +1985,17 @@ def test_search_any_order(client: TestClient) -> None:
     assert get(client, "search", q="wal heart", match="any-order")["items"] == []
     words = " ".join(f"w{n}" for n in range(MAX_CHUNKS + 1))
     assert f"at most {MAX_CHUNKS} different words" in error(client, "search", 400, q=words, match="any-order")
+
+
+@pytest.mark.parametrize("unavailable", [SearchBusyError(), SearchTooLongError()])
+def test_search_unavailable(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, unavailable: SearchUnavailableError
+) -> None:
+    """Check that a search that can't be answered now gets 503, with when to try again."""
+    monkeypatch.setattr(client.app.state.search, "search", fail_with(unavailable))
+    response = client.get(f"{API}/search", params={"q": "wall heart", "match": "any-order"})
+    assert (response.status_code, response.headers["Retry-After"]) == (503, "5")
+    assert response.json() == {"detail": str(unavailable)}
 
 
 def test_search_too_long_not_split(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

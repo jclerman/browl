@@ -311,7 +311,7 @@ def test_startup_starts_render_pool(monkeypatch: pytest.MonkeyPatch, robot_jar: 
     settings = make_settings(
         {"ROBOT_JAR": str(robot_jar), "RENDER_WORKERS": "2", "RENDER_WORKER_HEAP": "48m", "RENDER_WORKER_MAX_RSS": "1g"}
     )
-    app = create_app(settings)
+    app = create_app(settings, search_workers=False)
     with TestClient(app):
         assert isinstance(app.state.sparql, FusekiClient)
         assert isinstance(app.state.fuseki_http, httpx2.AsyncClient)
@@ -327,7 +327,7 @@ def test_startup_fails_without_robot_jar(tmp_path: Path) -> None:
     """Check that the app doesn't start when ROBOT_JAR doesn't exist."""
     with (
         pytest.raises(FileNotFoundError, match="ROBOT_JAR"),
-        TestClient(create_app(make_settings({"ROBOT_JAR": str(tmp_path / "robot.jar")}))),
+        TestClient(create_app(make_settings({"ROBOT_JAR": str(tmp_path / "robot.jar"), "SEARCH_WORKERS": 1}))),
     ):
         pass
 

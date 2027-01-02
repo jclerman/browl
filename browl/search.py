@@ -26,9 +26,13 @@ from browl.rdf import IRI
 
 if TYPE_CHECKING:
     from browl.precache.core import PreCacheContext
+    from browl.search_pool import SearchPool
 
 type SearchMatch = Literal["exact", "phrase", "any-order"]
 """How a query's text matches values (`SearchQuery.match`)."""
+
+RETRY_AFTER_S = 5
+"""The `Retry-After` of a search that can't be answered now (`SearchUnavailableError`), in seconds."""
 
 SEARCH_LIMIT = 10
 """How many results a query returns by default."""
@@ -241,16 +245,38 @@ class SearchResults:
     count: int | None = None
 
 
+class SearchUnavailableError(Exception):
+    """A search can't be answered now, though another could be; its message is for whoever searched."""
+
+
+class SearchBusyError(SearchUnavailableError):
+    """Too many searches are running."""
+
+    def __init__(self) -> None:
+        """Say so."""
+        super().__init__("Search is busy. Try again in a moment.")
+
+
+class SearchTooLongError(SearchUnavailableError):
+    """A search was stopped, as it took too long."""
+
+    def __init__(self) -> None:
+        """Say so."""
+        super().__init__("The search took too long. Try again, or use less common words.")
+
+
 class SearchBackend(ABC):
     """A search engine: indexes the annotation values during pre-caching, and answers queries (N-5).
 
     Args:
         reader: Reads the derived database.
+        pool: Runs the slow searches in worker processes; without one, they run where the others do.
     """
 
-    def __init__(self, reader: DerivedReader) -> None:
-        """Read through the reader."""
+    def __init__(self, reader: DerivedReader, pool: "SearchPool | None" = None) -> None:
+        """Read through the reader, and the pool if there's one."""
         self.reader = reader
+        self.pool = pool
 
     @staticmethod
     @abstractmethod
@@ -263,6 +289,7 @@ class SearchBackend(ABC):
 
         Raises:
             NotCurrentError: The generation's derived database isn't current.
+            SearchUnavailableError: It can't be answered now.
         """
 
     @abstractmethod
@@ -277,14 +304,16 @@ class SearchBackend(ABC):
 class SqliteSearch(SearchBackend):
     """Search over the derived database's `search_value` table, keyed in ranking order (DESIGN.md §2.6).
 
-    What every query reads alike (`_Fixed`) is read once per generation and kept for the newest: a generation's
-    derived database never changes once it's current, and only a current one is read.
+    What every query reads alike (`Fixed`) is read once per generation and kept for the newest: a generation's
+    derived database never changes once it's current, and only a current one is read. A query of several words in any
+    order runs in the pool, if there's one, as it's mostly Python; the others in the thread pool, as they're mostly
+    SQLite, which releases the GIL.
     """
 
-    def __init__(self, reader: DerivedReader) -> None:
-        """Read through the reader, with nothing kept yet."""
-        super().__init__(reader)
-        self._fixed = PerGeneration(_Fixed.read)
+    def __init__(self, reader: DerivedReader, pool: "SearchPool | None" = None) -> None:
+        """Read through the reader, and the pool if there's one, with nothing kept yet."""
+        super().__init__(reader, pool)
+        self._fixed = PerGeneration(Fixed.read)
 
     @staticmethod
     async def index(context: "PreCacheContext") -> None:
@@ -298,6 +327,8 @@ class SqliteSearch(SearchBackend):
 
     async def search(self, generation: int, query: SearchQuery) -> SearchResults:
         """Return a page of a query's results in a generation (`search`)."""
+        if self.pool is not None and len(query.chunks) > 1:
+            return await self.pool.search(generation, query)
         return await self.reader.read(
             generation, lambda connection: search(connection, query, self._fixed.get(generation, connection))
         )
@@ -762,7 +793,7 @@ def _any_order_matches(
         yield match._replace(iri=iri)
 
 
-def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | None" = None) -> SearchResults:
+def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "Fixed | None" = None) -> SearchResults:
     """Return a page of a query's results, ranked by §2.6, one per IRI with its best-matching value.
 
     Values rank by §2.6's rules, a word match as the normalized value from its word on. Values longer than `KEY_CHARS`
@@ -782,7 +813,7 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
     Args:
         connection: A connection to the derived database.
         query: The query.
-        fixed: What every query reads alike in the database, if it's been read (`_Fixed`); else it's read.
+        fixed: What every query reads alike in the database, if it's been read (`Fixed`); else it's read.
     """
     text = normalize(query.text)
     any_order = query.match == "any-order"
@@ -792,7 +823,7 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
     if not text:
         return SearchResults((), more=False, count=empty_count)
     if fixed is None:
-        fixed = _Fixed.read(connection)
+        fixed = Fixed.read(connection)
     lanes, places, iris = _lanes(fixed, query)
     common = _common(fixed, query, text, places, iris) if query.offset == 0 else ()
     kinds = [kind for kind in EntityType if query.types is None or kind in query.types]
@@ -897,7 +928,7 @@ class _Curie(NamedTuple):
 
 @dataclass(frozen=True)
 class _Prefixes:
-    """The site's CURIE prefixes (`prefix`), as search matches their names; built once per generation (`_Fixed`).
+    """The site's CURIE prefixes (`prefix`), as search matches their names; built once per generation (`Fixed`).
 
     A name is matched in NFKC, as is the text, so `rdf` in full-width letters is `rdf`. Case counts, but a name the text
     matches only with case ignored is taken if no other name differs from it only in case: `go` matches `GO`, unless
@@ -1120,7 +1151,7 @@ def _with_value(connection: sqlite3.Connection, match: _Match) -> _Match:
 
 
 @dataclass(frozen=True)
-class _Fixed:
+class Fixed:
     """What every query reads alike of a derived database, which never changes once built.
 
     Attributes:
@@ -1139,7 +1170,7 @@ class _Fixed:
     prefixes: _Prefixes
 
     @classmethod
-    def read(cls, connection: sqlite3.Connection) -> "_Fixed":
+    def read(cls, connection: sqlite3.Connection) -> "Fixed":
         """Read it from the database.
 
         A property's count of its sub-properties' values counts only name-like ones', which a search of it reaches.
@@ -1187,7 +1218,7 @@ def search_properties(connection: sqlite3.Connection, order: Sequence[str] = ())
     Those in the order come first, in it; then those searched by default; then the others; each group by label
     (`SearchProperty.label`), case ignored, then IRI.
     """
-    return [found for _, found in _walk(_Fixed.read(connection).properties, order)]
+    return [found for _, found in _walk(Fixed.read(connection).properties, order)]
 
 
 def _walk(properties: Iterable[tuple[int, SearchProperty]], order: Sequence[str]) -> list[tuple[int, SearchProperty]]:
@@ -1205,7 +1236,7 @@ type _Places = dict[int, tuple[int, bool]]
 """Each property a query searches, by id, with its place in the walk: its rank, and whether it's entailed."""
 
 
-def _lanes(fixed: _Fixed, query: SearchQuery) -> tuple[list[_Lane], _Places, dict[int, IRI]]:
+def _lanes(fixed: Fixed, query: SearchQuery) -> tuple[list[_Lane], _Places, dict[int, IRI]]:
     """Return the lanes the query's filters allow, in tier order, and the properties it searches, with their IRIs.
 
     Each chosen property's lanes take its place in the walk; with entailed values, so do its sub-properties' lanes,
@@ -1233,7 +1264,7 @@ def _lanes(fixed: _Fixed, query: SearchQuery) -> tuple[list[_Lane], _Places, dic
 
 
 def _common(
-    fixed: _Fixed, query: SearchQuery, text: str, places: _Places, iris: dict[int, IRI]
+    fixed: Fixed, query: SearchQuery, text: str, places: _Places, iris: dict[int, IRI]
 ) -> tuple[CommonValue, ...]:
     """Return the common values that match a normalized query, of the properties and types it searches.
 

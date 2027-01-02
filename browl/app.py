@@ -16,6 +16,7 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.requests import ClientDisconnect
 from starlette.routing import Route
 
 import browl
@@ -74,9 +75,11 @@ from browl.precache import stage as precache_stage
 from browl.precache.core import has_loaded_imports
 from browl.rate_limit import RateLimit
 from browl.render import Renderer, RenderPool
-from browl.requests_in_progress import RequestsInProgress, TrackRequests
+from browl.requests_in_progress import RequestsInProgress, TrackRequests, client_gone
+from browl.search_pool import SearchPool
 from browl.settings import Settings, load_settings
 from browl.static import VersionedStaticFiles
+from browl.tasks import task_group
 from browl.usage_tables import UsageTables
 from browl.usages import UsageCounts, ready_store
 
@@ -176,11 +179,13 @@ def create_app(
     renderer: Renderer | None = None,
     stages: Mapping[JobStage, StageFunction] | None = None,
     usage_tables: bool | None = None,
+    search_workers: bool = True,
 ) -> FastAPI:
     """Build the application, loading the settings from the environment, and setting up logging, unless they're given.
 
     On startup the app makes its process undumpable on Linux (`browl.prctl.forbid_inspection`), starts its render
-    workers (`app.state.renderer`, a `browl.render.RenderPool`; DESIGN.md §2.1), and waits until they're ready; it opens
+    workers (`app.state.renderer`, a `browl.render.RenderPool`; DESIGN.md §2.1) and its search workers
+    (`browl.search_pool.SearchPool`; §2.6, Any order), and waits until they're ready; it opens
     its Fuseki client, the load job runner (`app.state.jobs`) and the derived database's reader (`app.state.derived`,
     read through `browl.pages.read_derived`), and ends or limits the access of API tokens and connected AI assistants
     whose owners have lost their role (`browl.accounts.AccountStore.settle`), unless `AUTH_DISABLED`. If the ready
@@ -188,7 +193,7 @@ def create_app(
     builds it, it's rebuilt in the background (`JobRunner.rebuild`, §2.4). Its usage table (`app.state.usage_tables`) is
     built in the background once it's current, if it isn't already. What tree pages need of the whole hierarchies is
     worked out at startup, and at each load's end (§2.5, Whole-ontology statistics). On shutdown a running usage table
-    build, load job or rebuild is cancelled, the render workers stopped, and the readers' connections closed. Pages are
+    build, load job or rebuild is cancelled, the workers stopped, and the readers' connections closed. Pages are
     gated on the job state (`SiteGate`, §2.13). The MCP endpoint's server (`app.state.mcp`, `browl.mcp_endpoint`) runs
     from startup to shutdown. Admin routes need an admin signed in (§2.11), unless `AUTH_DISABLED`, when the app answers
     only to the hosts of `allowed_hosts`.
@@ -205,6 +210,8 @@ def create_app(
         usage_tables: Whether to build the usage tables in the background (`browl.usage_tables`): after each job
             that reaches ready, and at startup if the ready generation's isn't current. If not given, only when
             `stages` isn't.
+        search_workers: Whether searches in any order run in worker processes, as the settings say; if not, in the
+            thread pool, as tests have them, since starting workers takes time.
 
     Raises:
         pydantic.ValidationError: A setting is missing or invalid.
@@ -224,16 +231,25 @@ def create_app(
         app.state.api_mention_lookups = anyio.CapacityLimiter(api_mentions.LOOKUP_THREADS)
         app.state.requests = RequestsInProgress()
         app.state.open_streams = anyio.CapacityLimiter(settings.max_download_streams)
+        keys = precache_keys.build_keys(settings, precache_stage.HOOKS)
         app.state.renderer = renderer or RenderPool.from_settings(settings)
-        await app.state.renderer.start()
+        pool = SearchPool.from_settings(settings, keys) if search_workers else None
         try:
-            async with serve(app):
+            async with task_group() as starting:
+                starting.create_task(app.state.renderer.start())
+                if pool is not None:
+                    starting.create_task(pool.start())
+            async with serve(app, keys, pool):
                 yield
         finally:
-            await app.state.renderer.close()
+            try:
+                await app.state.renderer.close()
+            finally:
+                if pool is not None:
+                    await pool.close()
 
     @asynccontextmanager
-    async def serve(app: FastAPI) -> AsyncIterator[None]:
+    async def serve(app: FastAPI, keys: Mapping[str, str], pool: SearchPool | None) -> AsyncIterator[None]:
         async with httpx2.AsyncClient(base_url=str(settings.fuseki_url), transport=fuseki_transport) as client:
             app.state.fuseki_http = client
             app.state.sparql = FusekiClient(client)
@@ -247,7 +263,6 @@ def create_app(
                 }
             else:
                 functions = stages
-            keys = precache_keys.build_keys(settings, precache_stage.HOOKS)
             tables = app.state.usage_tables = UsageTables(settings.data_dir, app.state.sparql, keys)
             build_tables = stages is None if usage_tables is None else usage_tables
             app.state.derived = DerivedReader(settings.data_dir, keys)
@@ -272,7 +287,7 @@ def create_app(
             )
             if not settings.auth_disabled:  # else no token is used, and `SEED_ADMINS` may be unset only for now
                 await _settle_access(app.state.accounts)
-            app.state.search = search.BACKEND(app.state.derived)
+            app.state.search = search.BACKEND(app.state.derived, pool)
             app.state.mcp = mcp_endpoint.tool_server(app)
             mcp_endpoint.start_transport(app.state.mcp, settings, allowed_hosts(settings))
             try:
@@ -384,6 +399,7 @@ def create_app(
         # another site's domain resolved to this machine (DNS rebinding) must not get its pages as same-origin.
         app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts(settings), www_redirect=False)
     app.add_exception_handler(NotCurrentError, derived_not_current)
+    app.add_exception_handler(ClientDisconnect, client_gone)
     app.add_exception_handler(auth.SignInRequiredError, api_tokens.page_sign_in_required)
     app.add_exception_handler(auth.RoleNeededError, auth.role_needed)
     app.add_exception_handler(RequestValidationError, api.validation_error)

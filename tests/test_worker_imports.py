@@ -1,22 +1,25 @@
-"""Tests that a render worker's modules import only what rendering needs, and the web process starts no JVM (P-35).
+"""Tests that a worker's modules import only what its work needs, and the web process starts no JVM (P-35, P-94).
 
-Each render worker is a process of its own, so every module it imports costs memory in each one. Importing the
-`browl.precache` package's whole pipeline once cost a worker about 36 MB and 0.65 s of start-up, measured in the app's
-image (research/P-35). The check runs in a fresh interpreter, so what other tests imported doesn't count.
+Each worker is a process of its own, so every module it imports costs memory in each one. Importing the
+`browl.precache` package's whole pipeline once cost a render worker about 36 MB and 0.65 s of start-up, measured in
+the app's image (research/P-35). The check runs in a fresh interpreter, so what other tests imported doesn't count.
 """
 
 import json
 import subprocess
 import sys
 import sysconfig
+from collections.abc import Sequence
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).parent.parent
 
-WORKER_MODULES = ("browl.render_worker", "browl.axioms", "browl.usage_axioms")
+RENDER_MODULES = ("browl.render_worker", "browl.axioms", "browl.usage_axioms")
 """The modules a render worker imports: its entry module, and those for the Overview's axioms and a Usage tab page's."""
 
-ALLOWED_BROWL = frozenset(
+RENDER_BROWL = frozenset(
     {
         "browl",
         "browl.annotation_properties",  # by browl.axioms (`fragment_predicates`; standard library and browl.rdf only)
@@ -50,9 +53,9 @@ ALLOWED_BROWL = frozenset(
         "browl.worker",  # by browl.render_worker
     }
 )
-"""The browl modules a worker imports."""
+"""The browl modules a render worker imports."""
 
-ALLOWED_PACKAGES = frozenset(
+RENDER_PACKAGES = frozenset(
     {
         "_jpype",  # by jpype: its extension module
         "annotated_types",  # by pydantic
@@ -70,7 +73,43 @@ ALLOWED_PACKAGES = frozenset(
         "typing_inspection",  # by pydantic
     }
 )
-"""The third-party packages a worker imports, by their top-level names."""
+"""The third-party packages a render worker imports, by their top-level names."""
+
+SEARCH_BROWL = frozenset(
+    {
+        "browl",
+        "browl.derived",
+        "browl.durable",  # by browl.derived (standard library only)
+        "browl.emails",  # by browl.settings (standard library only)
+        "browl.enums",
+        "browl.iris",  # by browl.rdf (standard library only)
+        "browl.language_tags",  # by browl.rdf and browl.settings
+        "browl.logs",  # by browl.worker (standard library only)
+        "browl.names",
+        "browl.prctl",  # by browl.worker, to die with the web process (`die_with_parent`)
+        "browl.rdf",
+        "browl.routes",  # by browl.settings (standard library only)
+        "browl.search",
+        "browl.search_worker",
+        "browl.settings",  # by browl.names
+        "browl.worker",
+    }
+)
+"""The browl modules a search worker imports."""
+
+SEARCH_PACKAGES = frozenset(
+    {
+        "annotated_types",  # by pydantic
+        "dotenv",  # by pydantic_settings
+        "iana_bcp47",  # by browl.language_tags
+        "pydantic",
+        "pydantic_core",  # by pydantic
+        "pydantic_settings",  # by browl.settings
+        "typing_extensions",  # by pydantic
+        "typing_inspection",  # by pydantic
+    }
+)
+"""The third-party packages a search worker imports, by their top-level names."""
 
 _IMPORTED = """
 import json, sys
@@ -97,7 +136,7 @@ class Unused(Renderer):
         raise AssertionError("rendered")
 
 settings = Settings.model_validate({"BASE_URL": "http://example.org/", "AUTH_DISABLED": True, "DATA_DIR": sys.argv[1]})
-app = create_app(settings, renderer=Unused(), stages={}, usage_tables=False)
+app = create_app(settings, renderer=Unused(), stages={}, usage_tables=False, search_workers=False)
 with TestClient(app, base_url="http://example.org") as client:
     client.get("/_browl/health")
 print(jpype.isJVMStarted())
@@ -119,7 +158,16 @@ def _is_stdlib(name: str, file: str | None) -> bool:
     return "site-packages" not in path.parts and any(path.is_relative_to(each) for each in stdlib)
 
 
-def test_worker_imports_only_what_it_needs() -> None:
+@pytest.mark.parametrize(
+    ("modules", "allowed_browl", "allowed_packages"),
+    [
+        pytest.param(RENDER_MODULES, RENDER_BROWL, RENDER_PACKAGES, id="render"),
+        pytest.param(("browl.search_worker",), SEARCH_BROWL, SEARCH_PACKAGES, id="search"),
+    ],
+)
+def test_worker_imports_only_what_it_needs(
+    modules: Sequence[str], allowed_browl: frozenset[str], allowed_packages: frozenset[str]
+) -> None:
     """A worker's modules import exactly the allowed browl modules and third-party packages.
 
     If this fails with modules not allowed, a change made a worker import more: such as a module that imports the web
@@ -129,7 +177,7 @@ def test_worker_imports_only_what_it_needs() -> None:
     """
     found = json.loads(
         subprocess.run(
-            [sys.executable, "-c", _IMPORTED, *WORKER_MODULES], check=True, capture_output=True, text=True, cwd=ROOT
+            [sys.executable, "-c", _IMPORTED, *modules], check=True, capture_output=True, text=True, cwd=ROOT
         ).stdout
     )
     assert Path(found["browl"]).resolve().is_relative_to(ROOT.resolve()), "the probe imported another checkout's browl"
@@ -137,10 +185,10 @@ def test_worker_imports_only_what_it_needs() -> None:
     imported = set(found["imported"])
     browl = {name for name in imported if name.split(".")[0] == "browl"}
     packages = {name for name, file in found["files"].items() if name != "browl" and not _is_stdlib(name, file)}
-    assert sorted(browl - ALLOWED_BROWL) == [], "not allowed: import less, or allow them with a comment"
-    assert sorted(ALLOWED_BROWL - browl) == [], "allowed but not imported: remove them"
-    assert sorted(packages - ALLOWED_PACKAGES) == [], "not allowed: import less, or allow them with a comment"
-    assert sorted(ALLOWED_PACKAGES - packages) == [], "allowed but not imported: remove them"
+    assert sorted(browl - allowed_browl) == [], "not allowed: import less, or allow them with a comment"
+    assert sorted(allowed_browl - browl) == [], "allowed but not imported: remove them"
+    assert sorted(packages - allowed_packages) == [], "not allowed: import less, or allow them with a comment"
+    assert sorted(allowed_packages - packages) == [], "allowed but not imported: remove them"
 
 
 def test_web_process_starts_no_jvm(tmp_path: Path) -> None:

@@ -11,9 +11,11 @@
 </span>
 {%- endmacro %}
 {# What a page or the suggestions say if they list nothing, if it was in any order, why (`SearchRequest.reordered`,
-   `too_many_words`). `listed` and `offset` are the results page's, and `stop` ends its "No matches". #}
-{% macro nothing_found(reordered, max_words, listed=false, offset=0, stop="") -%}
-{% if max_words is not none %}A search in any order takes at most {{ max_words }} different words.
+   `too_many_words`), or why they can't be given now (`unavailable`). `listed` and `offset` are the results page's, and
+   `stop` ends its "No matches". #}
+{% macro nothing_found(reordered, max_words, unavailable, listed=false, offset=0, stop="") -%}
+{% if unavailable is not none %}{{ unavailable }}
+{%- elif max_words is not none %}A search in any order takes at most {{ max_words }} different words.
 {%- elif listed %}No entities.
 {%- elif offset %}No more results.
 {%- elif reordered %}No matches. In any order, each word must be complete.

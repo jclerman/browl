@@ -34,7 +34,7 @@ from browl.mcp_tools import MAX_SHOWN_ANNOTATIONS, MAX_TEXT_CHARS, SUBJECT_AXIOM
 from browl.pages import api_access_url, mcp_url
 from browl.precache.values import OBO_IN_OWL
 from browl.rdf import OWL, RDFS
-from browl.search import MAX_CHUNKS, MAX_OFFSET
+from browl.search import MAX_CHUNKS, MAX_OFFSET, SearchBusyError, SearchTooLongError, SearchUnavailableError
 from tests import test_download
 from tests.helpers import (
     AUTH_ON,
@@ -43,6 +43,7 @@ from tests.helpers import (
     TestClient,
     derived_stage,
     endless,
+    fail_with,
     load_onto,
     make_app,
     ontology_ntriples,
@@ -972,6 +973,15 @@ def test_search_any_order(data_dir: Path) -> None:
         for arguments in ({"query": "kidney"}, {"query": "lung kidney", "any_order": True}, {"query": too_many}):
             tips = get(client, "search", **arguments)["omissions_and_tips"]
             assert len(tips) == 1 and "any_order" not in tips[0]
+
+
+@pytest.mark.parametrize("unavailable", [SearchBusyError(), SearchTooLongError()])
+def test_search_unavailable(
+    organs: TestClient, monkeypatch: pytest.MonkeyPatch, unavailable: SearchUnavailableError
+) -> None:
+    """Check that a search that can't be answered now says so, and to try again."""
+    monkeypatch.setattr(organs.app.state.search, "search", fail_with(unavailable))
+    assert str(unavailable) in error(organs, "search", query="wall heart", any_order=True)
 
 
 def test_search_past_limit(data_dir: Path) -> None:
