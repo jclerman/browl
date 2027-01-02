@@ -4489,8 +4489,8 @@ Settled in P-33:
   `browl.owl`'s (a snapshot test, `tests/data/api-openapi.json`, makes a change to the schema deliberate); they call the
   pages' own reads (`read_annotations_panel` and `read_axioms_panel` read the Overview's panels apart, `read_children`
   and `read_nodes` take a larger `group_names`, `read_usage_tab` and `read_member_page` a page size, `read_usage_tab`
-  also `per_subject` to page by subject, or `only` for one subject's usages, `SearchQuery.exact` stops before the prefix
-  matches). Details settled while building:
+  also `per_subject` to page by subject, or `only` for one subject's usages, `SearchQuery.match` can stop before the
+  prefix matches). Details settled while building:
   - A `curie` field's schema has a pattern and examples (`browl.rdf.Curie`), as JSON Schema has no format for CURIEs.
     The pattern can't tell one from an IRI, and checks what follows the colon only for the characters Turtle allows, as
     results' IRIs are checked (2.4, "IRIs"). Parameters named `iri` take only full IRIs; search's `q` takes CURIEs too.
